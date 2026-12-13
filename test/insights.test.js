@@ -12,11 +12,27 @@ const entry = (data = {}, build = 'development') =>
   JSON.stringify({ turboTails: { ...newReport(data.version), ...data }, build })
 const render = lines => insights([], [Buffer.from(lines.join('\n'))])
 const plain = html => html.replaceAll(/<[^>]*>/g, ' ').replaceAll(/\s+/g, ' ').trim()
-function row(html, caption, label) {
+const row = (html, caption, label) => plain(rowHTML(html, caption, label))
+function rowHTML(html, caption, label) {
   const table = html.split('<caption>' + caption + '</caption>')[1]?.split('</table>')[0]
   const found = table?.split('<tr>').find(line => line.startsWith('<th scope="row">' + label + '<'))
   assert.ok(found, 'Missing ' + caption + ' row for ' + label)
-  return plain(found)
+  return found
+}
+
+function linkedStage(html, label, stage = '') {
+  const context = rowHTML(html, 'Mode and renderer', label)
+  const links = [...context.matchAll(/<a\b[^>]*href="#(stages-[^"]+)"[^>]*>(.*?)<\/a>/gs)]
+  const target = links.find(([, , text]) => plain(text).includes(stage))?.[1]
+  assert.ok(target, 'Missing stage link for ' + label)
+  const id = 'id="' + target + '"'
+  assert.equal(html.split(id).length, 2, 'Expected one target for ' + label)
+  const detail = html.match(/<details\b[^>]*>.*?<\/details>/gs)?.find(panel => panel.includes(id))
+  assert.ok(detail, 'Missing stage details for ' + label)
+  assert.ok(plain(detail.match(/<summary\b[^>]*>(.*?)<\/summary>/s)?.[1] ?? '').includes(label))
+  const caption = 'Frame stage timings · ' + label
+  assert.ok(detail.includes('<caption>' + caption + '</caption>'))
+  if (stage) return row(detail, caption, stage)
 }
 
 test('attempts, overlapping incidents and repeated events use explicit, separate denominators', async () => {
@@ -85,7 +101,7 @@ test('mode and renderer reveal opposite stall patterns hidden by either dimensio
     assert.match(row(html, 'Mode and renderer', label + ' (end only)'), /0% 0 \/ 10 0% 0 \/ 6,000 0% 0 \/ 10/)
   assert.match(plain(html), /Frame stalls 50% 20 \/ 40 attempts/)
   assert.match(html, /No frame stage measurements/)
-  assert.doesNotMatch(html, /Top slow stage|href="#stages"|<caption>Frame stage timings/)
+  assert.doesNotMatch(html, /Top slow stage|href="#stages|<caption>Frame stage timings/)
 })
 
 test('a renderer switch cannot move stalls into either single-renderer group', async () => {
@@ -95,12 +111,20 @@ test('a renderer switch cannot move stalls into either single-renderer group', a
     entry({ ...frames, renderer: 'webgl', canvasFrames: 2 }),
     entry({ ...frames, renderer: 'canvas', canvasFrames: 1, stalls: 1, slowFrames: 1,
       stallGap: 1, slowGap: 1, totalGapMs: 120, worstGapMs: 110, worstMs: 110 }),
+    entry({ ...frames, mode: 'split', slowFrames: 1, slowFeedback: 1, totalFeedbackMs: 32, worstFeedbackMs: 24, worstMs: 24 }),
     entry({ version: 1, renderer: 'canvas', frames: 10 }),
     entry({ renderer: 'webgl', frames: 10 }),
   ])
   for (const label of ['Canvas', 'WebGL', 'Canvas (end only)', 'WebGL (end only)'])
     assert.match(row(html, 'Mode and renderer', 'Solo · ' + label), /1 attempt 0% 0 \/ 1/)
   assert.match(row(html, 'Mode and renderer', 'Solo · Mixed renderers'), /1 attempt 100% 1 \/ 1/)
+  assert.equal(html.match(/<caption>Frame stage timings · /g)?.length, 4)
+  for (const label of ['Solo · Canvas', 'Solo · WebGL']) {
+    linkedStage(html, label)
+    assert.doesNotMatch(rowHTML(html, 'Mode and renderer', label + ' (end only)'), /href="#stages-/)
+  }
+  assert.match(linkedStage(html, 'Solo · Mixed renderers', 'Between callbacks'), /100% 1 \/ 1 100% 1 \/ 1 60 ms 110 ms$/)
+  assert.match(linkedStage(html, 'Split screen · WebGL', 'Feedback'), /100% 1 \/ 1 — 16 ms 24 ms$/)
   assert.match(row(html, 'Renderer', 'Canvas'), /^Canvas 3 /)
   assert.match(html, /The Renderer table uses the final renderer/)
 })
@@ -121,6 +145,8 @@ test('rare spikes below the slow threshold remain visible in the paired P99', as
   // One or thirty 16 ms intervals in a thousand can leave the same P95.
   const base = { frames: 1000, measuredFrames: 1000, frameMs50: 8, frameMs95: 8, worstMs: 16 }
   const one = await render([entry({ ...base, frameMs99: 8 })])
+  assert.match(rowHTML(one, 'Mode and renderer', 'Solo · WebGL'), /href="#stages"[^>]*>1 attempt<\/a>/)
+  assert.doesNotMatch(one, /<details>/)
   const thirty = await render([entry({ ...base, frameMs99: 16 })])
   assert.match(row(one, 'Mode and renderer', 'Solo · WebGL'), /8 ms \/ 8 ms n = 1/)
   assert.match(row(thirty, 'Mode and renderer', 'Solo · WebGL'), /8 ms \/ 16 ms n = 1/)
@@ -167,7 +193,7 @@ test('stage timings pool measured frames and average one longest interval per me
       slowUpdate: 4, stallUpdate: 1, slowGap: 1, slowMixed: 1, stallMixed: 1,
       totalGapMs: 120, totalUpdateMs: 240, totalFeedbackMs: 20, totalRenderMs: 78,
       worstGapMs: 18, worstUpdateMs: 76, worstFeedbackMs: 2, worstRenderMs: 18, worstMs: 114 }),
-    entry({ frames: 30, measuredFrames: 30, renderer: 'canvas', slowFrames: 3, stalls: 1,
+    entry({ mode: 'split', frames: 30, measuredFrames: 30, renderer: 'canvas', slowFrames: 3, stalls: 1,
       canvasFrames: 30, slowRender: 3, stallRender: 1, totalGapMs: 250, totalUpdateMs: 60,
       totalFeedbackMs: 35, totalRenderMs: 310, worstGapMs: 10, worstUpdateMs: 8, worstFeedbackMs: 2,
       worstRenderMs: 89, worstMs: 109 }),
@@ -179,15 +205,21 @@ test('stage timings pool measured frames and average one longest interval per me
   assert.match(text, /GPU time is unknown/)
   assert.match(row(html, 'Frame stage timings', 'Input and simulation'), /44.4% 4 \/ 9 33.3% 1 \/ 3 7.5 ms 42 ms$/)
   assert.match(row(html, 'Frame stage timings', 'Mixed'), /11.1% 1 \/ 9 33.3% 1 \/ 3 — —$/)
-  assert.match(row(html, 'Mode and renderer', 'Solo · Canvas'), /Render submission/)
-  assert.match(row(html, 'Mode and renderer', 'Solo · WebGL'), /Input and simulation/)
+  assert.match(linkedStage(html, 'Split screen · Canvas', 'Render submission'), /100% 3 \/ 3 100% 1 \/ 1 10.3 ms 89 ms$/)
+  assert.match(linkedStage(html, 'Solo · WebGL', 'Input and simulation'), /66.7% 4 \/ 6 50% 1 \/ 2 24 ms 76 ms$/)
+  assert.equal(html.split('id="stages"').length, 2)
   assert.match(html, /href="#stages"/)
 })
 
 test('equal slow-frame counts remain ties and mixed intervals stay unattributed', async () => {
   const partial = { frames: 600, measuredFrames: 300, slowFrames: 25 }
-  const tied = await render([entry({ ...partial, slowUpdate: 5, slowRender: 5 })])
+  const tied = await render([
+    entry({ ...partial, slowUpdate: 5 }), entry({ ...partial, slowRender: 5 }),
+    entry({ mode: 'split' }), entry({ version: 1, mode: 'online' }),
+  ])
   assert.match(row(tied, 'Mode and renderer', 'Solo · WebGL'), /Tie 5 \/ 10 each/)
+  assert.match(rowHTML(tied, 'Mode and renderer', 'Solo · WebGL'), /href="#stages"/)
+  assert.doesNotMatch(tied, /href="#stages-|<caption>Frame stage timings · /)
   assert.match(tied, /Several categories tied/)
   const mixed = await render([entry({ ...partial, slowMixed: 10 })])
   assert.match(plain(mixed), /10 \/ 10 measured slow frames had no single dominant stage/)

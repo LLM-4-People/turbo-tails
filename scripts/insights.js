@@ -283,14 +283,15 @@ const phases = {
   Mixed: ['Mixed', 'No single stage took more than half of the interval.'],
 }
 
-function leadingPhase(group, headline = false) {
+function leadingPhase(group, target = '') {
+  const headline = !target
   const n = key => group['slow' + key]
   const [first, next] = [...frameGroups].sort((a, b) => n(b) - n(a))
   if (!n(first)) return headline ? '' : '—'
   const tied = n(first) === n(next)
   const share = sample(n(first), frameGroups.reduce((sum, key) => sum + n(key), 0))
   const [name, check] = phases[first]
-  const link = `<a href="#stages">${tied ? 'Tie' : name}</a>`
+  const link = `<a href="#${target || 'stages'}">${tied ? 'Tie' : name}</a>`
   if (!headline) return link + '<small>' + share + (tied ? ' each' : '') + '</small>'
   if (tied) return '<p>Several categories tied for the most slow frames. <a href="#stages">Compare stage timings</a>.</p>'
   const label = first === 'Mixed' ? 'had no single dominant stage' : 'spent over half their time in ' + link
@@ -298,17 +299,28 @@ function leadingPhase(group, headline = false) {
     ${first === 'Mixed' ? '<a href="#stages">Review all stages</a>.' : check}</p>`
 }
 
-function byContext(contexts, measured) {
+function byContext(contexts, combined) {
+  const { measured } = combined
+  const details = []
   const lines = [...contexts].sort(([, a], [, b]) => b.stalled - a.stalled || b.slowFrames - a.slowFrames)
-    .map(([label, group]) => `<tr><th scope="row">${label}<small>${counted(group.count, 'attempt')}</small></th>
+    .map(([label, group]) => {
+      const attempts = counted(group.count, 'attempt')
+      // A single measured group already has the exact same timings in the overview.
+      const separate = group.measured > 0 && group.measured < measured
+      const target = separate ? 'stages-' + label.toLowerCase().replace(/[^a-z]+/g, '-') : 'stages'
+      if (separate) details.push(stageTable(group, target, label))
+      const count = group.measured ? `<a href="#${target}" aria-label="Stage timings for ${label}, ${attempts}">${attempts}</a>` : attempts
+      return `<tr><th scope="row">${label}<small>${count}</small></th>
       ${rate(group.stalled, group.timed)}${rate(group.slowFrames, group.frames)}
       ${rate(group.highP50, group.paired)}${rate(group.uneven, group.paired)}
       <td>${group.p99 ? `${percentile(group.p95, .95)} / ${percentile(group.p99, .95)}<small>n = ${number(group.p99.samples)}</small>` : '—'}</td>
       <td>${meanMs(group.loadMs, group.loads, group.loadCapped)}<small>n = ${number(group.loads)}</small></td>
-      ${measured ? '<td>' + leadingPhase(group) + '</td>' : ''}</tr>`)
+      ${measured ? '<td>' + leadingPhase(group, target) + '</td>' : ''}</tr>`
+    })
   const columns = ['Mode · renderer', 'With stalls', 'Slow frames', 'High P50', 'Uneven', 'P95 / P99', 'First draw']
   if (measured) columns.push('Top slow stage')
-  return `<div id="contexts">${table('Mode and renderer', columns, lines)}
+  return `<div id="contexts" tabindex="-1">${table('Mode and renderer', columns, lines)}
+    ${measured ? '<p>Choose a linked attempt count or a slow stage to inspect that row’s timings.</p>' : ''}
     <p>Rows start with the most attempts that stalled, then the most slow frames. Stalls exceed ${stallMs} ms.
     Slow frames exceed ${slowMs} ms. High P50 means the reported frame P50 exceeds ${slowMs} ms.
     In even samples the game picks the upper middle interval. Uneven means P50 stayed at or below the threshold while P95 exceeded it.
@@ -318,10 +330,12 @@ function byContext(contexts, measured) {
     Reports do not record the actual refresh rate or count missed refreshes.</p>
     <p>“Mixed renderers” includes attempts with both WebGL and Canvas. The report cannot identify which renderer was active during a stall.
     “End only” shows the final renderer when frame samples lack that detail, including version 1.
-    The symbol ≥ marks a lower bound when a recorded duration reached its limit.</p></div>`
+    The symbol ≥ marks a lower bound when a recorded duration reached its limit.</p></div>
+    ${stageTable(combined, 'stages')}
+    ${details.length ? '<div class="breakdowns"><h3>Stage timings by mode and renderer</h3>' + details.join('') + '</div>' : ''}`
 }
 
-function stageTable(group) {
+function stageTable(group, target, label = '') {
   const { measuredFrames: frames, measured, reducedFrames, canvasFrames, catchupFrames } = group
   if (!frames) return '<p>No frame stage measurements were available. Earlier clients report frame intervals only.</p>'
   const sum = prefix => frameGroups.reduce((n, key) => n + group[prefix + key], 0)
@@ -334,14 +348,19 @@ function stageTable(group) {
     return `<tr><th scope="row">${name}<small>${hint}</small></th>
       ${rate(group['slow' + key], slow)}${rate(group['stall' + key], stalls)}${means}</tr>`
   })
-  return `<div id="stages"><h3>Frame timing across all modes</h3>
-    <p>${counted(frames, 'measured frame')} from ${counted(measured, 'attempt')}.
-    Each slow frame or stall counts once in its column, under the stage that took over half the interval or Mixed.
-    Stalls are also slow frames. Render time covers browser calls. GPU time is unknown.</p>
-    ${table('Frame stage timings', ['Stage', 'Slow frames', 'Stalls', 'Mean per frame', 'Mean on worst frame'], rows)}
+  const sampleSize = counted(frames, 'measured frame') + ' from ' + counted(measured, 'attempt')
+  const caption = 'Frame stage timings' + (label ? ' · ' + label : '')
+  const intro = label ? '' : `<h3>Frame timing across measured attempts</h3>
+    <p>${sampleSize}. Each slow frame or stall counts once in its column, under the stage that took over half the interval or Mixed.
+    Stalls are also slow frames. Render time covers browser calls. GPU time is unknown.</p>`
+  const section = `<div id="${target}" tabindex="-1">${intro}
+    ${table(caption, ['Stage', 'Slow frames', 'Stalls', 'Mean per frame', 'Mean on worst frame'], rows)}
     <p>The last column averages the components of each attempt’s longest measured interval.
     Multiple simulation steps were due on ${ratio(catchupFrames, frames)} of measured frames.
-    ${ratio(reducedFrames, frames)} used a reduced scene resolution and ${ratio(canvasFrames, frames)} used Canvas.</p></div>`
+    ${ratio(reducedFrames, frames)} used a reduced scene resolution and ${ratio(canvasFrames, frames)} used Canvas.</p>
+    ${label ? '<a href="#contexts">Back to modes and renderers</a>' : ''}</div>`
+  if (!label) return section
+  return `<details><summary>${label}<small>${sampleSize}</small></summary>${section}</details>`
 }
 
 function priorities(group, network, events) {
@@ -399,11 +418,10 @@ function dashboard(stats) {
 <main>
   <nav aria-label="Report sections"><a href="#hotspots">Bottlenecks</a><a href="#outcomes">Outcomes</a><a href="#timings">Performance</a><a href="#groups">Breakdowns</a><a href="#driving">Driving</a></nav>
   <section id="hotspots"><h2>Where to look first</h2>
-    ${leadingPhase(combined, true)}
+    ${leadingPhase(combined)}
     ${priorities(combined, network, events)}
     <p class="scroll-hint">Scroll sideways in wide tables to compare every column.</p>
-    ${byContext(contexts, combined.measured)}
-    ${stageTable(combined)}
+    ${byContext(contexts, combined)}
   </section>
   <section id="outcomes"><h2>Outcomes and reliability</h2>
     <p>Exits include attempts marked left or closed. The incident rate counts each attempt once for an error, a disconnect or any of the events below. Slow frames appear separately under Performance.</p>
