@@ -1,4 +1,12 @@
 import { surfaceInputs } from './stream.js'
+// The camera uses the same clip coordinates for every surface. Round
+// the constant sky Z like its float32 vertices before mapping to [0, 1].
+const depthScale = 1.001, depthOffset = .55
+export const clipDepth = z => `${z}*${depthScale}-${depthOffset}`
+export const skyDistance = 494
+const skyZ = Math.fround(skyDistance * Math.fround(depthScale) - depthOffset)
+const skyDepth = .5 + .5 * skyZ / skyDistance
+
 // Cast in camera space. Each split viewport reuses the same depth and
 // reflection targets, so lights and reflections never leak across the seam.
 const shadowCoordinates = `
@@ -22,10 +30,10 @@ float reflectPoint(inout vec3 p,bool falling){
 }
 // @endglsl
 `
-export const artSampling = `
+export const artSampling = grid => `
 // @glsl
 uniform sampler2D atlas;
-uniform sampler2D grid2;
+${grid?'uniform sampler2D grid2;':''}
 uniform sampler2D wilds;
 vec4 coverage(vec4 tint){
   if(tint.a>=0.)return tint;
@@ -34,7 +42,7 @@ vec4 coverage(vec4 tint){
   return vec4(tint.rgb,1.);
 }
 vec4 sprite(int m,vec2 uv){
-  if(m==-7 && uv.y>948./2048.)return texture(grid2,uv*(2048./948.)-vec2(0.,1.));
+  ${grid?'if(m==-7 && uv.y>948./2048.)return texture(grid2,uv*(2048./948.)-vec2(0.,1.));':''}
   if(m==-10 && uv.x>1.)return texture(wilds,uv-vec2(1.,0.));
   return texture(atlas,uv);
 }
@@ -85,12 +93,12 @@ void main(){
   clearance=0.;
   bool falling=readSurface(material,uv,color);
   int m=material;
-  if(m==-3 || m==-13 || m>=0 || m==-47 || (m<=-60 && m!=-65) || (color.a>=0. && color.a<.65)){
+  if(m==-3 || m>=0 || m==-47 || (m<=-60 && m!=-65) || (color.a>=0. && color.a<.65)){
     gl_Position=vec4(3.,3.,3.,1.);
   }else if(mirrorView){
     clearance=reflectPoint(p,falling);
     vec2 screen=vec2(p.x-lens.w*p.y,p.y+lens.w*p.x);
-    gl_Position=vec4(screen*lens.xy+vec2(0.,lens.z*p.z),p.z*1.001-.55,p.z);
+    gl_Position=vec4(screen*lens.xy+vec2(0.,lens.z*p.z),${clipDepth('p.z')},p.z);
   }else{
     gl_Position=vec4(shadowCoord(p,lightDir)*2.-1.,1.);
   }
@@ -103,7 +111,7 @@ in vec2 uv;
 in vec4 color;
 in float clearance;
 flat in int material;
-${artSampling}
+${artSampling(true)}
 out vec4 pixel;
 void main(){
   if(clearance<0.)discard;
@@ -382,7 +390,7 @@ export function pipeline(gl, [shadow, bright, output], elements) {
   gl.uniform1i(output('scene'), 6)
   gl.uniform1i(output('glow'), 8)
   gl.uniform1i(output('field'),12)
-  return ({ racers, drawBatch, reflects, castStart = 0, count, total, rect, compact, id, speed, lens, light, plane, sunPosition, weather, exposure }) => {
+  return ({ racers, drawBatch, reflects, castStart = 0, sky = 0, count, total, rect, compact, id, speed, lens, light, plane, sunPosition, weather, exposure }) => {
     const [x, y, width, height] = rect
     const size = compact ? shadowEdge / 2 : shadowEdge
     gl.disable(gl.BLEND)
@@ -406,10 +414,25 @@ export function pipeline(gl, [shadow, bright, output], elements) {
       // Only the reflected colour leaves this pass on a tile renderer.
       gl.invalidateFramebuffer(fb, discardDepth)
     }
+    // A single opaque panel covers the view at constant depth. Use
+    // the existing clear to fill that depth for surfaces and light shafts.
+    // Leave overlapping orbit panels on the normal depth and blend path.
+    if (sky) gl.clearDepth(skyDepth)
     scene(width, height)
+    if (sky) {
+      gl.clearDepth(1)
+      gl.disable(gl.DEPTH_TEST)
+      drawBatch(0, sky, reflects)
+      gl.enable(gl.DEPTH_TEST)
+    }
     gl.enable(gl.BLEND)
-    drawBatch(0,count,reflects)
-    racers?.(0)
+    drawBatch(sky, count, reflects)
+    if (racers) {
+      // Cutouts discard a sample or write it fully opaque.
+      gl.disable(gl.BLEND)
+      racers(0)
+      gl.enable(gl.BLEND)
+    }
     gl.depthMask(false)
     drawBatch(count,total,reflects)
     gl.depthMask(true)

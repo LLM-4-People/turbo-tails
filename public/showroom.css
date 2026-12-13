@@ -1199,6 +1199,7 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
   content: '';
   position: absolute;
   inset: 10.32%;
+  background: var(--fleet) var(--corner, left top) / 200% 200% no-repeat;
 }
 .car .display .miniature i:has(.shaded)::before,
 .car .display .miniature canvas:not(.shaded) {

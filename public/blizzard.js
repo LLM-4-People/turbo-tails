@@ -1,10 +1,12 @@
 import { channel, depth, glacier, roadHalfWidth } from './branches.js'
-import { environment, outerShore, projectedStrip, visibility } from './environment.js'
+import { outerShore, projectedStrip, visibility } from './environment.js'
 import { bermHeight, bermStart, frozenLane, skiDepth } from './glacier.js'
 import { fillSymbol, passages, routeColor } from './route-map.js'
 import { rooted } from './landscape.js'
 import { mix, mod, sides, smooth, tau } from './math.js'
 import { shoreline, zoneAt } from './track.js'
+import { spar } from './mesh.js'
+import { orb } from './pageant.js'
 import { instanceBy } from './instance.js'
 
 const { sin, cos } = Math
@@ -226,6 +228,7 @@ function terrain(draw, world, w, a, b) {
   }
   band(first.bed, last.bed, 12, a.palette[0])
   for (let i = 0; i < 2; i++) band(first.banks[i], last.banks[i], -49, a.palette[1])
+  return first.banks
 }
 
 // Store the faceted arch and crystal fan in track space once. The front
@@ -332,21 +335,37 @@ export function pennant(c) {
   c.scale(3, 3)
   fillSymbol(c, passages[glacier].icon, 'white')
 }
-function flags({ quad, billboard, atlas }, world, row, t, alpha) {
-  for (const s of sides) {
-    const wave = sin(t * .052 + row.phase)
-    const at = (x, y, z = 0) => world.at(row.d + z, row.q.center + s * x, row.q.y + y)
-    const mark = row.gap === 6
-    const h = mark ? 6.42 : 3.51
-    quad(at(9.65, 0), at(9.81, 0), at(9.81, h), at(9.65, h), 0x21345c, -1, undefined, alpha)
-    quad(at(9.63, h * .67, -.02), at(9.83, h * .67, -.02), at(9.83, h, -.02),
-      at(9.63, h, -.02), white, -1, undefined, alpha)
-    const w = mark ? 2.93 : 1.48
-    const vane = (u, v) => at(9.74 + w * u, h - .21 - v * w * 1.12 + u * .11 * wave,
-      u * (.66 + .24 * wave))
-    quad(vane(0, 0), vane(1, 0), vane(1, 1), vane(0, 1), white, -2, atlas?.pennant, alpha)
-    billboard(at(9.73, h), .42, .42, undefined, white, alpha, -4)
-    billboard(at(9.73, h), 2.41, 2.41, undefined, 0xff8bca, alpha * .81, -9)
+function flags({ quad, billboard, atlas, vectors }, row, banks, t, near) {
+  const mark = row.gap === 6
+  const width = mark ? 2.93 : 1.48
+  const panels = near ? 4 : 2
+  const [u0, v0, u1, v1] = atlas?.pennant ?? [0, 0, 1, 1]
+  for (let i = 0; i < sides.length; i++) {
+    // Stake the mast outside the tapering rail on the actual snow edge,
+    // including when the near shoulder dips under a low orbit camera.
+    const s = sides[i], left = banks[i][1], right = banks[i][2]
+    const a = left.p, b = right.p
+    const f = (row.q.center + s * 10 - left.x) / (right.x - left.x)
+    const x = mix(a[0], b[0], f), y = mix(a[1], b[1], f), z = mix(a[2], b[2], f)
+    const dx = b[0] - a[0], dz = b[2] - a[2]
+    const scale = 1 / Math.sqrt(dx * dx + dz * dz)
+    const h = Math.max(mark ? 6.42 : 3.61, b[1] - y + width * 1.12 + .46)
+    const tip = [x, y + h, z]
+    spar(quad, vectors, [x, y - .3, z], tip, b, .12, 0x21345c, white, near ? 6 : 4)
+    orb(quad, 0xffe7ee, x, y + h, z, .18, .2, .18, near ? 6 : 4, near ? 3 : 2, 0, -16, 1, vectors)
+    let top, bottom
+    for (let j = 0; j <= panels; j++) {
+      const u = j / panels
+      const wave = sin(t * .052 + row.phase + .43 * s - u * 4)
+      const out = (.06 + u * width) * scale, along = s * u * (.66 + .29 * wave) * scale
+      const X = x + out * dx - along * dz, Z = z + out * dz + along * dx
+      const Y = y + h - .23 + u * .11 * wave
+      const A = [X, Y, Z], B = [X, Y - width * 1.12, Z]
+      if (j) quad(top, A, B, bottom, white, -2, [mix(u0, u1, (j - 1) / panels), v0, mix(u0, u1, u), v1])
+      top = A
+      bottom = B
+    }
+    billboard(tip, 2.41, 2.41, undefined, 0xff8bca, .81, -9)
   }
 }
 
@@ -369,7 +388,7 @@ const marker = r => r.gap === 6 || (r.gap >= 22 && r.i % 7 === 0)
 export function glacierSection(draw, world, w, p, z, f, t) {
   const sample = instanceBy(f, surveyKey, world.layout, survey, w.track)
   const i = (z - f.start) / 3, a = sample(i), b = sample(i + 1)
-  terrain(draw, world, w, a, b)
+  const banks = terrain(draw, world, w, a, b)
   const delta = z - p.d
   const fade = visibility(delta, world.compact ? 95 : 136, world)
   if (a.landmark && draw.atlas?.wilds) {
@@ -380,7 +399,7 @@ export function glacierSection(draw, world, w, p, z, f, t) {
   } else if (a.bridge || (feature(a) && fade > .02 && (!world.compact || i % 4 < 2))) {
     outcrop(draw, world, a, a.bridge ? 1 : fade)
   }
-  if (marker(a)) flags(draw, world, a, t, 1)
+  if (marker(a)) flags(draw, a, banks, t, !world.compact && Math.abs(delta) < 60)
   if (Math.abs(delta) > 60) return
   const flow = visibility(delta, 60, world)
   const { billboard } = draw
@@ -489,85 +508,3 @@ vec3 polarSky(vec3 c) {
 }
 // @endglsl
 `
-
-// Canvas shares the surveyed crests, ice lane, silhouettes and wind field.
-// Only the shading differs. The mirrored ice tile takes the place of the
-// live reflection and the far facets collapse into one vertical wash.
-export function paintGlacier(c, w, p, f, a, b, pixels, t, width, brush) {
-  const { gradient, oval, poly, strip, terrainTexture, flag, road, greenery, hex } = brush
-  const sample = instanceBy(f, surveyKey, environment(w.track, w.seed), survey, w.track)
-  const i = (a.d - f.start) / 3, near = sample(i), far = sample(i + 1)
-  const { palette, lane } = near
-  const point = (r, pt) => ({
-    d: r.d, s: pt.s, x: pt.x + pt.s * r.q.center,
-    y: Math.round((pt.y - pt.s * r.q.y) * pixels) / pixels,
-  })
-  const l = point(near, a), r = point(far, b)
-  const s = l.s
-  const k = (near.k + far.k) / 2
-  if (k < 1) road(c, l, r, a.d, w.track, false, w.tick, pixels)
-  const deep = hex(palette[0]), shine = hex(palette[1])
-  c.globalAlpha = k
-  for (let j = 0; j < 2; j++) {
-    const v = near.banks[j], u = far.banks[j]
-    const band = (i, h, color) => poly(c, color,
-      a.x + a.s * v[i].x, a.y - a.s * v[i].y, b.x + b.s * u[i].x, b.y - b.s * u[i].y,
-      b.x + b.s * u[h].x, b.y - b.s * u[h].y, a.x + a.s * v[h].x, a.y - a.s * v[h].y)
-    const top = a.y - v[5].y * s
-    const cliff = gradient(c, top, l.y - top, '#dfffff', shine, deep, '#173671')
-    band(9, 7, '#9ec5e7')
-    band(7, 5, '#edffff')
-    band(5, 3, cliff)
-    band(5, 4, i % 3 ? '#60a5ff3a' : '#eefcff2d')
-    band(4, 3, i % 2 ? '#23427644' : '#32a5ff39')
-    band(3, 2, '#93b1dd')
-    band(2, 0, '#d4e6fc')
-  }
-  strip(c, l, r, -8.08, 8.08, '#d8ecff')
-  const [x, radius] = lane, [y, end] = far.lane
-  const ice = (start, next, color) => poly(c, color, l.x + s * (x - start), l.y,
-    l.x + s * (x + start), l.y, r.x + r.s * (y + next), r.y,
-    r.x + r.s * (y - next), r.y)
-  ice(radius + .23, end + .23, '#f4ffff')
-  ice(radius + .11, end + .11, shine)
-  ice(radius, end, deep)
-  terrainTexture(c, 8, l, r, x - radius, x + radius, y - end, y + end, .53 * k, pixels)
-  for (const side of sides) {
-    strip(c, l, r, side * 6.6, side * 8.1, '#abc7f1')
-    strip(c, l, r, side * 7.6, side * 8.1, '#92b3df')
-  }
-  if (near.landmark) {
-    const { x, index, height, ground } = near.landmark
-    greenery(c, 3, index, l.x + s * x, a.y - s * ground, s * height)
-  } else if (feature(near) && (near.bridge || l.d < p.d + 104)) {
-    const { faces } = near.sculpture ??= sculpture(near)
-    for (const [v, u, m, n, tint, material, uv] of faces) {
-      // Only the front of each prism and the cap of each span are visible.
-      if (material === -50 && v.z + u.z > 2 * n.z && uv[1]) continue
-      const glass = material === -50
-      const color = glass ? uv[1] ? '#f0ffff' : v.x < u.x ? hex(tint) : '#629bd7'
-        : tint === white ? '#e3fdff' : tint === palette[0] ? deep
-          : gradient(c, l.y - n.y * s, (n.y - v.y) * s, shine, deep)
-      poly(c, color,
-        l.x + s * v.x, l.y - s * v.y, l.x + s * u.x, l.y - s * u.y,
-        l.x + s * m.x, l.y - s * m.y, l.x + s * n.x, l.y - s * n.y)
-    }
-  }
-  c.globalAlpha = 1
-  if (marker(near)) for (const side of sides) {
-    const x = l.x + side * 9.73 * s
-    const mark = near.gap === 6
-    const h = (mark ? 6.42 : 3.51) * s
-    const w = (mark ? 2.93 : 1.48) * s
-    c.fillStyle = '#1e3361'
-    c.fillRect(x - s * .09, l.y - h, s * .18, h - s * .57)
-    c.drawImage(flag(), x + (side < 0 ? -w : 0), l.y - h + s * .21, w, w * 1.12)
-  }
-  if (l.d < p.d + 60) squall(near, f.side, t, true, (dx, y, u, r, alpha) => {
-    const x = l.x + s * dx
-    if (x < 0 || x > width || s > 124) return
-    c.globalAlpha = alpha * visibility(l.d - p.d, 60)
-    oval(c, 'white', x, l.y - s * y, r * s * .61)
-  })
-  c.globalAlpha = 1
-}

@@ -41,7 +41,8 @@ test('new course landmarks span a lap, fit their reserved sites and leave headro
       const [start, len, , build] = run
       tour.add(build)
       assert.ok(layout.gates.every(g => g + 50 < start || start + len < g - 9))
-      let count = 0
+      const faces = []
+      let count = 0, insects = 0
       const check = p => {
         assert.ok(p.every(Number.isFinite))
         assert.ok(p[2] >= start && p[2] <= start + len)
@@ -54,19 +55,34 @@ test('new course landmarks span a lap, fit their reserved sites and leave headro
           check(b)
           check(c)
           check(d)
-          clearance(a, b)
-          clearance(b, c)
-          clearance(c, d)
-          clearance(d, a)
-          clearance(a, c)
+          faces.push([a, b, c, d])
         },
-        billboard(p) {
+        billboard(p, width, height, uv, color, alpha, material) {
           count++
           check(p)
+          if (track.id !== 5 || material !== -4) return
+          // The little light must share the tail of a flying insect.
+          // Bodies and wings can move under a fixed overhead structure.
+          const body = faces.splice(-6)
+          assert.equal(body.length, 6)
+          assert.equal(body[0][0], p, 'a firefly glow needs its solid body')
+          for (const face of body) for (const q of face) {
+            assert.ok(q[1] > 2.4)
+            assert.ok(Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) < .6)
+          }
+          insects++
         },
       }
       renderRuns(draw, world, w, { d: start - 40 }, start - 53, start, [run])
-      assert.ok(count > 0 && count < 1800)
+      for (const [a, b, c, d] of faces) {
+        clearance(a, b)
+        clearance(b, c)
+        clearance(c, d)
+        clearance(d, a)
+        clearance(a, c)
+      }
+      if (track.id === 5) assert.ok(insects === 39 || insects === 2 * 39)
+      assert.ok(count > 0 && count < 1800 + 6 * insects)
     }
     assert.ok(tour.size >= 3)
     for (const build of tour) {

@@ -2,7 +2,7 @@ import { bodyColor, buildBody, designs, alloy, ink, rubber as tyre, steel as met
 import { createVehicle, paint, trim, rally, wheelWidth, wheelRadius, hubHeight } from './vehicle.js'
 import { createKart } from './kart.js'
 import { sculpt, materials } from './sculpt.js'
-import { studioFrame } from './joints.js'
+import { seatFrame, studioFrame, transform } from './joints.js'
 import { occlude } from './contact-light.js'
 import { smooth, sides as pair, tau } from './math.js'
 import { resizeCanvas } from './programs.js'
@@ -574,7 +574,7 @@ function finish({ id: car, patch, ball, tube, mix }, race = false) {
     )
 }
 
-export function garageModel(car, rear = false) {
+export function garageModel(car) {
   const points = [], quads = []
   const gloss = materials.indexOf('gloss'),
     metal = materials.indexOf('metal'),
@@ -610,21 +610,28 @@ export function garageModel(car, rear = false) {
   const vehicle = createVehicle()
   vehicle(
     { quad, billboard() {} },
-    { frame, at, power: 1, studio: !rear },
+    { frame, at, power: 1, studio: true },
     createKart({ car }, 0, false, 0, 0, 0),
     true,
     0
   )
-  const features = rear ? [] : designs[car] ? [buildBody, finish] : [finish]
+  const features = designs[car] ? [buildBody, finish] : [finish]
   const mesh = sculpt(car, 2, features, { points, quads, lift: chassisLift(car) })
-  return rear ? mesh : occlude(mesh, 1)
+  return occlude(mesh, 1)
 }
 
-export function kartView(car, angle, t) {
-  const pitch = 0.363 + 0.048 * sin(t * 1.26)
-  const bones = new Float32Array(studioFrame(angle - 0.628, -0.778, 9, pitch))
+// The garage and the loading stage share a cap on CPU raster work.
+export const kartLimit = (painter, size) => painter ? size : Math.min(384, size)
+
+export function kartView(car, angle, t, occupied = false) {
+  const yaw = angle - 0.628
+  const pitch = occupied ? 0.153 + 0.019 * sin(t) : 0.363 + 0.048 * sin(t * 1.26)
+  const bones = new Float32Array(studioFrame(yaw, occupied ? -1.31 : -0.778, 9, pitch))
   const zoom = car === 6 ? 3.18 : car === 11 ? 3.23 : car === 2 || car === 10 ? 3.36 : 3.48
-  return { bones, zoom }
+  if (!occupied) return { bones, zoom }
+  const lift = chassisLift(car)
+  const seat = seatFrame((x, y, z) => transform(bones, [x, y + lift, z]))
+  return { bones, zoom: zoom * 0.95, seat, yaw }
 }
 
 // A free camera can see the front arches. Keep the static panels separate
@@ -634,18 +641,11 @@ export function buildShell(car, detail) {
   return sculpt(car, detail, [racePanels])
 }
 
-export function createGarage({ window, cast, raster, rasterTile }) {
+export function createGarage({ window, cast, raster }) {
   const { document } = window
   const { requestKart } = cast
   const stages = new WeakMap()
   let deck, displayed
-
-  // The Canvas race caches the rear projection once, using the same road
-  // mesh and rolling contacts. The upper half stays clear for the pilot.
-  function kartRear(canvas, car) {
-    const view = studioFrame(Math.PI, -1.795, 11, 0.121)
-    rasterTile(canvas, garageModel(car, true), view, [5.042, 5.165, 0, 0], [-0.52, 0.76, -0.47])
-  }
 
   let contact
   const flares = new Map()
@@ -785,7 +785,7 @@ export function createGarage({ window, cast, raster, rasterTile }) {
       return
     }
     const n = Math.min(
-      painter ? size : 384,
+      kartLimit(painter, size),
       Math.ceil(canvas.closest('.miniature').clientWidth * window.devicePixelRatio * 1.66)
     )
     if (!n) return
@@ -818,5 +818,5 @@ export function createGarage({ window, cast, raster, rasterTile }) {
   }
 
   const raceShell = (car, detail) => cast.requestShell(car, detail, buildShell)
-  return { garageFrame, kartRear, raceShell }
+  return { garageFrame, raceShell, ground }
 }

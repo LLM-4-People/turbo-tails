@@ -1,4 +1,4 @@
-import { createGarage } from './garage.js'
+import { createGarage, garageModel, kartLimit, kartView } from './garage.js'
 import {hoist} from './hoist.js'
 import {performancePose} from './stagecraft.js'
 import {driverCount} from './sculpt.js'
@@ -16,19 +16,29 @@ const badgeSize = 192
 const across = 2
 const perSheet = across ** 2
 const pulse = (t, start, hold, end) => smooth((t-start)/.31) * smooth((end-t)/(end-hold))
+const entering = elapsed => 1 - smooth(elapsed / .84)
 
 // The ears, frills and antlers need different headroom. Keep the zoom
 // and vertical centre together for each shot, with one shared default.
 const standard = {
-  badge:[4.34,.037], bust:[4.03,-.026], seat:4, display:[2.84,.477], winner:[2.80,.30],
+  badge:[4.34,.037], bust:[4.03,-.026], display:[2.84,.477], winner:[2.80,.30],
 }
 const framing = {
-  1:{badge:[3.63,-.20],bust:[3.51,-.24],seat:3.42,display:[2.48,.228],winner:[2.53,.16]},
-  8:{...standard,badge:[3.87,.037],bust:[3.72,-.026],seat:3.72,display:[2.78,.451]},
-  9:{badge:[4.03,-.076],bust:[3.72,-.11],seat:3.72,display:[2.65,.353],winner:[2.64,.218]},
+  1:{badge:[3.63,-.20],bust:[3.51,-.24],headroom:.93,display:[2.48,.228],winner:[2.53,.16]},
+  8:{...standard,badge:[3.87,.037],bust:[3.72,-.026],display:[2.78,.451]},
+  9:{badge:[4.03,-.076],bust:[3.72,-.11],display:[2.65,.353],winner:[2.64,.218]},
   10:{...standard,badge:[4.12,.037],display:[2.80,.455]},
 }
 export const studioFraming = skin => framing[skin] ?? standard
+
+// Seated pilots share the steering and pedal locations used on the road.
+// The camera stays on the open side of the cockpit through the greeting.
+export function lineupView(car, skin, elapsed, entrance = entering(elapsed)) {
+  const pan = .237 * Math.sin(elapsed * 1.09) - .22 * entrance
+  const view = kartView(car, pan, elapsed, true)
+  view.zoom *= studioFraming(skin).headroom ?? 1
+  return view
+}
 
 export function createStudio({ window = globalThis, signal, idleMs, size = 768 } = {}) {
   const { document } = window
@@ -36,7 +46,7 @@ export function createStudio({ window = globalThis, signal, idleMs, size = 768 }
   const cast = createCast({ window, idleMs })
   const { prepareModels, available, model } = cast
   const { raster, rasterFrame, rasterTile } = createRaster(signal)
-  const { garageFrame, kartRear, raceShell } = createGarage({ window, cast, raster, rasterTile })
+  const { garageFrame, raceShell, ground } = createGarage({ window, cast, raster })
   const stages = new WeakMap()
   const heads = [], sheets = []
   let painter, lastThumbnail, prepared, context, palette
@@ -71,7 +81,7 @@ export function createStudio({ window = globalThis, signal, idleMs, size = 768 }
     gl.enable(gl.DEPTH_TEST)
     gl.enable(gl.SCISSOR_TEST)
     const list = []
-    painter = (target, actor, lens) => {
+    painter = (target, actor, lens, kart) => {
       const n = target.width
       if (n > surface.width) {
         resizeCanvas(surface, size)
@@ -82,8 +92,9 @@ export function createStudio({ window = globalThis, signal, idleMs, size = 768 }
       gl.viewport(0, 0, n, n)
       gl.scissor(0, 0, n, n)
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-      list.length = 1
-      list[0] = actor
+      list.length = 0
+      if (kart) list.push(kart)
+      list.push(actor)
       if (actor.cup) list.push({ ...actor, skin: trophyId })
       draw(list, 0, lens, light, null, 0, 0, 0, neutral, neutral)
       const ctx = target.getContext('2d')
@@ -94,13 +105,14 @@ export function createStudio({ window = globalThis, signal, idleMs, size = 768 }
     surface.addEventListener('webglcontextlost', closeStudio, { once: true })
   }
 
-  function poseTo(canvas, skin, base, lens, t, pose, paint = raster) {
+  function poseTo(canvas, skin, base, lens, t, pose, paint = raster, kart) {
     const best = canvas.width >= 235 ? 2 : 1
     const detail = available(skin, best) ? best : available(skin, 1) ? 1 : 0
     // Both renderers consume the palette synchronously before the next pose.
-    palette = joints(base, { skin }, t, pose, true, palette)
-    if (!painter?.(canvas, { skin, detail, bones: palette, alpha: 1, cup: pose.cup }, lens)) {
-      paint(canvas, model(skin, detail), palette, lens, light, pose.cup ? 1 : 0)
+    palette = joints(base, { skin }, t, pose, !kart, palette)
+    if (!painter?.(canvas, { skin, detail, bones: palette, alpha: 1, cup: pose.cup }, lens, kart)) {
+      if (kart) raster(canvas, kart.asset, kart.bones, lens, light, 1)
+      paint(canvas, model(skin, detail), palette, lens, light, kart ? 2 : pose.cup ? 1 : 0)
       if (pose.cup) raster(canvas, model(trophyId, detail), palette, lens, light, 2)
     }
   }
@@ -172,7 +184,7 @@ export function createStudio({ window = globalThis, signal, idleMs, size = 768 }
     const [beat,lean,hop]=temperaments[skin]
     const champion=!!canvas.closest('.champion')
     const companion=!!canvas.closest('.companion')
-    const garage=!!canvas.closest('.lineup')
+    const garage=canvas.hasAttribute('data-lineup')
     const full=!!canvas.closest('.display')
     const small=!!canvas.closest('.model')
     const w=canvas.clientWidth
@@ -191,13 +203,35 @@ export function createStudio({ window = globalThis, signal, idleMs, size = 768 }
     let state=stages.get(canvas)
     if(!state || state.skin!==skin){
       const previous = state?.angle
-      state={skin,start:now,look:0,up:0,angle:previous??0,previous,cue:now,next:now+beat*1200,turns:0,last:0,ready:false}
+      // Keep the chassis on its turntable while the pilot changes.
+      const start = garage && state ? state.start : now
+      state = {
+        skin, start, look: 0, up: 0, angle: previous ?? 0, previous, cue: now,
+        next: now + beat * 1200, turns: 0, last: 0, ready: false,
+        asset: state?.asset, car: state?.car,
+      }
       stages.set(canvas,state)
     }
-    const n=Math.min(size,Math.max(90,Math.ceil(w*window.devicePixelRatio*(w<205?1.65:1.15))))
+    // Give controls the first paint. Share the turntable cache and its
+    // on-demand builder if the browser can't start or keep the worker.
+    if (garage && +canvas.dataset.lineup !== state.car &&
+        (state.asset || now - state.start >= 120 || canvas.closest('.departure'))) {
+      const car = +canvas.dataset.lineup
+      const asset = cast.requestKart(car, garageModel)
+      if (asset) {
+        state.car = car
+        state.asset = asset
+        state.drawn = false
+      }
+    }
+    const limit = garage ? kartLimit(painter, size) : size
+    const n=Math.min(limit,Math.max(90,Math.ceil(w*window.devicePixelRatio*(w<205?1.65:1.15))))
     const ready=available(skin,n>=235?2:1)
     canvas.orbit?.(now,pads,state.angle)
-    if(canvas.width===n&&state.ready===ready&&state.drawn&&((small&&state.small&&(canvas.spin===undefined||state.angle===canvas.spin))||now-state.last<(full?15:31)))return
+    const delay = full ? 15 : garage && !painter ? 62 : 31
+    if (canvas.width === n && state.ready === ready && state.drawn &&
+      ((small && state.small && (canvas.spin === undefined || state.angle === canvas.spin)) ||
+        now - state.last < delay)) return
     if (small) {
       if (lastThumbnail === now) return
       lastThumbnail = now
@@ -218,7 +252,7 @@ export function createStudio({ window = globalThis, signal, idleMs, size = 768 }
       state.next=now+beat*(1380+Math.random()*860)
     }
     const event=(now-state.cue)*.001
-    const side=companion?(canvas.closest('.companion').matches(':last-child')?-1:1):lean>0?-1:1
+    const side=garage?-1:companion?(canvas.closest('.companion').matches(':last-child')?-1:1):lean>0?-1:1
     const cycle=elapsed*6.283/beat
     const bounce=!small&&champion?pulse(elapsed,.28,.62,1.05)+.63*pulse(elapsed,1.19,1.56,1.97):0
     const greet=!small&&(champion||state.turns%3!==1)
@@ -226,7 +260,7 @@ export function createStudio({ window = globalThis, signal, idleMs, size = 768 }
     const wave=attention*(1-.08*Math.sin(event*11.4))
     const hopUp=bounce*.12+.017*hop*Math.sin(cycle*1.99)
     const orbit=full&&!small?6.283185*smooth((elapsed-2.62)/1.64):0
-    const entrance=small?0:1-smooth(elapsed/.84)
+    const entrance=small?0:entering(elapsed)
     const target=canvas.spin??(orbit+side*(.29+.71*entrance+.24*Math.sin(cycle)))
     state.angle=target
     // A new gesture can lead with the opposite shoulder. Let the driver
@@ -249,10 +283,22 @@ export function createStudio({ window = globalThis, signal, idleMs, size = 768 }
     }
     const camera=studioFraming(skin)
     let [lens,center]=camera.bust
-    if(garage)lens=camera.seat
     center+=hopUp
-    let pitch=.051
-    if(full){
+    let pitch=.051, kart, seat
+    if (garage && state.asset) {
+      const { car, asset } = state
+      const view = lineupView(car, skin, elapsed, entrance)
+      lens = view.zoom
+      seat = view.seat
+      kart = { asset, bones: view.bones, alpha: 1 }
+      pose.focus = -view.yaw * .77 + .11 * attention
+      pose.shoulder = pose.focus * .27
+      pose.gazeY = .063
+      pose.lift = Math.min(wave, 1)
+    } else if (garage) {
+      lens = camera.display[0]
+      center = camera.display[1] + hopUp
+    } else if(full){
       pose=performancePose(skin,elapsed,cycle,event,state.turns)
       pose.focus+=.21*state.look
       pose.duck-=.16*state.up
@@ -268,8 +314,10 @@ export function createStudio({ window = globalThis, signal, idleMs, size = 768 }
       center=camera.winner[1]+cup.rise
       pitch=0
     }
-    const base=studioFrame(state.angle,center,6,pitch)
-    poseTo(canvas,skin,base,[lens,lens,0,0],elapsed*60,pose)
+    const base=seat ?? studioFrame(state.angle,center,6,pitch)
+    poseTo(canvas,skin,base,[lens,lens,0,0],elapsed*60,pose,raster,kart)
+    if (kart) ground(canvas, kart.bones, state.car, lens)
+    if (garage) canvas.classList.toggle('assembled', !!kart)
     canvas.classList.add('shaded')
     canvas.reveal?.()
   }
@@ -281,7 +329,7 @@ export function createStudio({ window = globalThis, signal, idleMs, size = 768 }
         garageFrame(canvas,now,pads,painter,size,light)
         continue
       }
-      if(canvas.closest('.lineup')&&!canvas.closest('.warming'))continue
+      if(canvas.hasAttribute('data-lineup')&&!canvas.closest('.warming'))continue
       portraitFrame(canvas,now,pads)
     }
   }
@@ -301,5 +349,5 @@ export function createStudio({ window = globalThis, signal, idleMs, size = 768 }
 
   if (signal?.aborted) dispose()
   else signal?.addEventListener('abort', dispose, { once: true })
-  return { cast, headshot, setupStudio, stageActors, kartRear, raceShell, raster, rasterFrame, yieldFrame }
+  return { cast, headshot, setupStudio, stageActors, raceShell, raster, rasterFrame, yieldFrame }
 }

@@ -1,12 +1,9 @@
 {
   "original": {
-    "fleet.avif": "cef636838683070426da6f0abc99268aa3c9b9ff7e72d16defa5300793393770",
-    "garage.avif": "c7a210f4765823b5f092d04e8176484bf082166c6fa26ed211f8bddae483f1d2",
     "garden.avif": "dcf6d7dd109bb87187706bed9e4f3eeb340a6b32ab90837d5c8ee650a6bb7033",
     "grid.avif": "ad09aa44334bb739c468cd61e06bed24301b85e88a7a3d2ced33be3fb4baa80c",
     "grid2.avif": "147a518fa2aba44530c8220e092fc298606dd7eabbb0819e4ceca325b68d063e",
     "horizon.avif": "fa18f13a695c1601294ff9a8a85d6af97417d818a6185c9fc5d92703d026de69",
-    "life.avif": "a6f0995d76ba58809f7133e297727b90072f61ca6fad462cda0fb4d637612d7f",
     "logo.avif": "ad1bc3a35405ff409521db96c4e877bc1eb68186587e3ecd9fa3470e2b427cf2",
     "mark.svg": "30e6ee3db3266616dcb97154f0341cadd3697eea94dcbe3fad0471ef67746f0f",
     "places.avif": "23097722cd7ed613c0bf40f311be11e2c03b2aeb19bee32981b7daeba98a3f62",
@@ -30,6 +27,8 @@
     "engine.mp3": "a1aeaecfcd106406a7393b40b42d3e3f437f68d52c2564c483bc089708b71b50"
   },
   "rally": {
+    "fleet.avif": "8e3a3e19c73083a58b011d22c2a94aa3c9a117d83f50545dc309af378a4b80b4",
+    "garage.avif": "7241d6cb23a329e6b0e0ca228864129f89018ed8c3999cbfc37f4de98cdcc077",
     "rally.avif": "ecd36b9bb486c55051ed04c1829d4576f024610f11293db51af818ca612a29d2"
   },
   "brand": {

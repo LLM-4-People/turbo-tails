@@ -1,3 +1,4 @@
+import { anchored, sceneryCanopy, sceneryModel } from './scenery-model.js'
 import { shaderPalette } from './stream.js'
 import { sight } from './track.js'
 import { spire as pillar } from './expansion.js'
@@ -33,10 +34,8 @@ function vault(id, compact) {
 const fish = [
   [-1.08, 0.13],
   [-0.47, 0.35],
-  [0.07, 0.64],
-  [0.58, 0.72],
+  [0.34, 0.71],
   [1.19, 0.54],
-  [1.63, 0.24],
   [1.78, 0],
 ]
 const orb = Array.from({ length: 9 }, (_, j) => [
@@ -51,6 +50,9 @@ const lens = [
   [1, -4, 0],
 ]
 const glass = [0, -4, 1, -4]
+const pane = [[.8, 0], [1, .59], [.9, 1]]
+const lampFoot = [[.49, 0], [1, 1]]
+const lampHood = [[1, 0], [.27, 1]]
 const taper = [
   [1, 0],
   [0.86, 0.92],
@@ -86,7 +88,7 @@ export function tunnels(draw, world, w, p, start, t) {
 
 function build(
   { quad, billboard, distance, atlas },
-  { at: road, compact },
+  world,
   id,
   camera,
   start,
@@ -95,7 +97,9 @@ function build(
 ) {
   // Let a fully deployed wing pass the lanterns even on the outside
   // kerb. Only the reflectors attach directly to the guardrails below.
-  const at = (z, x, y) => road(z, x * 1.14, y)
+  const { at: road, frame, compact, sideLimit } = world
+  const spanScale = 1.14
+  const at = (z, x, y) => road(z, x * spanScale, y)
   const { start: mouth, end, variant = 0 } = tunnel
   const [light, accent, rim, reveal, body, texture] = palettes[id]
   const arc = sections[id][compact ? 1 : 0]
@@ -138,23 +142,24 @@ function build(
   function halo(point, size, color, alpha = 0.54) {
     billboard(point, size, size, undefined, color, alpha, -9)
   }
-  function box(x, b, z, dx, h, dz, color, m) {
-    const pt = (a, b, d) => at(z + d, a, b)
-    const x1 = x - dx / 2,
-      x2 = x + dx / 2,
-      top = b + h
-    const a = pt(x1, b, 0),
-      c = pt(x2, b, 0),
-      d = pt(x2, top, 0),
-      e = pt(x1, top, 0)
-    const f = pt(x1, b, dz),
-      g = pt(x2, b, dz),
-      k = pt(x2, top, dz),
-      l = pt(x1, top, dz)
-    quad(a, c, d, e, color, m, [0, 0, dx, h])
-    quad(c, g, k, d, color, m, [0, 0, dz, h])
-    quad(e, d, k, l, color, m, [0, 0, dx, dz])
-    quad(f, a, e, l, color, m, [0, 0, dz, h])
+  // Rake lights along the road, or slope a brace across the facade.
+  // Each end shares all four corners with its sides, even on a bank.
+  function box(x, b, z, dx, h, dz, color, m, rake = 0, rise = 0) {
+    const x1 = x - dx / 2, x2 = x + dx / 2, top = b + h
+    const a = at(z, x1, b), c = at(z, x2, b + rise)
+    const d = at(z + rake, x2, top + rise), e = at(z + rake, x1, top)
+    const f = at(z + dz, x1, b), g = at(z + dz, x2, b + rise)
+    const k = at(z + dz + rake, x2, top + rise), l = at(z + dz + rake, x1, top)
+    const face = [0, 0, dx, h], side = [0, 0, dz, h], end = [0, 0, dx, dz]
+    // The lacquer and timber shaders already light each facet. Give
+    // prelit lamps a darker return and sill, including from behind.
+    const shade = m === -26 ? color - ((color >>> 2) & 0x3f3f3f) : color
+    quad(c, a, e, d, rake ? shade : color, m, face)
+    quad(f, g, k, l, rake ? shade : color, m, face)
+    quad(g, c, d, k, rake ? color : shade, m, side)
+    quad(a, f, l, e, rake ? color : shade, m, side)
+    quad(e, l, k, d, color, m, end)
+    if (b >= 0 || b + rise >= 0) quad(a, c, g, f, shade, m, end)
   }
 
   const scene = { quad, pt: (x, y, d) => at(d, x, y) }
@@ -201,29 +206,11 @@ function build(
   // Keep the garden on the facade, even as the camera rounds a bend.
   // Sorting the fronds behind the flowers also preserves cutout edges.
   const garden = []
-  const corners = [
-    [0, 1, 0],
-    [1, 1, 0],
-    [1, 0, 0],
-    [0, 0, 0],
-  ]
   function bloom(z, x, y, h, cell, w = Math.sign(x) * h, color = 0xffffff, sway = 0) {
-    const left = x - w * 0.5,
-      right = x + w * 0.5
-    const plant = (x, k, f) => at(z, x + sway * k * h, y + (k - 0.091) * h + sway * f * w)
-    garden.push([
-      z,
-      plant(left, 1, 0.5),
-      plant(right, 1, -0.5),
-      plant(right, 0, -0.5),
-      plant(left, 0, 0.5),
-      color,
-      cell,
-    ])
+    garden.push([z, x * spanScale, y, w * spanScale, h, cell, color, sway * spanScale])
   }
   function canopy(z, x, y, w, h, color, sway) {
-    const [u, v, l, r] = atlas.wilds[8]
-    bloom(z, x, y, h, [u, v, l, v + (r - v) * 0.47], w, color, sway)
+    bloom(z, x, y, h, sceneryCanopy(atlas.wilds[8]), w, color, sway)
   }
 
   // The glowing footings are part of the reveal. Use the same local
@@ -261,15 +248,8 @@ function build(
       box(x, -1.42, z - 2.77, 1.72, 7.02, 1.69, reveal, -34)
       for (let i = 0; i < 5; i++) {
         const y = 0.31 + i * 1.03
-        const lane = (a, h) => at(z - 2.83, x + a * s, y + h)
-        quad(
-          lane(-0.77, 0),
-          lane(0.76, 0.27),
-          lane(0.76, 0.92),
-          lane(-0.77, 0.65),
-          i === variant + 1 ? accent : light,
-          -26
-        )
+        box(x, y + (s < 0 ? .27 : 0), z - 2.83, 1.53, .65, .14,
+          i === variant + 1 ? accent : light, -26, 0, s * .27)
       }
     } else if (id === 3) {
       mount(-1.3, 1.14, 8.63, prism, rim, -41, 2.14, 0.78)
@@ -315,7 +295,7 @@ function build(
     }
     edge(0.33, 3.1, body, texture, jagged ? 0.72 : 0)
     edge(-2.45, 3.63, reveal, texture, jagged ? 0.87 : 0)
-    edge(-4.8, 0.12, body, texture)
+    edge(-4.8, 0, body, texture)
     for (const s of sides) {
       const pos = at(z - 2.16 * facing, 10.59 * s, 6.46)
       halo(pos, 8.5, light, 0.59)
@@ -367,23 +347,28 @@ function build(
           spire(z0, x, -1, w, height, lean, body, texture)
           if (id === 4 && (i % 2 === 0 || left)) {
             // Cooling basalt leaves a narrow, overhanging tongue of molten rock.
-            const wall = (u, v) => [
-              x + u + lean * v + 0.34 * Math.sin(v * 8 + x),
-              -1 + height * v,
-              -w * (1.075 - 0.26 * v),
-            ]
-            for (let row = 0; row < 5; row++) {
-              const k = row * 0.2,
-                points = [wall(-0.41, k), wall(0.41, k), wall(0.41, k + 0.2), wall(-0.41, k + 0.2)]
-              quad(
-                ...points.map(([x, y, d]) => at(z0 + d, x, y)),
-                0xff7019,
-                -43,
-                undefined,
-                1,
-                ...points
-              )
+            // Sink both flanks into the basalt, so the overhang retains
+            // a glowing edge even in a side or reverse view.
+            const seam = (v) => {
+              const center = x + lean * v + .34 * Math.sin(v * 8 + x)
+              const front = -w * (1.075 - .26 * v), back = -.32 * w
+              const y = height * v - 1
+              const point = (u, d) => [at(z0 + d, u, y), [u, y, d]]
+              return [point(center - .41, front), point(center + .41, front),
+                point(center + .41, back), point(center - .41, back)]
             }
+            const hot = (a, b, c, d) => quad(a[0], b[0], c[0], d[0], 0xff7019, -43, undefined, 1,
+              a[1], b[1], c[1], d[1])
+            let below = seam(0)
+            for (let row = 1; row <= 5; row++) {
+              const above = seam(row * .2)
+              for (const i of [3, 0, 1]) {
+                const j = (i + 1) % 4
+                hot(below[i], below[j], above[j], above[i])
+              }
+              below = above
+            }
+            hot(below[0], below[1], below[2], below[3])
           }
           if (organic)
             canopy(
@@ -417,28 +402,38 @@ function build(
       }
     }
     if (id === 0) {
-      // A scallop shell with a polished pearl on the lintel.
+      // Both lobes of each flute share a ridge. A second hub behind
+      // the pearl gives the scallop a curved back and seals the two ends.
+      const edge = (a, r, d) => at(z - 1.66 + d, Math.sin(a) * r, 17.51 + Math.cos(a) * r)
+      const hinge = edge(0, 0, 0), back = edge(0, 0, .77)
+      const groove = a => edge(a, 6.71 + .42 * Math.cos(a * 3), 0)
+      let last = groove(-6.5 * .17)
+      quad(hinge, back, last, last, 0xcb7341, -34)
       for (let j = -6; j <= 6; j++) {
-        const a = j * 0.17
-        const edge = (a, r, d) => at(z - 1.66 + d, Math.sin(a) * r, 17.51 + Math.cos(a) * r)
-        const reach = 6.93 + 0.42 * Math.cos(a * 3)
-        const tip = edge(a, reach, -0.57)
-        for (const s of sides)
-          quad(
-            edge(a, 0, 0),
-            edge(a + s * 0.086, reach - 0.22, 0),
-            tip,
-            tip,
-            s > 0 ? 0xff9e37 : 0xffd87f,
-            -34
-          )
+        const a = j * .17
+        const tip = edge(a, 6.93 + .42 * Math.cos(a * 3), -.57)
+        const next = groove(a + .085)
+        quad(hinge, last, tip, tip, 0xffd87f, -34)
+        quad(hinge, tip, next, next, 0xff9e37, -34)
+        quad(back, tip, last, last, 0xe09338, -34)
+        quad(back, next, tip, tip, 0xffc45d, -34)
+        last = next
       }
+      quad(back, hinge, last, last, 0xcb7341, -34)
       const pearl = { pt: (x, y, d) => at(d, x, y + 17.67), quad }
       pillar(pearl, 0, -1.59, z - 2.15, 1.59, 3.18, orb, compact ? 9 : 15, 0xfff0df, -5)
       halo(at(z - 3.65, -0.13, 18.2), 4.1, 0xffcb87, 0.67)
     } else if (id === 1) {
       for (const s of sides) box(12.31 * s, -1, z - 1.55, 2.12, 18.9, 3.9, 0x924428, -33)
       box(0, 16.65, z - 2.22, 29.2, 1.49, 3.1, rim, -33)
+      for (const s of sides) {
+        // Diagonal oak braces sit beneath cast iron straps wrapping the
+        // lintel. The bolt heads project beyond both sides of the straps.
+        box(10.54 * s, 15.14 + 1.43 * s, z - 1.52, 3.89, .85, 1.52, 0xb6612d, -33, 0, -2.86 * s)
+        box(12.31 * s, 16.56, z - 2.31, .87, 1.67, 3.28, 0x563441, -34)
+        if (!compact) for (const h of [16.94, 17.64])
+          box(12.31 * s, h, z - 2.39, .23, .23, 3.44, 0xffcb63, -34)
+      }
       for (let i = -2; i <= 2; i++)
         spire(
           z + 6,
@@ -493,33 +488,46 @@ function build(
   // The fish stay behind the glass ribs. Their forked tails and fins
   // flex independently so a shoal moves even when the kart has stopped.
   function shoal(z, s, phase) {
+    function fin(a, b, c, d, color) {
+      quad(a, b, c, c, color, -26)
+      quad(b, d, c, c, color, -26)
+      quad(d, a, c, c, color, -26)
+    }
     for (let j = 0; j < (compact ? 2 : 4); j++) {
       const a = phase + 2.1 * j
       const v = 0.61 + 0.21 * Math.cos(phase + j)
       const depth = z + (j - 1) * 1.32 + 1.62 * Math.sin(phase * 0.29 + t * 0.017)
       const y = 4.76 + 1.35 * Math.cos(a) + 0.31 * Math.sin(t * 0.035 + a)
       const tail = 0.24 * Math.cos(a + t * 0.12)
-      const point = (u, h, r = 0) => at(depth + u * v * direction, s * (10.71 - r), y + h * v)
+      const point = (u, h, r = 0) => at(depth + u * v * direction, s * (10.66 - r), y + h * v)
       const tint = j % 2 === 0 ? 0x389ba1 : 0x175270
-      let top, mid, belly
+      // A diamond cross section carries the bright belly around to the
+      // far flank. The last ring narrows to a single point at the nose.
+      let top, mid, belly, far
       for (const [u, r] of fish) {
-        const upper = point(u, r),
-          center = point(u, 0, 0.17 * r),
-          bottom = point(u, -r * 0.91)
+        const upper = point(u, r), bottom = r ? point(u, -.91 * r) : upper
+        const inside = r ? point(u, 0, .36 * r) : upper, outside = r ? point(u, 0, -.36 * r) : upper
         if (top) {
-          quad(top, upper, center, mid, 0x0a3246, -26)
-          quad(mid, center, bottom, belly, tint, -26)
-        }
+          quad(top, upper, inside, mid, 0x0a3246, -26)
+          quad(mid, inside, bottom, belly, tint, -26)
+          quad(belly, bottom, outside, far, tint, -26)
+          quad(far, outside, upper, top, 0x104364, -26)
+        } else quad(upper, inside, bottom, outside, tint, -26)
         top = upper
-        mid = center
+        mid = inside
         belly = bottom
+        far = outside
       }
-      const fin = point(-1.07, -0.12),
-        back = point(-1.08, 0.13)
-      quad(point(-0.77, 0.19), point(-0.41, 1.16), point(0.34, 0.61), point(0.34, 0.31), 0x104364, -26)
-      quad(fin, back, point(-2.33, 0.91, tail), point(-1.78, 0.02, tail), tint, -26)
-      quad(fin, point(-1.78, 0.02, tail), point(-2.26, -0.87, tail), fin, 0x164863, -26)
-      halo(point(0.99, 0.14, 0.22), 0.29, 0x58ffff, 0.94)
+      // The fin folds along its spine and the two lobes of the tail
+      // meet at a narrow waist. Both keep their depth as the tail beats.
+      const l = point(-.67, .24, .1), r = point(-.67, .24, -.1), spine = point(.41, .56)
+      fin(l, r, point(-.41, 1.16), spine, 0x104364)
+      quad(l, spine, r, r, 0x104364, -26)
+      const waist = point(-1.78, .02, tail)
+      const left = point(-.98, 0, .09), right = point(-.98, 0, -.09)
+      fin(left, right, point(-2.33, .91, tail), waist, tint)
+      fin(right, left, point(-2.26, -.87, tail), waist, 0x164863)
+      halo(point(.99, .14, .24), .29, 0x58ffff, .94)
     }
   }
 
@@ -594,7 +602,8 @@ function build(
     skin(near, last, reveal, -27, lightAt(d), lightAt(k))
     for (let u = d; u < k; u += 3) {
       for (const s of sides) {
-        const line = (offset, h) => road(mouth + u + offset, s * 9.2, h)
+        // A luminous stripe painted on the inner face of the rail.
+        const line = (offset, h) => road(mouth + u + offset, s * 9.21, h)
         quad(line(0, 0.63), line(0, 0.74), line(3, 0.74), line(3, 0.63), guide, -26)
       }
     }
@@ -606,7 +615,9 @@ function build(
       const inset = ring(z + 0.1, radius)
       if (entry > 0) skin(near, inset, (d / stride) % 2 ? light : accent, -26, ...lens)
       else skin(near, inset, 0x111326, -26)
-      skin(inset, ring(z + 0.74, radius), 0x080e1f, -26)
+      const rear = ring(z + .74, radius)
+      skin(inset, rear, 0x080e1f, -26)
+      skin(rear, ring(z + .84), entry > 0 ? light : 0x111326, -26)
       for (const s of sides) {
         const x = s * 10.41
         const lamp = (d / stride + variant) % 3 === 0 ? accent : light
@@ -614,33 +625,35 @@ function build(
         let h = 1.72
         if (id === 0) {
           box(x, h - 0.19, z - 0.19, 0.47, 0.36, 1.28, lamp, -26)
-          box(x, h + 0.22, z - 0.12, 0.54, 0.08, 1.19, 0x256179, -26)
+          box(x, h + .16, z - .12, .54, .14, 1.19, 0x256179, -26)
         } else if (id === 1) {
           h = 5.46 + 0.78 * Math.sin(phase)
-          box(x, h - 0.46, z - 0.14, 0.36, 0.89, 0.54, lamp, -26)
-          box(x, h - 0.63, z - 0.22, 0.78, 0.18, 0.65, 0x2f1315, -26)
-          box(x, h + 0.43, z - 0.22, 0.73, 0.19, 0.65, 0x5f2b1b, -26)
-          box(x, h + 0.62, z - 0.04, 0.1, 2.65, 0.18, 0x2d1d1d, -26)
+          // The glass enters both brass cups. Their outer ends and the
+          // rear of the short bracket remain visible from the reverse lane.
+          const n = compact || Math.abs(z - camera) > 55 ? 4 : 6
+          pillar(lanternGlass, x, h - .46, z + .13, .34, .92, pane, n, lamp, -26, 0, 0)
+          pillar(scene, x, h - .64, z + .13, .42, .21, lampFoot, n, 0x864119, -26)
+          pillar(scene, x, h + .43, z + .13, .42, .26, lampHood, n, 0x67321d, -26)
+          box(x, h + .66, z + .07, .11, 6.58 - h, .14, 0x412422, -26)
+          box(x + s * .23, 7.13, z + .02, .74, .18, .46, 0x724124, -26)
         } else if (id === 2) {
-          // Raked lamps throw the same accent across both lanes.
-          const strip = (a, b) => at(z + a, x, h + b)
+          box(x + .35 * s, h - .54, z - .03, .54, 1.24, 2.44, 0x15143c, -26)
           for (const u of [0, 1.1])
-            quad(
-              strip(0.05 + u, -0.41),
-              strip(0.39 + u, -0.41),
-              strip(1.21 + u, 0.57),
-              strip(0.87 + u, 0.57),
-              lamp,
-              -26
-            )
+            box(x, h - .41, z + .05 + u, .17, .98, .34, lamp, -26, .82)
         } else if (id === 3) {
           const gem = (u, h, d) => at(z + d, x + u * s, h)
           const tip = gem(0, 2.11 + 0.61 * Math.sin(phase), 0.25)
           const foot = gem(0.36, 0.33, 0.25)
-          const center = gem(-0.31, 1.42, 0.49)
-          quad(foot, gem(0.24, 1.35, -0.18), tip, center, lamp, -26)
-          quad(foot, center, tip, gem(0.24, 1.35, 0.93), 0x175984, -26)
+          const center = gem(-.31, 1.42, .49), back = gem(.63, 1.42, .49)
+          const near = gem(.24, 1.35, -.18), far = gem(.24, 1.35, .93)
+          // Split along the equator. A tip-to-foot diagonal would fold
+          // each pair of adjacent facets back onto the same plane.
+          quad(near, tip, center, foot, lamp, -26)
+          quad(center, tip, far, foot, 0x175984, -26)
+          quad(far, tip, back, foot, 0x307faa, -26)
+          quad(back, tip, near, foot, 0x8fe7ff, -26)
         } else if (id === 4) {
+          box(x + .33 * s, h - .12, z, .49, 1.29, 3.16, 0x34131e, -26)
           for (let j = 0; j < 3; j++)
             box(x, h + j * 0.44, z - 0.03, 0.21, 0.16, 3.23, j === 0 ? light : 0x9d2109, -26)
         } else {
@@ -692,13 +705,22 @@ function build(
     const z = post - i * 6
     if (z < start || !distance(z - camera)) continue
     for (const s of sides) {
-      const point = road(z + 0.14, s * 9.39, 1.06)
+      const point = road(z + .14, s * 9.39, 1.13)
+      // The base also enters the sill when distant posts fold away.
+      const a = road(z + .01, s * 9.39, .96), b = road(z + .14, s * 9.53, .96)
+      const c = road(z + .29, s * 9.39, .96), d = road(z + .14, s * 9.25, .96)
+      quad(a, b, point, point, 0xfffcdb, -26)
+      quad(b, c, point, point, accent, -26)
+      quad(c, d, point, point, 0xfffcdb, -26)
+      quad(d, a, point, point, light, -26)
       billboard(point, 0.54, 0.41, undefined, 0xfffcdb, 0.98, -4)
       halo(point, 3.98 - 0.52 * i, i === 1 ? light : accent, 0.72)
     }
   }
-  for (const [z, a, b, c, d, color, cell] of garden.sort((a, b) => b[0] - a[0])) {
-    if (distance(z - camera)) quad(a, b, c, d, color, -10, cell, 1, ...corners)
+  for (const [z, x, y, w, h, cell, color, sway] of garden.sort((a, b) => b[0] - a[0])) {
+    if (!distance(z - camera)) continue
+    if (y <= 0) anchored(quad, world, z, x, w, h, cell, 0.409, sway, y)
+    else sceneryModel(quad, road(z, x, y), frame(z), w, h, cell, color, 1, sway, 0.409, sideLimit)
   }
 }
 

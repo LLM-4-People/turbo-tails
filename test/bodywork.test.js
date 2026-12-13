@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { designs } from '../public/bodywork.js'
+import { buildBody, designs, specialBody } from '../public/bodywork.js'
+import { materials, meshIndices, sculpt, surfaceOf, vertexStride } from '../public/sculpt.js'
 import { createGame } from '../public/game.js'
 import { sky, water } from '../public/branches.js'
 import { paint, trim, createVehicle } from '../public/vehicle.js'
-import { garageModel } from '../public/garage.js'
-import { vertexStride } from '../public/sculpt.js'
 
 const custom = Object.keys(designs).map(Number)
 const stock = paint.map((_, i) => i).filter((car) => !designs[car])
@@ -15,7 +14,7 @@ function sampler() {
   return sample.bind(null, createVehicle(), [])
 }
 
-function sample(vehicle, vectors, car, self, distance = 17, route = 0, deploy = 0, power = 1) {
+function sample(vehicle, vectors, car, self, distance = 17, route = 0, deploy = 0, power = 1, widths) {
   let faces = 0, span = 0, lamps = 0
   const space = {
     power,
@@ -38,6 +37,10 @@ function sample(vehicle, vectors, car, self, distance = 17, route = 0, deploy = 
       finite(c)
       finite(d)
       if (!na) return
+      if (widths) for (const [x, y] of [a, b, c, d]) {
+        const row = Math.floor(y * 10)
+        widths[row] = Math.max(widths[row] || 0, Math.round(Math.abs(x) * 100))
+      }
       finite(na)
       finite(nb)
       finite(nc)
@@ -72,16 +75,11 @@ test('each body keeps its own geometry and finite lights through both transforma
   for (const car of custom) {
     assert.equal(paint[car], designs[car].paint)
     assert.equal(trim[car], designs[car].trim)
-    const rear = garageModel(car, true)
-    assert.ok(rear.vertices.every(Number.isFinite) && rear.indexCount > 0)
     // Ignore pigments and topology. Compare the body width in decimetre
     // bands as viewed from behind, including the upper aerodynamic surfaces.
     const widths = []
-    for (let i = 0; i < rear.vertices.length; i += vertexStride) {
-      const row = Math.floor(rear.vertices[i + 1] * 10)
-      const width = Math.round(Math.abs(rear.vertices[i]) * 100)
-      widths[row] = Math.max(widths[row] || 0, width)
-    }
+    assert.ok(sample(car, false, 11, 0, 0, 1, widths).faces > 0)
+    assert.ok(widths.length > 0)
     silhouettes.add(widths.join(','))
     for (const route of [sky, water]) {
       assert.ok(sample(car, false, 74, route, 1, 2).faces < 32)
@@ -93,4 +91,36 @@ test('each body keeps its own geometry and finite lights through both transforma
     }
   }
   assert.equal(silhouettes.size, custom.length)
+})
+
+test('rigid panels keep each triangle, light and colour while sharing coincident points across seams', () => {
+  const cache = [], vector = (x, y, z) => [x, y, z], idle = () => {}
+  for (const car of custom) for (const detail of [0, 1]) {
+    const mesh = sculpt(car, detail, [buildBody])
+    const indices = meshIndices(mesh), v = mesh.vertices
+    const points = new Set(), normals = new Set()
+    let cursor = 0
+    function quad(a, b, c, d, color, material, uv, alpha, na, nb, nc, nd) {
+      if (cursor === indices.length) return // The moving attachments follow the rigid panels.
+      const first = indices[cursor] * vertexStride
+      const light = materials[surfaceOf(v[first + 3])] === 'light'
+      assert.equal(material, light ? -1 : -5)
+      for (let i = 0; i < 3; i++)
+        assert.equal(color >> (16 - 8 * i) & 255, Math.round(255 * v[first + 7 + i]))
+      const vertices = [a, b, c, d], axes = [na, nb, nc, nd]
+      for (const corner of [0, 1, 2, 0, 2, 3]) {
+        const point = vertices[corner], normal = axes[corner], start = indices[cursor++] * vertexStride
+        points.add(point)
+        normals.add(normal)
+        for (let i = 0; i < 3; i++) {
+          assert.equal(point[i], v[start + i])
+          assert.equal(normal[i], v[start + i + 4])
+        }
+      }
+    }
+    specialBody(cache, quad, idle, vector, vector, { ...base, car }, detail, 19, 1, false, idle)
+    assert.equal(cursor, indices.length)
+    assert.ok(points.size < v.length / vertexStride)
+    assert.ok(normals.size < v.length / vertexStride)
+  }
 })

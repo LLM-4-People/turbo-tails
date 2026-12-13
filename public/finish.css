@@ -136,10 +136,6 @@
 .persona {
   background-repeat: no-repeat;
 }
-.lineup .shell,
-.car .display .miniature i::before {
-  background: var(--fleet) var(--corner, left top) / 200% 200% no-repeat;
-}
 .avatar {
   display: block;
   width: 2.3em;

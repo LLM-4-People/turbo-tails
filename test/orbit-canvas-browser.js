@@ -14,7 +14,7 @@ async function checkOrbit(page, canvasOnly) {
       const { createGraphics } = await import('/graphics.js')
       const { createGame } = await import('/game.js')
       const { rigs } = await import('/camera.js')
-      const { hz } = await import('/track.js')
+      const { hz, flyoverTicks } = await import('/track.js')
       const { atlasLayout } = await import('/gpu.js')
       const { createChaseView } = await import('/orbit.js')
       const { createOrbitInput } = await import('/orbit-input.js')
@@ -50,8 +50,8 @@ async function checkOrbit(page, canvasOnly) {
       }
       signal.addEventListener('abort', () => { proto.getImageData = read }, { once: true })
       // Keep the application's controller listeners and race target intact.
-      const shells = []
-      let shell, projections = 0
+      const shells = [], meshes = [], targets = new Set()
+      let frame, nudge = false
       const { loadScene, render, interruptScene } = createGraphics({
         window,
         signal,
@@ -60,17 +60,24 @@ async function checkOrbit(page, canvasOnly) {
           ...studio,
           raceShell(car, detail) {
             shells.push(car)
-            shell = studio.raceShell(car, detail)
+            const shell = studio.raceShell(car, detail)
+            meshes.push(shell)
             return shell
           },
+          rasterFrame(target) {
+            frame = studio.rasterFrame(target)
+            targets.add(target)
+            return frame
+          },
           raster(target, mesh, ...args) {
-            if (mesh === shell) projections++
+            targets.add(target)
             return studio.raster(target, mesh, ...args)
           },
         },
         controls,
         chaseView(world, seat, ...args) {
           if (world.track.circuit === 3) return { x: Math.PI / 2, mix: rigs[0], field: 1 }
+          if (nudge) return { x: .0001, mix: rigs[0], field: 1 }
           // Let the camera ease to the requested angle while keeping
           // the race, weather and driver animation at the reference tick.
           cameraTick += 2 * hz
@@ -104,15 +111,8 @@ async function checkOrbit(page, canvasOnly) {
       }
       let split = false
       bindOrbit(canvas, () => split, { active: () => true, down: () => false })
-      // Let Canvas initialize sprite filtering before the reference shot.
-      if (canvasOnly) {
-        for (let i = 0; i < 3; i++) {
-          render(race, [0], settings, false)
-          await new Promise(requestAnimationFrame)
-        }
-      }
       const grid = createGame(1234, { circuit: 0, racers: 6 }, [driver])
-      shells.length = 0
+      shells.length = meshes.length = 0
       render(grid, [0], settings, false)
       if (shells.length !== grid.players.length || grid.players.some(p => !shells.includes(p.car)))
         throw Error('A chassis was missing before the first camera input')
@@ -126,10 +126,38 @@ async function checkOrbit(page, canvasOnly) {
         render(grid, [0], settings, false)
         if (shells.length !== 1 || shells[0] !== driver.car) throw Error('A distant chassis stayed opaque')
       } else {
-        // No worker completion can intervene between these draws.
-        const before = projections
+        // A stationary camera still resolves moving drivers against the
+        // road, using one persistent colour and depth target for every kart.
+        const before = frame
+        const first = meshes.splice(0)
+        // Compare the visible ground with a second draw extending the
+        // texture all the way behind the track and drivers.
+        const cropped = context.getImageData(0, 0, canvas.width, canvas.height).data
+        let shortened = false
+        context.fillRect = function (x, y, w, h) {
+          if (this.fillStyle instanceof CanvasPattern) {
+            shortened = h < 1440
+            h = 1440
+          }
+          proto.fillRect.call(this, x, y, w, h)
+        }
         render(grid, [0], settings, false)
-        if (!before || projections !== before) throw Error('A stationary chassis was projected again')
+        delete context.fillRect
+        const full = context.getImageData(0, 0, canvas.width, canvas.height).data
+        if (!shortened || !full.every((v, i) => v === cropped[i]))
+          throw Error('Ground texture coverage changed visible pixels')
+        if (!before || before.frame !== frame.frame || before.depth !== frame.depth || targets.size !== 1)
+          throw Error('Canvas replaced the race buffers at a fixed resolution')
+        if (meshes.length !== first.length || first.some((mesh, i) => mesh !== meshes[i]))
+          throw Error('Canvas rebuilt an unchanged chassis')
+        // The panorama must meet opaque ground even when the crane
+        // first appears high over the starting line.
+        grid.tick -= Math.floor(flyoverTicks / 3) - 1
+        context.clearRect(0, 0, canvas.width, canvas.height)
+        render(grid, [0], settings, false)
+        const { data } = context.getImageData(0, 0, canvas.width, canvas.height)
+        for (let i = 3; i < data.length; i += 4)
+          if (data[i] !== 255) throw Error('Previous frame visible through the skyline')
       }
       // Match the same level of detail before and after a full turn.
       // The real worker can finish between two pointer events.
@@ -154,6 +182,7 @@ async function checkOrbit(page, canvasOnly) {
         // The cost of readback must not change the renderer's resolution.
         interruptScene()
         shells.length = 0
+        nudge = key === 'nudge'
         render(race, split ? [0, 1] : [0], settings, false)
         if (!shells.includes(driver.car)) throw Error('Missing chassis in ' + key)
         const samples = split ? [80, 400] : [160]
@@ -171,11 +200,6 @@ async function checkOrbit(page, canvasOnly) {
           frames.set(key + i, image)
           if (!previous) return 0
           const before = frames.get(previous + i)
-          // Canvas can refine distant sprite filtering between identical
-          // poses. For a return to centre, compare the road and kart, and
-          // verify the exact world-space pose above. Check alpha everywhere.
-          const centered = canvasOnly && (key === 'full' || key === 'reset')
-          const firstByte = centered ? (canvas.height / 2 - top) * width * 4 : 0
           let changed = 0
           for (let k = 0; k < image.length; k += 4) {
             if (!image[k + 3]) throw Error('Hole in the race view')
@@ -183,9 +207,9 @@ async function checkOrbit(page, canvasOnly) {
               Math.abs(before[k] - image[k]) +
               Math.abs(before[k + 1] - image[k + 1]) +
               Math.abs(before[k + 2] - image[k + 2])
-            if (k >= firstByte && delta > 30) changed++
+            if (delta > 30) changed++
           }
-          return (4 * changed) / (image.length - firstByte)
+          return (4 * changed) / image.length
         })
       }
     }, canvasOnly)
@@ -198,6 +222,7 @@ async function checkOrbit(page, canvasOnly) {
       await p.mouse.up()
     }
     await capture('neutral')
+    if (canvasOnly) assert.ok((await capture('nudge', 'neutral'))[0] < .03, 'Camera motion switched the scene')
     await drag(90, 160)
     // Keep both frames in the same task. A worker can replace a temporary
     // kart shell between tasks even while the released view stays still.

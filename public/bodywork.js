@@ -1,5 +1,5 @@
-import { sides, tau } from './math.js'
-import { sculpt, materials, vertexStride, surfaceOf, meshIndices } from './sculpt.js'
+import { mixSeed, sides, tau } from './math.js'
+import { sculpt, materials, vertexStride, surfaceOf, meshFaces } from './sculpt.js'
 import { frontAxle, rearAxle, rearTrack } from './chassis.js'
 
 const { sin, cos, abs, PI } = Math
@@ -340,32 +340,78 @@ function raie({ s, paint, trim, lamp, head, tail, studio, detail, line, round, b
   round(lamp, 0.029, 0.742, 1.431, 0.022, 0.025, 0.101, 'light', [0.31, 0, 0])
 }
 
-// The sculptor emits two triangles per quad. Keep its indexed topology
-// and cache the constant dyes once. A race frame only transforms the
-// unique positions and normals into the renderer's rolling vector pool.
-const light = materials.indexOf('light')
-function staticBody(bodies, id, detail, quad, body, axis) {
-  const key = id * 2 + Number(!!detail)
-  let mesh = bodies[key]
-  if (!mesh) {
-    const shape = sculpt(id, Number(!!detail), [buildBody])
-    const v = shape.vertices, indices = meshIndices(shape)
-    const colors = new Uint32Array(v.length / vertexStride)
-    for (let j = 0, i = 0; i < v.length; i += vertexStride, j++) {
-      const r = Math.round(v[i + 7] * 255), g = Math.round(v[i + 8] * 255), b = Math.round(v[i + 9] * 255)
-      colors[j] = r << 16 | g << 8 | b
+// Each design owns one stationary shape per detail level. Each renderer
+// keeps its cache for as long as its working vectors are in use.
+export function bodyShape(bodies, id, detail, build) {
+  const level = Number(!!detail)
+  return bodies[id * 2 + level] ??= build(id, level)
+}
+
+// Index positions and normals independently. A short probe into a
+// half-empty table finds candidate vertices. The original Float32
+// bits verify matches exactly, including the sign of zero.
+function uniqueTriples(v, offset) {
+  const bits = new Uint32Array(v.buffer, v.byteOffset, v.length)
+  const count = v.length / vertexStride
+  const map = new Uint16Array(count), values = new Float32Array(3 * count)
+  // Sculpted models have at most 65,535 vertices. Reserve zero for
+  // an empty slot and keep the load at or below one half.
+  const slots = new Uint16Array(1 << Math.ceil(Math.log2(2 * count)))
+  const mask = slots.length - 1
+  let size = 0
+  for (let i = offset, j = 0; i < v.length; i += vertexStride, j++) {
+    const x = bits[i], y = bits[i + 1], z = bits[i + 2]
+    let slot = mixSeed(x + 31 * (y + 31 * z)) & mask
+    while (slots[slot]) {
+      const k = (slots[slot] - 1) * vertexStride + offset
+      if (bits[k] === x && bits[k + 1] === y && bits[k + 2] === z) break
+      slot = (slot + 1) & mask
     }
-    mesh = bodies[key] = { v, indices, colors, points: [], normals: [] }
+    if (slots[slot]) map[j] = map[slots[slot] - 1]
+    else {
+      slots[slot] = j + 1
+      map[j] = size / 3
+      values[size++] = v[i]
+      values[size++] = v[i + 1]
+      values[size++] = v[i + 2]
+    }
   }
-  const { v, indices, colors, points, normals } = mesh
-  for (let j = 0, i = 0; i < v.length; i += vertexStride, j++) {
-    points[j] = body(v[i], v[i + 1], v[i + 2])
-    normals[j] = axis(v[i + 4], v[i + 5], v[i + 6])
-  }
-  for (let i = 0; i < indices.length; i += 6) {
-    const a = indices[i], b = indices[i + 1], c = indices[i + 2], d = indices[i + 5]
-    quad(points[a], points[b], points[c], points[d], colors[a], surfaceOf(v[vertexStride * a + 3]) === light ? -1 : -5,
-      field, 1, normals[a], normals[b], normals[c], normals[d])
+  return { map, data: values.slice(0, size) }
+}
+
+// Preserve each sculpted quad in draw order. The upper byte of its
+// colour carries the emissive flag, so no source mesh is kept alive.
+const light = materials.indexOf('light')
+const emissive = 0x1000000
+function sculptedBody(id, level) {
+  const shape = sculpt(id, level, [buildBody])
+  const v = shape.vertices, p = uniqueTriples(v, 0), n = uniqueTriples(v, 4)
+  const colors = new Uint32Array(shape.indexCount / 6), indices = new Uint16Array(8 * colors.length)
+  let j = 0
+  meshFaces(shape, (a, b, c, d) => {
+    const i = a * vertexStride
+    const red = Math.round(v[i + 7] * 255), green = Math.round(v[i + 8] * 255), blue = Math.round(v[i + 9] * 255)
+    const material = surfaceOf(v[i + 3]) === light ? emissive : 0
+    colors[j] = material | red << 16 | green << 8 | blue
+    let k = 8 * j++
+    for (const corner of [a, b, c, d]) {
+      indices[k] = p.map[corner]
+      indices[k + 4] = n.map[corner]
+      k++
+    }
+  })
+  return { p: p.data, n: n.data, indices, colors, points: [], normals: [] }
+}
+
+function staticBody(bodies, id, detail, quad, body, axis) {
+  const { p, n, indices, colors, points, normals } = bodyShape(bodies, id, detail, sculptedBody)
+  for (let j = 0, i = 0; i < p.length; i += 3, j++) points[j] = body(p[i], p[i + 1], p[i + 2])
+  for (let j = 0, i = 0; i < n.length; i += 3, j++) normals[j] = axis(n[i], n[i + 1], n[i + 2])
+  for (let j = 0, i = 0; i < indices.length; i += 8, j++) {
+    const tint = colors[j]
+    quad(points[indices[i]], points[indices[i + 1]], points[indices[i + 2]], points[indices[i + 3]],
+      tint & 0xffffff, tint & emissive ? -1 : -5, field, 1,
+      normals[indices[i + 4]], normals[indices[i + 5]], normals[indices[i + 6]], normals[indices[i + 7]])
   }
 }
 
@@ -480,19 +526,49 @@ export function specialBody(bodies, quad, billboard, body, axis, p, detail, t, p
   }
 }
 
-// At the horizon use a few opaque panels, retaining the wheel gap,
-// distinctive roof line and running lights without another texture.
-export function distantBody(quad, body, axis, car) {
-  const { paint, trim, tail } = designs[car]
-  const n = axis(0, 0, -1)
-  const y = car === 10 ? 1.911 : car === 11 ? 1.249 : 1.462
+// The nose and seat still ride on the indexed shell. Close the tub
+// beneath them so the rear paint never has to stand in for a side.
+export function distantBody(quad, body, axis, car, paint, trim, shift) {
+  const hull = designs[car]?.hull
+  const station = (z, width, top, floor) => [
+    body(-width * .91, floor, z), body(width * .91, floor, z),
+    body(width, top, z), body(-width, top, z),
+  ]
+  const join = (a, b) => {
+    quad(a[0], a[1], b[1], b[0], rubber, -5, field, 1, axis(0, -1, 0))
+    quad(a[1], a[2], b[2], b[1], paint, -5, field, 1, axis(1, .16, .09))
+    quad(a[2], a[3], b[3], b[2], paint, -5, field, 1, axis(0, 1, .16))
+    quad(a[3], a[0], b[0], b[3], paint, -5, field, 1, axis(-1, .16, .09))
+  }
+  const back = hull
+    ? station(hull[1][0], hull[1][1] + .47 * shift, hull[1][2] + .57 * shift, hull[1][3])
+    : station(-1.13, 1, 1.08, .19)
+  const nose = hull ? station(...hull[7]) : station(1.57, car === 4 ? .31 : .54, .61, .17)
+  quad(back[3], back[2], back[1], back[0], paint, -5, field, 1, axis(0, 0, -1))
+  quad(...nose, trim, -5, field, 1, axis(0, 0, 1))
+  if (shift === 1) return join(back, nose)
+  const center = hull ? station(...hull[4]) : station(.14, 1.33, 1.11, .24)
+  // Let the folding pods take over the shoulders continuously. At
+  // full extension the intermediate section is exactly redundant.
+  if (shift) for (let i = 0; i < 4; i++)
+    for (let j = 0; j < 3; j++)
+      center[i][j] += shift * ((back[i][j] + nose[i][j]) * .5 - center[i][j])
+  join(back, center)
+  join(center, nose)
+  if (!hull) return
+  // The vanes, turbine cowls and roll bar keep their own silhouettes.
+  // Their roots sit inside the tub, behind the driver's shoulders.
+  const top = car === 10 ? 2 : car === 8 ? 1.87 : car === 9 ? 1.69 : 1.79
+  const span = car === 10 ? .91 : car === 11 ? 1.96 : 1.57
   for (const s of sides) {
-    const pt = (x, y, depth) => body(s * x, y, depth)
-    const band = (x, y, w, h, col, z = 0, d = -1) =>
-      quad(pt(x, y, d), pt(w, y, d), pt(w, h + z, d), pt(x, h, d), col, -5, field, 1, n)
-    band(0, 0.175, 1.213, 1.154, paint, 0, -0.917)
-    band(1.056, 0, 1.657, car === 10 ? 1.257 : 1.031, rubber)
-    band(car === 10 ? 0.753 : 0.298, 1.013, car === 10 ? 0.933 : 1.601, y, trim, car === 11 ? 0.519 : 0.11)
-    band(tail[0] - 0.215, tail[1], tail[0] + 0.215, tail[1] + 0.123, ember, 0, -1.15)
+    const at = (x, y, z) => body(s * x * (1 - shift), y + (.7 - y) * shift, z * (1 - shift))
+    const a = at(.79, .91, -1.31), b = at(.79, 1.24, -.42)
+    const c = at(.42, 1.16, -1.11)
+    const tip = at(span, top, car === 10 ? -.76 : -1.34)
+    const edge = at(span, top - .25, car === 8 ? 0 : -.97)
+    quad(a, b, edge, tip, paint, -5, field, 1, axis(s, 0, 0))
+    quad(c, tip, edge, b, trim, -5, field, 1, axis(-s * .5, 1, .1))
+    quad(c, a, tip, tip, trim, -5, field, 1, axis(0, .2, -1))
+    quad(a, c, b, b, paint, -5, field, 1, axis(0, -1, 0))
   }
 }

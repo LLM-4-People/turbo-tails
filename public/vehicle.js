@@ -1,7 +1,7 @@
 import { sway } from './fizz.js'
 import {signatures,rate} from './joints.js'
 import {trickPose} from './tricks.js'
-import { bodyColor, designs, specialBody, distantBody, rubber, steel, alloy, ink as inset } from './bodywork.js'
+import { bodyColor, bodyShape, designs, specialBody, distantBody, rubber, steel, alloy, ink as inset } from './bodywork.js'
 import { sky, water, glacier, rescueTicks, reformTick, streamGoal, samePath, pathCurve } from './branches.js'
 import { axleTrack, runners, skiContact, skiFold } from './alpine.js'
 import { snow } from './glacier.js'
@@ -26,26 +26,28 @@ export { paint, trim, rally }
 // Sweep a profile along a curved path. Shared corners and normals keep
 // reflections flowing across the shoulders, cuffs and wing end plates.
 function loft(grid, quad, steps, profile, sample, material = -5) {
-  grid(
-    steps,
-    profile.length - 1,
-    (corner, i, j) => sample(corner, i / steps, profile[j], i),
-    (a, b, c, d, _, j) =>
-      quad(a.p, b.p, c.p, d.p, profile[j][0], material, field, 1, a.n, b.n, c.n, d.n)
-  )
+  grid(steps, profile.length - 1, sample, quad, profile, material)
 }
 
 // Two rolling rows pair the transformed positions and normals. Reuse
 // their slots across panels without retaining any rendered faces.
-function grid(strip, cols, rows, sample, face) {
+function grid(strip, cols, rows, sample, face, profile, material) {
   const width = cols + 1
+  const batch = profile && material === -5 && face.band
   for (let j = 0; j <= rows; j++) {
     const current = (j & 1) * width, last = width - current
+    const row = profile?.[j]
     for (let i = 0; i < width; i++) {
       const corner = strip[current + i] ??= {}
-      sample(corner, i, j)
-      if (i && j) face(strip[last + i - 1], strip[last + i], corner, strip[current + i - 1], i, j)
+      if (row) sample(corner, i / cols, row, i)
+      else sample(corner, i, j)
+      if (i && j && !batch) {
+        const a = strip[last + i - 1], b = strip[last + i], d = strip[current + i - 1]
+        if (row) face(a.p, b.p, corner.p, d.p, row[0], material, field, 1, a.n, b.n, corner.n, d.n)
+        else face(a, b, corner, d, i, j)
+      }
     }
+    if (batch) batch(strip, current, last, width, j, row[0], material)
   }
 }
 
@@ -70,6 +72,9 @@ const tread = [
   [1.11, 0.13, 1, 0, alloy],
   [1.1, 0, 1, 0],
 ]
+// Keep both sidewalls, the flattened contact and the moving tread even
+// when a wheel is only a few pixels across. The hubs cap the outer faces.
+const distantTread = [tread[0], [-.94, 1, -.44, .9], [.92, 1, .42, .9], tread[7], tread[16]]
 const simpleTread = [tread[0], tread[1], tread[3], tread[4], tread[7], tread[11], tread[13], tread[16]]
 // A tyre is still supported while the chassis starts moving off the
 // lip. Let the axle follow body pitch and bank once it has clearance.
@@ -97,27 +102,27 @@ const groovedTread=[...tread.slice(0,4)]
 for(const rib of [-.46,0,.46])groovedTread.push([rib-.047,1,0,1],[rib-.025,.961,.87,.33,inset],[rib+.025,.961,-.87,.33,inset],[rib+.047,1,0,1])
 groovedTread.push(...tread.slice(4))
 
-function wheel(quad, point, axis, car, side, front, travel, steer, detail, roadX, along, across, lift) {
+function wheel({ spokes, strip, uv, rings }, quad, point, axis, car, side, front, travel, steer, detail, roadX, along, across, lift, far) {
   const x = side * (front ? frontTrack : rearTrack)
   const z = front ? frontAxle(car) : rearAxle
-  const radius=wheelRadius(car,front)
-  const width=wheelWidth(car,front)
-  const studio=detail===2
-  const steps=studio?36:detail ? (front ? 16 : 24) : front ? 10 : 14
-  const circle = rim(steps)
+  const radius = wheelRadius(car, front), width = wheelWidth(car, front)
+  const studio = detail === 2
+  const steps = far ? 8 : studio ? 36 : detail ? (front ? 16 : 24) : front ? 10 : 14
+  // The immutable ring feeds every tread layer in a tight loop.
+  const circle = rings[steps] ??= Float64Array.from(rim(steps).flat())
   const spin = travel / radius
   const angle = front ? steer * (0.414 + side * steer * 0.064) : 0
   const s = Math.sin(angle),
     c = Math.cos(angle)
+  const hub = hubHeight(radius)
   const kerb = Math.max(0, contactHeight(roadX, x, z, along, across) - lift)
-  const local = (u, v, w) =>
-    point(x + u * c + s * w, kerb + Math.max(0, hubHeight(radius) + v), z + w * c - u * s)
-  const profile = studio&&!rally(car)?groovedTread:detail ? tread : simpleTread
-  // Wheels use a second rolling strip for normals so a whole ring can
-  // share its dimensions and material without allocating corner records.
-  const points = [],
-    normals = [],
-    uv = [0, 0, 0, 0]
+  const project = (left, tilt, v, w) =>
+    point(left + s * w, kerb + Math.max(0, hub + v), z + w * c - tilt)
+  const local = (u, v, w) => project(x + u * c, u * s, v, w)
+  const profile = far ? distantTread : studio && !rally(car) ? groovedTread : detail ? tread : simpleTread
+  // Each wheel shares the panel strip. The first ring resets it and
+  // each later ring pairs with its predecessor in the opposite row.
+  const batch = quad.band, pitch = steps + 1
   const accent = accents[car]
   const step = 12 / steps,
     phase = (spin * 6) / Math.PI
@@ -133,26 +138,33 @@ function wheel(quad, point, axis, car, side, front, travel, steer, detail, roadX
     const whitewall = car === 9 && detail && ring === tread[7]
     const color = whitewall ? trim[car] : isRim ? (col ?? accent) : (col ?? tire[car])
     const material = isRim || whitewall ? -5 : -6
-    let a, b, na, nb
+    // The hub converges at one vertex. Keep distinct point identities
+    // in the inspection mesh, which indexes each cap segment separately.
+    const center = !r && !studio ? local(offset, 0, 0) : null
+    const parallel = j && profile[j - 1][2] === n && profile[j - 1][3] === h
+    const left = x + offset * c, tilt = offset * s
+    const nx = n * side * c, nz = side * n * s
+    const current = (j & 1) * pitch, last = pitch - current
     for (let i = 0; i <= steps; i++) {
-      const cosine = circle[i][0], sine = circle[i][1]
+      const cosine = circle[2 * i], sine = circle[2 * i + 1]
       const block = blocks && i % 2 ? 0.96 : 1
-      const p = local(offset, radial * cosine * block, radial * sine * block)
-      const normal = axis(n * side * c + sine * h * s, h * cosine, sine * h * c - side * n * s)
-      const d = points[i],
-        nd = normals[i]
-      if (i && j) {
+      const corner = strip[current + i] ??= {}
+      const prior = strip[last + i]
+      const p = center || project(left, tilt, radial * cosine * block, radial * sine * block)
+      const normal = parallel ? prior.n : axis(nx + sine * h * s, h * cosine, sine * h * c - nz)
+      corner.p = p
+      corner.n = normal
+      if (i && j && !batch) {
+        const a = strip[last + i - 1], b = strip[current + i - 1]
         const v = ((i - 1) * 12) / steps - phase
         uv[1] = v
         uv[3] = v + step
-        quad(a, b, p, d, color, material, uv, 1, na, nb, normal, nd)
+        quad(a.p, b.p, p, prior.p, color, material, uv, 1, a.n, b.n, normal, prior.n)
       }
-      a = d
-      na = nd
-      points[i] = b = p
-      normals[i] = nb = normal
     }
+    if (batch) batch(strip, current, last, pitch, j, color, material, true)
   }
+  if (far) return
   // Staggered tread blocks give rally cars a serrated shoulder. Each pair
   // follows wheel rotation and flattens at the same tyre contact patch.
   if (rally(car) && (!front||studio) && detail) {
@@ -209,14 +221,20 @@ function wheel(quad, point, axis, car, side, front, travel, steer, detail, roadX
   }
   const count = spokeCounts[car]
   const n = axis(side * c, 0, -side * s)
+  // Drive both sides of the axle from the same rotation. Steering,
+  // kerb contact and folding are still applied to each wheel.
+  const ends = spokes[front ? 1 : 0]
+  let pointer = 0
   for (let i = 0; i < count; i++) {
     const phase = spin + (i * twoPi) / count
-    const spoke = (r, offset, u = 1.07) =>
-      local(
-        (detail ? u : 1.12) * width * side,
-        Math.cos(phase + offset) * r * radius,
-        Math.sin(phase + offset) * r * radius
-      )
+    const spoke = (r, offset, u = 1.07) => {
+      if (side === sides[0]) {
+        ends[pointer] = Math.cos(phase + offset) * r * radius
+        ends[pointer + 1] = Math.sin(phase + offset) * r * radius
+      }
+      pointer += 2
+      return local((detail ? u : 1.12) * width * side, ends[pointer - 2], ends[pointer - 1])
+    }
     if (designs[car]) {
       // Swept turbine blades, petal spokes, triangular bead locks and
       // split scimitars each have a different outline in motion.
@@ -252,12 +270,47 @@ function wheel(quad, point, axis, car, side, front, travel, steer, detail, roadX
   }
 }
 
+// Both sides share one local profile. Only the suspension and the
+// transformation from the chassis to view space change each frame.
+function sideShell(car, detail) {
+  const paintwork = paint[car], accent = trim[car]
+  const rise = [0.02, -0.015, 0.08, 0.01, -0.104, 0.017, 0.136, -0.03][car]
+  const profile = [
+    [0, 0.41, 0.32, -0.6, -0.8],
+    [rubber, 0.68, 0.28, 0.42, -1],
+    [accent, 0.88, 0.34, 0.81, -0.68],
+    [paintwork, 1, 0.56, 1, 0],
+    [paintwork, 0.96, 0.8, 0.84, 0.44],
+    [paintwork, 0.78, 0.95, 0.64, 0.83],
+    [accent, 0.61, 1, 0.32, 1],
+    [paintwork, 0.45, 1.02, 0, 1],
+    [paintwork, 0.2, 1, -0.25, 1],
+    [rubber, 0, 0.91, -0.74, 0.8],
+    [inset, -0.1, 0.62, -1, 0.21],
+  ]
+  const steps = detail ? 14 : 4
+  const path = Array.from({ length: steps + 1 }, (_, i) => {
+    const t = i / steps
+    const z = (car === 4 ? 3.05 : 2.65) * t - 1.085,
+      k = t * t,
+      nose = k * k
+    const shoulder = 1.061 + rise + 0.118 * Math.sin(4 * t) - 0.33 * k
+    const width = 0.92 + 0.19 * Math.sin(t * Math.PI * 1.41) - 0.39 * nose
+    return {
+      z, width, shoulder: shoulder - 0.06,
+      edge: 0.09 + 0.26 * Math.sin(t * Math.PI),
+      scale: car === 4 ? 1 - 0.43 * k : 1,
+      normal: 2 * nose - 0.4 + 0.32 * t,
+    }
+  })
+  return { profile, steps, path }
+}
+
 // The tub pinches in under the seat. Two sculpted pods rise over the
 // rear axle and flow into separate front cowls, leaving the tyres free.
-function coachwork(loft, quad, billboard, body, axis, car, detail) {
+function coachwork(shell, loft, quad, billboard, body, axis, car, detail) {
   const paintwork = paint[car],
     accent = trim[car]
-  const rise = [0.02, -0.015, 0.08, 0.01, -0.104, 0.017, 0.136, -0.03][car]
   const profile = [
     [0, 0.16, 0.86, 0.55, -1],
     [rubber, 0.21, 0.99, 0.62, -0.7],
@@ -275,29 +328,11 @@ function coachwork(loft, quad, billboard, body, axis, car, detail) {
       corner.p = panel(x * (1 - 0.48 * k), y * (1 - 0.54 * k) + 0.08, z)
       corner.n = axis(side * n * x, h, k * 0.7)
     })
-    const flank = [
-      [0, 0.41, 0.32, -0.6, -0.8],
-      [rubber, 0.68, 0.28, 0.42, -1],
-      [accent, 0.88, 0.34, 0.81, -0.68],
-      [paintwork, 1, 0.56, 1, 0],
-      [paintwork, 0.96, 0.8, 0.84, 0.44],
-      [paintwork, 0.78, 0.95, 0.64, 0.83],
-      [accent, 0.61, 1, 0.32, 1],
-      [paintwork, 0.45, 1.02, 0, 1],
-      [paintwork, 0.2, 1, -0.25, 1],
-      [rubber, 0, 0.91, -0.74, 0.8],
-      [inset, -0.1, 0.62, -1, 0.21],
-    ]
-    loft(quad, detail ? 14 : 4, flank, (corner, t, row) => {
-      const u = row[1], v = row[2], n = row[3], h = row[4]
-      const z = (car === 4 ? 3.05 : 2.65) * t - 1.085,
-        k = t * t,
-        nose = k * k
-      const shoulder = 1.061 + rise + 0.118 * Math.sin(4 * t) - 0.33 * k
-      const width = 0.92 + 0.19 * Math.sin(t * Math.PI * 1.41) - 0.39 * nose
-      const x = (width + u * (0.09 + 0.26 * Math.sin(t * Math.PI))) * (car === 4 ? 1 - 0.43 * k : 1)
-      corner.p = panel(x, 0.1 + v * (shoulder - 0.06), z)
-      corner.n = axis(side * n, h, 2 * nose - 0.4 + 0.32 * t)
+    loft(quad, shell.steps, shell.profile, (corner, _, row, i) => {
+      const section = shell.path[i]
+      const x = (section.width + row[1] * section.edge) * section.scale
+      corner.p = panel(x, 0.1 + row[2] * section.shoulder, section.z)
+      corner.n = axis(side * row[3], row[4], section.normal)
     })
     // The formula car's open front wheels sit on exposed wishbones.
     if (car === 4) {
@@ -474,7 +509,7 @@ function coachwork(loft, quad, billboard, body, axis, car, detail) {
 
 // A pivoting foil with rolled edges, two pylons and separate endplates.
 // Its angle of attack increases under braking and relaxes at full boost.
-function spoiler(grid, loft, quad, body, axis, car, brake, detail, hyper) {
+function spoiler(grid, loft, quad, body, axis, car, brake, detail, hyper, far) {
   const hue = car === 3 ? trim[car] : paint[car]
   const inlay = car === 3 ? paint[car] : trim[car]
   const h = [1.33, 1.295, 1.36, 1.33, 1.458, 1.309, 1.39, 1.373][car]
@@ -485,7 +520,7 @@ function spoiler(grid, loft, quad, body, axis, car, brake, detail, hyper) {
   const capHeight = [0.187, 0.252, 0.21, 0.174, 0.235, 0.179, 0.218, 0.24][car]
   const rake = [0.18, -0.46, 0.08, 0.14, -0.21, -0.16, 0.142, -0.31][car]
   const central = car === 0 || car === 4
-  const sections = [
+  const profile = [
     [0, 0.11, -0.19, -1, -0.5],
     [rubber, 0.14, -0.16, -0.7, -0.72],
     [hue, 0.135, -0.08, -1, 0],
@@ -497,6 +532,7 @@ function spoiler(grid, loft, quad, body, axis, car, brake, detail, hyper) {
     [rubber, -0.22, -0.16, 0.18, -0.96],
     [rubber, 0.11, -0.19, -0.3, -0.91],
   ]
+  const sections = far ? [profile[0], profile[3], profile[6], profile[9]] : profile
   for (const side of sides) {
     const n = axis(0, 0.46, -1)
     const mount = (x, y, z) => body(side * x, y, z)
@@ -533,7 +569,7 @@ function spoiler(grid, loft, quad, body, axis, car, brake, detail, hyper) {
           cap * (rally(car) ? 0.022 : 0.074),
         -1.16 - z + sweep * x * x * 0.5
       )
-    const bars = detail
+    const bars = far ? [0, span] : detail
       ? [0, 0.18, 0.3, 0.58, 0.92, span - 0.15, span - 0.04, span]
       : [0, 0.18, 0.71, span - 0.15, span - 0.04, span]
     // Sweep across the wing so adjacent strips share their boundary.
@@ -549,11 +585,11 @@ function spoiler(grid, loft, quad, body, axis, car, brake, detail, hyper) {
       (a, b, c, d, i, j) => {
         const accent = central ? j === 1 : car < 4 && j === bars.length - 2
         const color = sections[i][0]
-        const tint = accent && color === hue ? inlay : color
+        const tint = !far && accent && color === hue ? inlay : color
         quad(a.p, d.p, c.p, b.p, tint, -5, field, 1, a.n, d.n, c.n, b.n)
       }
     )
-    const ring = rim(detail ? 14 : 8)
+    const ring = rim(far ? 4 : detail ? 14 : 8)
     // Powered end plates fold into the wing at low speed. Their sweep
     // and rake are different for every chassis, as are the light pipes.
     if (hyper) {
@@ -577,7 +613,8 @@ function spoiler(grid, loft, quad, body, axis, car, brake, detail, hyper) {
         [hue, 0.125, -0.21, 0.72, 0.72],
         [rubber, -0.128, -0.34, -0.76, 0.4],
       ]
-      loft(quad, detail ? 10 : 4, section, (corner, t, row) => {
+      const cut = far ? [section[0], section[3], section[5], section[7]] : section
+      loft(quad, far ? 1 : detail ? 10 : 4, cut, (corner, t, row) => {
         const y = row[1], z = row[2], h = row[3], n = row[4]
         corner.p = blade(t, y, z)
         corner.n = axis(side * (-t * h * deploy + n * 0.32), h, n)
@@ -629,7 +666,7 @@ const lights = [0xff391b, 0x00eaff, 0xffc421, 0xdf4bff, 0xff8d0e, 0x2afff5, 0xff
 const exhaustX = [0.237, 0.287, 0.206, 0.248, 0.249, 0.219, 0.229, 0.22, 0.251, 0.208, 0.233, 0.237]
 const exhaustY = [0.456, 0.513, 0.466, 0.446, 0.418, 0.432, 0.443, 0.449, 0.481, 0.417, 0.452, 0.431]
 const combustion = [0xff5c21, 0x14faff, 0xff822b, 0xe84aff, 0xff6816, 0x02d1f9, 0xff6c13, 0xc0ff16, 0x3bffea, 0xffce49, 0xff7527, 0x8d83ff]
-function engine(loft, quad, billboard, body, axis, p, t, detail, power) {
+function engine(normals, loft, quad, billboard, body, axis, p, t, detail, power) {
   const { car, boost, charge } = p
   const hue = power === 2 ? lights[car] : combustion[car]
   const lit = power || car === 1 || car === 3 || car === 7 || car === 8 || car === 11 || charge > 0.36 || boost
@@ -650,6 +687,8 @@ function engine(loft, quad, billboard, body, axis, p, t, detail, power) {
     const x = s * exhaustX[car],
       y = exhaustY[car],
       radius = exhaustX[car] * 0.95
+    // The outlets are parallel, with identical normals at every step.
+    let cursor = 0
     loft(
       quad,
       ring.length - 1,
@@ -660,13 +699,15 @@ function engine(loft, quad, billboard, body, axis, p, t, detail, power) {
         const z = row[1], r = row[2], n = row[3], d = row[4]
         const a = ring[i][0], b = ring[i][1]
         corner.p = body(x + a * r * radius, y + b * r * radius, z - 0.015 * b)
-        corner.n = axis(a * d, b * d + 0.1, -n)
+        if (s === sides[0]) normals[cursor] = axis(a * d, b * d + 0.1, -n)
+        corner.n = normals[cursor++]
       }
     )
     const heat = boost ? 0 : lit ? 0.51 : 0.03 + 0.42 * charge + 0.06 * Math.min(1, p.v / 33)
     if (power) {
       // Counter-rotating turbine blades with a glowing core.
       const count = detail ? 11 : 6
+      const normal = axis(0.34 * s, 0.32, -1)
       const tip = (i, u, tangent) => {
         const a = s * ((i * twoPi) / count + t * 0.044 + p.d * 0.37 + tangent)
         return body(x + Math.cos(a) * u * radius, y + Math.sin(a) * u * radius, -1.554 + 0.029 * u)
@@ -681,7 +722,7 @@ function engine(loft, quad, billboard, body, axis, p, t, detail, power) {
           -5,
           field,
           1,
-          axis(0.34 * s, 0.32, -1)
+          normal
         )
       }
     }
@@ -693,7 +734,7 @@ function engine(loft, quad, billboard, body, axis, p, t, detail, power) {
 
 // Three overlapping vanes unfold from each wheel fairing. The leading
 // edges bank with the sprung chassis and sweep back with speed.
-function glider(loft, quad, billboard, body, axis, p, deploy, t) {
+function glider(loft, quad, billboard, body, axis, p, deploy, t, far) {
   const primary = paint[p.car]
   for (const side of sides) {
     for (let j = 0; j < 3; j++) {
@@ -712,6 +753,10 @@ function glider(loft, quad, billboard, body, axis, p, deploy, t) {
             j * 0.09,
           1.24 - sweep - chord - (1 - deploy) * span * 0.28
         )
+      }
+      if (far) {
+        distantFoil(quad, wing, axis, side, j === 1 ? trim[p.car] : primary)
+        continue
       }
       const skin = [
         [0, 0],
@@ -788,9 +833,17 @@ function pump(loft, quad, billboard, body, axis, p, k, t, side, detail, flying, 
   const stage = (x, h, z) => body(side * (center + x * width), y + h * width, z * length)
   if (!flying) flipper(loft, quad, billboard, stage, axis, p, k, t, side, detail, pitch, far)
   if (far) {
-    const outlet = stage(0, 0, -1.49)
-    billboard(outlet, 1.89 * width, 1.89 * width, field, base, k, -8)
-    billboard(outlet, width, width, field, light, k * 0.85, -4)
+    // The leading edge closes the duct. Its glowing outlet is a light,
+    // while the housing keeps its depth when seen broadside.
+    const a = stage(-1, -.94, -1.46), b = stage(.92, -.94, -1.46)
+    const c = stage(.92, 1, -1.46), d = stage(-1, 1, -1.46)
+    const e = stage(-.23, -.68, 1.75), f = stage(-.23, .69, 1.75)
+    quad(a, b, c, d, trim[car], -5, field, 1, axis(0, 0, -1))
+    quad(d, c, f, f, base, -5, field, 1, axis(0, 1, .18))
+    quad(a, e, b, b, base, -5, field, 1, axis(0, -1, .18))
+    quad(b, e, f, c, base, -5, field, 1, axis(side, 0, .1))
+    quad(a, d, f, e, base, -5, field, 1, axis(-side, 0, 0))
+    billboard(stage(0, 0, -1.52), width, width, field, light, k * .85, -4)
     return
   }
   const circle = rim(detail ? 20 : 10)
@@ -899,6 +952,20 @@ function pump(loft, quad, billboard, body, axis, p, k, t, side, detail, flying, 
   }
 }
 
+// A solid foil with a sharp tip. Both transformations use the same
+// moving leading and trailing edges as their fully tessellated versions.
+function distantFoil(quad, point, axis, side, color, trim = 0) {
+  const a = point(0, 0), b = point(0, 1, .08), c = point(0, 1, -.08)
+  const d = point(1, 0), e = point(1, 1)
+  // Split across the high diagonal on top and the low one below so
+  // the skins cannot intersect as steering twists the tip.
+  const up = trim < 0 ? -1 : 1
+  quad(a, up > 0 ? b : c, e, d, color, -5, field, 1, axis(0, up, 0))
+  quad(up > 0 ? c : b, a, d, e, color, -5, field, 1, axis(0, -up, 0))
+  quad(b, c, e, e, steel, -5, field, 1, axis(0, 0, -1))
+  quad(a, c, b, b, color, -5, field, 1, axis(-side, 0, 0))
+}
+
 // The folding outer panel carries a moving flap and two vapour filaments.
 // Long gull wings, swept deltas and shorter rally vanes work from one loft.
 function aerofoil(loft, quad, billboard, body, axis, p, k, t, side, detail, far, pitch) {
@@ -919,7 +986,7 @@ function aerofoil(loft, quad, billboard, body, axis, p, k, t, side, detail, far,
     return body(side * x, y + z * trimAngle * k * u, 0.99 - sweep * u * k - chord * z - 0.38 * tip * k)
   }
   if (far) {
-    quad(point(0, 0), point(1, 0), point(1, 1), point(0, 1), paint[car])
+    distantFoil(quad, point, axis, side, paint[car], trimAngle)
     billboard(point(1, 0.6), 1.37, 1.37, field, lights[car], 0.71 * k, -9)
     return
   }
@@ -1072,11 +1139,7 @@ function flipper(loft, quad, billboard, stage, axis, p, k, t, side, detail, pitc
   const lamp = foil(0.963, 0.56, 0.08)
   billboard(lamp, 1.33, 1.33, field, lights[car], k * 0.99, -9)
   billboard(lamp, 0.143, 0.094, field, white, k, -4)
-  if (far) {
-    for (const u of [0, 0.5])
-      quad(foil(u, 0), foil(u, 1), foil(u + 0.5, 1), foil(u + 0.5, 0), paint[car])
-    return
-  }
+  if (far) return distantFoil(quad, foil, axis, side, paint[car], trimAngle)
   const stripes = [
     [0, 0],
     [paint[car], 0.23],
@@ -1576,12 +1639,13 @@ function reaction(priorPoses, p, t, view = 0, racers, track) {
 }
 
 export function createVehicle(reaction = createReaction()) {
-  const strip = grid.bind(null, [])
-  return vehicle.bind(null, reaction, [], strip, loft.bind(null, strip))
+  const strip = [], panel = grid.bind(null, strip)
+  const tyre = wheel.bind(null, { strip, uv: [0, 0, 0, 0], rings: [], spokes: [[], []] })
+  return vehicle.bind(null, reaction, [], panel, loft.bind(null, panel), tyre, engine.bind(null, []))
 }
 
 function vehicle(
-  reaction, bodies, grid, loft,
+  reaction, bodies, grid, loft, tyre, exhaust,
   { quad, billboard, driver, vectors },
   { frame, at, compact, power = 0,studio=false },
   p,
@@ -1621,9 +1685,9 @@ function vehicle(
   const yaw = Math.atan2(q.s, q.c) + turn
   const detail = self && !compact
   const far = !self && q.z > (compact ? 38 : 53)
-  const glide = !far && !deploy && p.glide >= 0 && rise > .09 ? Math.min(1, rise / 2.7) : 0
-  const view = far ? 0 : yaw - Math.atan2(origin[0], origin[2])
-  const pose = far || skin === undefined ? resting : reaction(p, t, view, racers, track)
+  const glide = !deploy && p.glide >= 0 && rise > .09 ? Math.min(1, rise / 2.7) : 0
+  const view = yaw - Math.atan2(origin[0], origin[2])
+  const pose = skin === undefined ? resting : reaction(p, t, view, racers, track)
   const drive = pose.ride
   const along = Math.cos(turn),
     across = Math.sin(turn)
@@ -1734,74 +1798,70 @@ function vehicle(
     }
     if (dive && !far) canopy(quad, body, shift, detail, t)
   }
-  if (far) {
-    if (design) distantBody(quad, body, axis, car)
-    else {
-      const width = rally(car) ? 1.79 : 1.73
-      patch(quad, grid, car, 0.006, 0.994, seam, 0.999, 1, 1, (corner, u, v) => {
-        corner.p = body(u * width, 1.5 * (1 - v), -0.88)
-        corner.n = axis(0, 0, -1)
-      })
-    }
-  } else {
-    const fold = ski ? skiFold(ski) : smooth(deploy / 0.74)
-    const axles = [hubPoint, hubAxis]
-    // The skis take the load before the wheels roll inboard. The
-    // shoulder of a folding tyre can still flatten against the snow.
-    const hinge = ski ? (x, h, z) => hubPoint(x, Math.max(0, h), z) : body
-    if (fold < 1)
-      for (const side of sides) {
-        for (const front of [true, false]) {
-          const [hub, normal] = fold
-            ? tuck(hinge, ski ? hubAxis : axis, side, front, fold)
-            : axles
-          cursor = 0
-          wheel(
-            quad,
-            hub,
-            normal,
-            car,
-            side,
-            front,
-            d,
-            p.steer,
-            studio?2:detail && !fold,
-            p.route ? 0 : x,
-            along,
-            across,
-            lift
-          )
-        }
+  const fold = ski ? skiFold(ski) : smooth(deploy / 0.74)
+  const axles = [hubPoint, hubAxis]
+  // The skis take the load before the wheels roll inboard. The
+  // shoulder of a folding tyre can still flatten against the snow.
+  const hinge = ski ? (x, h, z) => hubPoint(x, Math.max(0, h), z) : body
+  if (fold < 1)
+    for (const side of sides) {
+      for (const front of [true, false]) {
+        const [hub, normal] = fold
+          ? tuck(hinge, ski ? hubAxis : axis, side, front, fold)
+          : axles
+        cursor = 0
+        tyre(
+          quad,
+          hub,
+          normal,
+          car,
+          side,
+          front,
+          d,
+          p.steer,
+          studio?2:detail && !fold,
+          p.route ? 0 : x,
+          along,
+          across,
+          lift,
+          far
+        )
       }
-    cursor = 0
-    if (design) specialBody(bodies, quad, billboard, body, axis, p, detail, t, power, studio, loft)
-    else {
-      coachwork(loft, quad, billboard, body, axis, car, detail)
-      const wingBottom = seam + [0.111, 0.106, 0.115, 0.125, 0.087, 0.089, 0.098, 0.086][car]
-      const margin = [0.174, 0.146, 0.208, 0.15, 0.18, 0.143, 0.209, 0.159][car]
-      const baseWidth = rally(car) ? 1.054 : 1.102
-      patch(
-        quad,
-        grid,
-        car,
-        margin,
-        1 - margin,
-        wingBottom,
-        0.977,
-        detail ? 18 : 8,
-        detail ? 14 : 6,
-        (corner, u, v) => {
-          const wrap = Math.max(0, 1 - 3.93 * v)
-          const lower = Math.max(0, 2 * v - 1)
-          const z = -1.405 + 0.183 * u * u + 0.561 * wrap * wrap + 0.059 * lower * lower
-          corner.p = body(u * baseWidth, 1.198 - v * 1.053 - 0.034 * u * u * wrap, z)
-          corner.n = axis(u * 0.54, 0.45 - v + wrap * 1.5, -1)
-        }
-      )
     }
-    if (glide) glider(loft, quad, billboard, body, axis, p, glide, t)
+  cursor = 0
+  if (far) distantBody(quad, body, axis, car, paint[car], trim[car], ski ? 0 : shift)
+  if (!far && design) specialBody(bodies, quad, billboard, body, axis, p, detail, t, power, studio, loft)
+  if (!design) {
+    if (!far) {
+      const shell = bodyShape(bodies, car, detail, sideShell)
+      coachwork(shell, loft, quad, billboard, body, axis, car, detail)
+    }
+    const wingBottom = seam + [0.111, 0.106, 0.115, 0.125, 0.087, 0.089, 0.098, 0.086][car]
+    const margin = [0.174, 0.146, 0.208, 0.15, 0.18, 0.143, 0.209, 0.159][car]
+    const baseWidth = rally(car) ? 1.054 : 1.102
+    patch(
+      quad,
+      grid,
+      car,
+      margin,
+      1 - margin,
+      wingBottom,
+      0.977,
+      far ? 4 : detail ? 18 : 8,
+      far ? 3 : detail ? 14 : 6,
+      (corner, u, v) => {
+        const wrap = Math.max(0, 1 - 3.93 * v)
+        const lower = Math.max(0, 2 * v - 1)
+        const z = -1.405 + 0.183 * u * u + 0.561 * wrap * wrap + 0.059 * lower * lower
+        corner.p = body(u * baseWidth, 1.198 - v * 1.053 - 0.034 * u * u * wrap, z)
+        corner.n = axis(u * 0.54, 0.45 - v + wrap * 1.5, -1)
+      }
+    )
+  }
+  if (glide) glider(loft, quad, billboard, body, axis, p, glide, t, far)
+  if (!far) {
     cursor = 0
-    engine(loft, quad, billboard, body, axis, p, t, detail, power)
+    exhaust(loft, quad, billboard, body, axis, p, t, detail, power)
     // The diffuser sweeps into the lower edge of the rear fascia.
     const valance = rally(car) ? steel : car === 3 || car === 5 ? trim[car] : rubber
     const skirt = [
@@ -1847,33 +1907,34 @@ function vehicle(
         }
       }
     }
-    if (!design) spoiler(
-      grid, loft,
-      quad,
-      body,
-      axis,
-      car,
-      p.brake * 0.64 * drive - (p.boost ? 0.27 : 0),
-      detail,
-      power === 2 ? { billboard, hue: lights[car], deploy: clamp((p.v - 16) / 71, 0, 1) } : null
+  }
+  if (!design) spoiler(
+    grid, loft,
+    quad,
+    body,
+    axis,
+    car,
+    p.brake * 0.64 * drive - (p.boost ? 0.27 : 0),
+    detail,
+    power === 2 ? { billboard, hue: lights[car], deploy: clamp((p.v - 16) / 71, 0, 1) } : null,
+    far
+  )
+  for (const side of sides) {
+    const pos = design ? body(side * design.tail[0], design.tail[1], design.tail[2] - 0.071) : body(
+      side * [0.685, 0.793, 0.646, 0.777, 0.66, 0.65, 0.648, 0.673][car],
+      car === 6 ? 0.695 : 0.765,
+      -1.445
     )
-    for (const side of sides) {
-      const pos = design ? body(side * design.tail[0], design.tail[1], design.tail[2] - 0.071) : body(
-        side * [0.685, 0.793, 0.646, 0.777, 0.66, 0.65, 0.648, 0.673][car],
-        car === 6 ? 0.695 : 0.765,
-        -1.445
-      )
-      billboard(
-        pos,
-        1.16 + p.brake * 0.65,
-        0.69 + p.brake * 0.55,
-        field,
-        0xff3214,
-        p.stun ? 0.93 : intensity[car] + p.brake * 0.45,
-        -9
-      )
-      if (p.brake > 0.05) billboard(pos, 0.43, 0.18, field, 0xffd1ae, p.brake * 0.82, -4)
-    }
+    billboard(
+      pos,
+      1.16 + p.brake * 0.65,
+      0.69 + p.brake * 0.55,
+      field,
+      0xff3214,
+      p.stun ? 0.93 : intensity[car] + p.brake * 0.45,
+      -9
+    )
+    if (p.brake > 0.05) billboard(pos, 0.43, 0.18, field, 0xffd1ae, p.brake * 0.82, -4)
   }
   // Every view uses the same joints, from visor glints to tyre contact.
   const resolution = self && !compact ? 2 : self || q.z < 23 ? 1 : 0

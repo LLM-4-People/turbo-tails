@@ -9,7 +9,7 @@ import { botInput } from '../public/pilot.js'
 import { restore, snapshot } from '../public/protocol.js'
 import { fire } from '../public/weather.js'
 import { perilAt, perilEdge, touchPeril, warningAt, withPerils } from '../public/perils.js'
-import { drawPerils, paintPeril } from '../public/hazard-art.js'
+import { drawPerils } from '../public/hazard-art.js'
 import { gas, mirrorPilot } from './race-fixture.js'
 
 test('each biome has seeded moving hazards clear of gates, decks, landings and surprise rows', () => {
@@ -190,7 +190,7 @@ test('both renderers follow the live collision edge at launch and across banked 
     const { w, p, f } = fixture(circuit, circuit % 2 ? 1 : -1)
     p.d = f.start - 60
     const at = (d, x, h = 0) => [x + 0.04 * d, h + 0.13 * x + Math.sin(d * 0.1), d - p.d - 0.02 * x]
-    for (const t of [0, w.tick]) {
+    for (const compact of [false, true]) for (const t of [0, w.tick]) {
       const faces = []
       let count = 0
       const draw = {
@@ -205,7 +205,7 @@ test('both renderers follow the live collision edge at launch and across banked 
           if (uv?.length === 6 && uv[2] === 7.98 + 18) faces.push([a,d])
         },
       }
-      drawPerils(draw, { at }, w, p, t)
+      drawPerils(draw, { at, compact }, w, p, t)
       assert.ok(count < 1000)
       assert.equal(faces.length, (f.end - f.start) / 3)
       const edge = d => f.side * perilEdge(f,d,w.tick) * roadHalfWidth
@@ -214,11 +214,6 @@ test('both renderers follow the live collision edge at launch and across banked 
         assert.deepEqual(a, at(d, edge(d), 0.065))
         assert.deepEqual(b, at(d + 3, edge(d + 3), 0.065))
       }
-      const d = f.start + 21
-      let x
-      const c = { beginPath(){}, moveTo(u){x=u}, lineTo(){}, fill(){} }
-      paintPeril(c, { d, x:0, y:2, s:2 }, { d:d+3, x:0, y:0, s:1 }, w.track, w.tick)
-      assert.equal(x, edge(d) * 2)
     }
   }
 })

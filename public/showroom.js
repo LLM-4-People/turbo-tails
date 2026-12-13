@@ -33,20 +33,21 @@ const finishes = [
 ]
 const colorsFor = { skin: colors, car: finishes }
 
-// Front lamps sit at different heights on each chassis.
+// Animated highlights sit over the projected centres of the front
+// lenses. The garage model test checks them against each badge camera.
 const lamps = [
-  ['9% 64%', '47% 72%'],
-  ['7% 65%', '36% 72%'],
-  ['19% 58%', '35% 59%'],
-  ['6% 59%', '42% 70%'],
-  ['15% 75%', '43% 81%'],
-  ['9% 68%', '45% 72%'],
-  ['23% 61%', '41% 63%'],
-  ['10% 70%', '45% 74%'],
-  ['15% 63%', '34% 71%'],
-  ['11% 55%', '38% 67%'],
-  ['13% 58%', '31% 66%'],
-  ['12% 68%', '26% 75%'],
+  ['12% 69%', '40% 77%'],
+  ['12% 71%', '37% 79%'],
+  ['15% 68%', '32% 73%'],
+  ['11% 68%', '40% 76%'],
+  ['12% 75%', '41% 85%'],
+  ['12% 71%', '37% 79%'],
+  ['15% 67%', '31% 72%'],
+  ['11% 71%', '37% 79%'],
+  ['13% 67%', '34% 78%'],
+  ['9% 58%', '40% 72%'],
+  ['11% 62%', '31% 71%'],
+  ['16% 70%', '28% 76%'],
 ]
 
 // Dimensions and speeds come straight from the race configuration.
@@ -178,8 +179,13 @@ export function present(room, change, dir, driver, map, { requestKart, greet }) 
   inspect.onpointerenter = inspect.onfocus = () => requestKart(driver.car)
   if (!room.onpointerdown) gestures(room, greet)
   else if (room.querySelector('.stage.warming')) {
-    if (change === 'skin' || change === 'car' || change === 'slot' || change === 'random')
-      room.querySelector('.stage').innerHTML = lineup(driver)
+    if (change === 'skin' || change === 'car' || change === 'slot' || change === 'random') {
+      const canvas = room.querySelector('.lineup canvas[data-driver]')
+      if (canvas) {
+        canvas.dataset.driver = driver.skin
+        canvas.dataset.lineup = driver.car
+      }
+    }
     room.querySelector('.backstretch').className = 'backstretch map' + map
   }
   const dialog = room.closest('dialog')

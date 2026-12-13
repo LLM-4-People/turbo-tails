@@ -1,5 +1,8 @@
+import { hoop } from './hoop.js'
 import { sides, tau as circle } from './math.js'
+import { boulder, star } from './pickups.js'
 import { reserved } from './exposure.js'
+import { travel } from './procession.js'
 import { clamp, mod, roadHalfWidth, hoverHeight } from './track.js'
 
 const white = 0xffffff,
@@ -85,18 +88,11 @@ function festivalLap(draw, world, w, p, t, lap) {
     }
     for (let i = 0; i < 3; i++) {
       const f = mod(t * 0.005 + phase + i * 0.117, 1)
-      const y = 4 * f * (1 - f)
-      if (y > 0.1)
-        billboard(
-          at(d + 42 + 6 * i, (f - 0.5) * 43 * side, y * (21 - i) - 3),
-          side * 7,
-          7,
-          draw.atlas.life[2],
-          white,
-          1,
-          -2,
-          side * (0.5 - f) * 3.7
-        )
+      const height = 21 - i
+      const z = d + 42 + 6 * i, x = (f - .5) * 43 * side
+      const y = 4 * f * (1 - f) * height - 3
+      const pitch = Math.atan2(4 * (1 - 2 * f) * height, 43)
+      travel(quad, world, 2, at(z, x, y), at(z, x + side, y), 7, t + 17 * i, pitch)
     }
   } else if (id === 1 || id === 4) {
     // Dust rises after each ballistic impact; fragments land behind the
@@ -114,16 +110,7 @@ function festivalLap(draw, world, w, p, t, lap) {
         const x = base + 7 * (1 - v)
         const h = 28 * (1 - v * v) + r
         const q = at(z, x * s, h)
-        billboard(
-          q,
-          r * 2.84,
-          r * 2.84,
-          draw.atlas.icons.rock,
-          ember ? 0xff6549 : 0xffdec3,
-          1,
-          -2,
-          t * 0.066 + i
-        )
+        boulder(draw, q, r, t * .066 + i, ember)
         if (ember) billboard(q, r * 5, r * 9, undefined, 0xff5212, 0.95, -9)
         else billboard(at(z, s * x, h + 2), r * 4, r * 7, undefined, dust, 0.27, -4)
       } else {
@@ -186,7 +173,8 @@ function festivalLap(draw, world, w, p, t, lap) {
 
 // Effects stay attached to the driver whose state produced them, including
 // distant rivals and online players. Simulation timers also drive their fade.
-export function reactions({ billboard, quad, atlas }, { at }, p, t, flashes = true) {
+export function reactions(draw, { at }, p, t, flashes = true) {
+  const { billboard, quad } = draw
   const x = p.x * roadHalfWidth
   const age = t - p.stamp
   const lift = hoverHeight(p)
@@ -206,7 +194,7 @@ export function reactions({ billboard, quad, atlas }, { at }, p, t, flashes = tr
       const a = t * 0.113 + (i * circle) / 7
       const y = p.stun ? 3.25 + Math.sin(a * 3) * 0.27 : p.storm ? 1.9 + Math.sin(a * 5) : 0.41
       const pointOnRing = point(Math.cos(a) * 1.73, y, Math.sin(a) * 1.63)
-      if (p.stun) billboard(pointOnRing, 0.64, 0.64, atlas.icons.star, white, 1, -2, Math.sin(a) * 0.37)
+      if (p.stun) star(draw, pointOnRing, .265, Math.sin(a) * .37, Math.cos(a) * .42, true)
       else billboard(pointOnRing, 0.145, 0.72, undefined, col, 0.91, -4, Math.sin(a) * 0.55)
       billboard(pointOnRing, 1.33, 1.33, undefined, col, 0.78, -9)
     }
@@ -267,7 +255,8 @@ export function reactions({ billboard, quad, atlas }, { at }, p, t, flashes = tr
 
 // The pilot sees the same centre and opening that the simulation tests.
 // A solid gold lip, chasing enamel strips and flying sparks frame the gap.
-export function gate({ quad, billboard }, { at, frame, compact }, o, t) {
+export function gate(draw, { at, frame, compact }, o, t) {
+  const { quad, billboard } = draw
   const portal = o.type === 'portal'
   const x = o.x * roadHalfWidth
   const { d } = o,
@@ -285,36 +274,10 @@ export function gate({ quad, billboard }, { at, frame, compact }, o, t) {
     center[1] + v * Math.sin(a),
     center[2] - v * Math.cos(a) * f.s + z * f.c,
   ]
-  const normal = (a, h, z) => [
-    h * f.c * Math.cos(a) + f.s * z,
-    h * Math.sin(a),
-    -f.s * h * Math.cos(a) + f.c * z,
-  ]
+  hoop(draw, center, [f.c*r, 0, -f.s*r], r, { angle, paint: hot, light, compact })
   const spark = (q, k, col) => billboard(q, k, k, undefined, col, 0.78, -9)
   for (let i = 0; i < steps; i++) {
-    const a = angle + (circle * i) / steps,
-      b = angle + (circle * (i + 1)) / steps
-    const band = (u, z, v, w, c, n, h, g, j) => {
-      const paint = n !== undefined
-      quad(
-        pt(a, u, z),
-        pt(b, u, z),
-        pt(b, v, w),
-        pt(a, v, w),
-        c,
-        paint ? -5 : -1,
-        undefined,
-        1,
-        paint ? normal(a, n, h) : undefined,
-        paint ? normal(b, n, h) : undefined,
-        paint ? normal(b, g, j) : undefined,
-        paint ? normal(a, g, j) : undefined
-      )
-    }
-    band(r - 0.19, 0.09, r - 0.045, -0.16, hot, -1, 0, -0.2, -1)
-    band(r - 0.045, -0.16, r + 0.066, -0.16, white)
-    band(r + 0.066, -0.16, r + 0.22, 0.09, light, 0.2, -1, 1, 0)
-    if (i % 6 < 4) band(r + 0.27, 0.03, r + 0.35, 0.03, i % 6 === 0 ? white : hot)
+    const a = angle + (circle * i) / steps
     if (i % 3 === 0) spark(pt(a, r, -0.22), 2.1, hot)
     if (near && !(i % 2)) {
       const k = mod(t * 0.018 + i * 0.381, 1)

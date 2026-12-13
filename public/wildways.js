@@ -1,7 +1,9 @@
 import { mod, sides, tau } from './math.js'
+import { spar } from './mesh.js'
+import { insect } from './insects.js'
 import { instance } from './instance.js'
-import { gateSpacing } from './environment.js'
-import { occupied, runs, surface } from './monuments.js'
+import { gateSpacing, gridApproach, viewBounds } from './environment.js'
+import { occupied, runs, surface, sweep } from './monuments.js'
 import { sections, glow, spire, wave } from './expansion.js'
 
 const original = [...runs, ...sections]
@@ -20,14 +22,21 @@ const order = [0, 1, 2, 0, 2, 1]
 // a window between the last building and each checkpoint gantry.
 function survey({ id, length }) {
   const route = []
-  const spacing = gateSpacing / 2
+  const spacing = gateSpacing / 2, opening = 57
+  // The last station shares the straight with the grid crane. Reserve
+  // its full camera arm once, so the view never has to hide a building.
+  const finish = length + viewBounds(-gridApproach).start
   for (let i = 0; i * spacing < length; i++) {
-    const d = i * spacing + 57 + (i * 13) % 23
-    const len = i ? Math.min(68 + (i * 7) % 19, gateSpacing - 16 - d % gateSpacing) : 64
+    const d = i * spacing + opening + (i * 13) % 23
+    const offset = d % gateSpacing
+    const len = i ? Math.min(68 + (i * 7) % 19, gateSpacing - 16 - offset) : 64
     if (d + len > length - 12) continue
     // Reverse the order of the two lighter stretches on alternate runs.
     const build = tours[id][order[i % order.length]]
-    route.push([d, len, build === regatta ? 18 : 43, build])
+    // Slide back towards the preceding stand before shortening the run.
+    const end = Math.min(d + len, finish)
+    const start = Math.max(d - offset + opening, end - len)
+    route.push([start, end - start, build === regatta ? 18 : 43, build])
   }
   return route
 }
@@ -173,7 +182,9 @@ function regatta(scene, z, len, visible) {
         quad(sail(l, a), sail(r, a), sail(r, b), sail(l, b), j === 3 || (j < 2) === (k < 0) ? canvas : cream, -35)
       }
     }
-    quad(pos(-.2, 1), pos(.2, 1), pos(.2, 28), pos(-.2, 28), 0x522b56)
+    // Close the hull on the centre thwart, directly through the mast step.
+    quad(pos(0, 2.7, -2), pos(-10, 3), pos(0, 2.7, 2), pos(10, 3.7), 0xffbc74, -33)
+    spar(quad, scene.vectors, pos(0, 1), pos(0, 28), pos(1, 1), .26 * size, 0x522b56, cream, 6)
     const tip = pos(5, 27.4 + .5 * sin(t * .071 + d), 1)
     quad(pos(0, 28), pos(0, 26), tip, tip, canvas)
     for (let j = -4; j <= 4; j++) billboard(origin(2 * j, 0, -2.1), 5, .62, undefined, cream, .7, -4)
@@ -203,23 +214,22 @@ function beacon(scene, s, d, i, phase) {
 
 // The sun court, clock station and forge share a machined rim. Faces
 // connect to the lip so the relief stays visible from an oblique angle.
-function rim({ pt, quad }, x, y, z, r, width, depth, color, n = 24, m = -34) {
-  const ring = (i, w = 0, h = 0) =>
-    pt(x + sin(tau * i / n) * (r - w), y + cos(tau * i / n) * (r - w), z + h)
-  let a = ring(0), b = ring(0, width), c = ring(0, width, depth), e = ring(0, 0, depth)
-  for (let i = 1; i <= n; i++) {
-    const A = ring(i), B = ring(i, width), C = ring(i, width, depth)
-    quad(a, A, B, b, color, m)
+function rim({ plane, quad }, x, y, z, r, width, depth, color, n = 24, m = -34) {
+  const front = plane(z), rear = depth && plane(z + depth)
+  const radius = r - width
+  const center = !radius && front(x, y), hub = !radius && depth && rear(x, y)
+  sweep(n, true, (v, u) => ({
+    edge: front(x + u * r, y + v * r), hole: center || front(x + u * radius, y + v * radius),
+    back: depth && rear(x + u * r, y + v * r),
+    inner: depth && (hub || rear(x + u * radius, y + v * radius)),
+  }), (a, b) => {
+    quad(a.edge, b.edge, b.hole, a.hole, color, m)
     if (depth) {
-      const E = ring(i, 0, depth)
-      quad(a, A, E, e, color, m)
-      if (r > width) quad(b, B, C, c, color, m)
-      e = E
+      quad(b.back, a.back, a.inner, b.inner, color, m)
+      quad(a.edge, b.edge, b.back, a.back, color, m)
+      if (radius) quad(a.hole, b.hole, b.inner, a.inner, color, m)
     }
-    a = A
-    b = B
-    c = C
-  }
+  })
 }
 
 const amber = 0xffdc77, sandstone = 0xffb65f, lapis = 0x106c8e
@@ -261,16 +271,17 @@ function sunCourt(scene, z, len, visible) {
   const { pt, quad, beam, t } = scene
   const d = z + 21
   if (!visible(d + 8)) return
+  const front = scene.plane(d), back = scene.plane(d + 7)
   const phase = wave(scene, z)
   for (const s of sides) {
     const x = 16 * s
     const h = 21 + 2.5 * sin(phase)
-    const block = (a, b, k) => pt(x + a * k, b, d)
-    quad(block(-6, -4, 1), block(6, -4, 1), block(6, h, .7), block(-6, h, .7),
-      sandstone, -31, [0, 0, 12, h])
+    for (const row of [front, back])
+      quad(row(x - 6, -4), row(x + 6, -4), row(x + 4.2, h), row(x - 4.2, h),
+        sandstone, -31, [0, 0, 12, h])
     for (const k of sides) {
       const l = x + k * 6, r = x + k * 4.2
-      quad(pt(l, -4, d), pt(l, -4, d + 7), pt(r, h, d + 7), pt(r, h, d),
+      quad(front(l, -4), back(l, -4), back(r, h), front(r, h),
         sandstone, -31, [0, 0, 7, h])
       beam(x + k * 4, 0, x + k * 2.5, h, d - .14, .58, 0, lapis)
       beam(x, h - 3, x + k * 2.64, h - 5, d - .27, .67, 0, cream, -1)
@@ -543,10 +554,12 @@ function gear(scene, x, y, d, turn) {
     const l = tooth(6.93, -.75), r = tooth(6.93, .75)
     const b = tooth(8.02, -.53), c = tooth(8.02, .53)
     const B = tooth(8.02, -.53, 1.52), C = tooth(8.02, .53, 1.52)
+    const L = tooth(6.93, -.75, 1.52), R = tooth(6.93, .75, 1.52)
     quad(l, r, c, b, brass, -34)
+    quad(R, L, B, C, brass, -34)
     quad(b, c, C, B, brass, -34)
-    quad(l, b, B, tooth(6.93, -.75, 1.52), brass, -34)
-    quad(r, c, C, tooth(6.93, .75, 1.52), brass, -34)
+    quad(l, b, B, L, brass, -34)
+    quad(r, c, C, R, brass, -34)
     if (i % 2) continue
     beam(x, y, x + 5.61 * u, y + 5.61 * v, d + .13, 1.22, 1.23, brass, -34)
     beam(x + 2 * u, y + 2 * v, x + 5.5 * u, y + 5.5 * v, d + .06, .32, 0, gold, -1)
@@ -559,26 +572,33 @@ function gear(scene, x, y, d, turn) {
 function forge(scene, z, len, visible) {
   const d = z + len * .4
   if (!visible(d + 15)) return
-  const { beam, rail, t } = scene
+  const { beam, rail, pt, quad, t } = scene
   const angle = t * .014 + wave(scene, z)
   beam(-16, 17, 16, 17, d + 2, 3.54, 7, iron, -34)
   for (const s of sides) {
-    const x = 15 * s
-    beam(x, -3, x, 24, d + 2, 9, 8, iron, -34)
-    // The furnace vents continue around the road-facing side of each
-    // pier, visible as the camera passes beneath the gears.
-    const edge = s * 10.41
+    const x = 15 * s, half = 4.5, start = d + 2, depth = 8
+    beam(x, -3, x, 24, start, 2 * half, depth, iron, -34)
+    // Project the vents along the flat pier. Following the curve of
+    // the road between its ends can bury the paint inside the wall.
+    const edge = x - s * (half + .03), plate = x - s * (half - .04)
+    const a = pt(edge, 0, start), b = pt(edge, 0, start + depth)
+    const at = (z, y) => {
+      const k = .5 + z / depth
+      return [a[0] + k * (b[0] - a[0]), y + a[1] + k * (b[1] - a[1]), a[2] + k * (b[2] - a[2])]
+    }
+    const vent = (u, y, v, h, size, color, m = -34) =>
+      quad(at(u, y), at(v, h), at(v, h + size), at(u, y + size), color, m, [0, 0, v - u, size])
     for (const k of sides) {
-      const outer = d + 6 + k * 3.32
-      rail(edge, 0, outer, edge, 0, outer + .37 * k, 0, 17, brass, -34)
+      const outer = k * 3.32
+      vent(outer, 0, outer + .37 * k, 0, 17, brass)
       const tip = outer - k * .55
       for (let i = 0; i < 5; i++) {
         const y = 1.97 + i * 2.36
-        rail(edge, y, d + 6, edge, y + .87, tip, 0, .53, hot, -1)
-        rail(edge, y - .23, d + 6, edge, y + .64, tip, 0, .23, brass, -34)
+        vent(0, y, tip, y + .87, .53, hot, -1)
+        vent(0, y - .23, tip, y + .64, .23, brass)
       }
     }
-    for (const y of [0, 14]) rail(edge, y, d + 2, edge, y, d + 10, -s * .24, .69, brass, -34)
+    for (const y of [0, 14]) rail(plate, y, start + .03, plate, y, start + depth - .03, -s * .37, .69, brass, -34)
     glow(scene, 10.26 * s, 5.7, d + 6, 12, hot, .51)
     surface(scene, d, 5, 6, (u, v) =>
       [x + (u - .5) * 4.8, 10.6 - 11 * v, 1.77 - v * v * 4.2], hot, -43)
@@ -650,18 +670,27 @@ function mill(scene, s, d, i, phase) {
 }
 
 const lime = 0xcaff33, leaf = 0x33974a, violetBell = 0x963ff0, pink = 0xff62ad
+const fireflySize = .36, swarmRadius = 5, swarmDrift = 3.2
 function fireflies(scene, d, y, phase) {
   const { t, pt, billboard } = scene
+  // Keep the lowest pass clear of the road and of the drivers' helmets.
+  const bob = Math.min(1, (y - 2.8) / (3.63 + 1.36))
   for (let i = 0; i < (scene.compact ? 21 : 39); i++) {
     const k = phase + i * 2.4
     const a = k + .021 * t
     const x = 14 * sin(a * .57) + 3.5 * sin(k)
-    const h = y + 3.63 * sin(a * 1.41) + 1.36 * cos(a * .68)
-    const p = pt(x, h, d + 5 * cos(k) + 3.2 * sin(a * .75))
+    const h = y + bob * (3.63 * sin(a * 1.41) + 1.36 * cos(a * .68))
+    const z = d + swarmRadius * cos(k) + swarmDrift * sin(a * .75)
+    const p = pt(x, h, z)
+    if (p[2] < -fireflySize) continue
     const beat = .67 + .33 * cos(2 * a - k), r = .41 * beat
     const color = i % 4 ? lime : lilac
-    billboard(p, r, r, undefined, cream, .9, -4)
-    billboard(p, r * 10, r * 10, undefined, color, beat, -9)
+    // Keep the light attached to the same moving tail at every distance.
+    const tail = insect(scene.quad, p, pt(x + 1, h, z), fireflySize,
+      7.98 * cos(a * .57), bob * (5.1183 * cos(a * 1.41) - .9248 * sin(a * .68)),
+      swarmDrift * .75 * cos(a * .75), sin(.93 * t + k), .14 * cos(a), color)
+    billboard(tail, r, r, undefined, cream, .9, -4)
+    billboard(tail, r * 10, r * 10, undefined, color, beat, -9)
   }
 }
 
@@ -759,6 +788,8 @@ function bower(scene, z, len, visible) {
       spire(scene, u, h - 1.55, b - 1.56, 1.14, 3.24, pearl, 7, color, -1)
       glow(scene, u, h, b - 2.86, 8, color)
     }
-    fireflies(scene, d - 6, 6.4, phase + s)
+    // Keep wing tips inside the shortest bower at full reach.
+    const first = z + swarmRadius + swarmDrift + fireflySize
+    fireflies(scene, Math.max(first, d - 6), 6.4, phase + s)
   }
 }

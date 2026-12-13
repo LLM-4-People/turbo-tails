@@ -175,3 +175,75 @@ test('both shores carry the road through the same triangles as the submerged bed
     }
   }
 })
+
+test('reef inhabitants turn with the world, keep real thickness and animate on both detail levels', () => {
+  const { f, track } = fixture(0)
+  const d = f.start + 90
+  const layout = environment(track, 198)
+  function reef(t, angle, compact, vectors) {
+    const bodies = new Map()
+    const s = Math.sin(angle), c = Math.cos(angle)
+    const world = {
+      layout, compact, yaw: angle, sideLimit: 4, immersion: 1,
+      at(z, x, y = 0) {
+        return [x * c - (z - d) * s, y, 29 + x * s + (z - d) * c]
+      },
+    }
+    const draw = {
+      vectors,
+      billboard(p, w, h, uv, color, alpha, material) {
+        if (material === -66) assert.equal(uv, undefined, 'only bubbles use the particle pass')
+      },
+      quad(a, b, c, d, color, m, uv, alpha, ...normals) {
+        if (m !== -65) return
+        const kind = 2 * Math.floor(uv[0] / 2)
+        if (!bodies.has(kind)) bodies.set(kind, [])
+        const parts = bodies.get(kind)
+        if (uv[0] === kind && uv[1] === 0) parts.push([])
+        assert.equal(alpha, 1)
+        assert.equal(normals.length, 4)
+        for (const n of normals) assert.ok(Math.abs(Math.hypot(...n) - 1) < 1e-9)
+        parts.at(-1).push([a.slice(), b.slice(), c.slice(), d.slice()])
+      },
+    }
+    for (const z of [d - 3, d, d + 3]) diveSection(draw, world, { track, tick: t }, { d }, z, f, t)
+    return bodies
+  }
+
+  // Sum tetrahedra relative to a vertex on this body. A flat card at
+  // any angle has zero volume, even if its bounding box has depth.
+  function volume(faces) {
+    const origin = faces[0][0]
+    const local = p => p.map((x, i) => x - origin[i])
+    const det = ([x, y, z], [a, b, c], [u, v, w]) =>
+      x * (b * w - c * v) - y * (a * w - c * u) + z * (a * v - b * u)
+    let sum = 0
+    for (const face of faces) {
+      const [a, b, c, d] = face.map(local)
+      sum += det(a, b, c) + det(a, c, d)
+    }
+    return Math.abs(sum) / 6
+  }
+  // Point the first fish down the lens, where a flat silhouette vanished.
+  const phase = .72 * (d + 3) + f.phase
+  const tick = (Math.PI * 2.5 - phase % (Math.PI * 2)) / .0074
+  for (const compact of [false, true]) {
+    const pool = []
+    const first = reef(tick, 0, compact, pool)
+    const side = reef(tick, Math.PI / 2, compact, pool)
+    const later = reef(tick + 35, 0, compact, pool)
+    assert.deepEqual(reef(tick, 0, compact), first)
+    for (const kind of [0, 2, 4, 6, 8]) {
+      const faces = first.get(kind)[0]
+      const rotated = side.get(kind)[0]
+      assert.ok(volume(faces) > .00001)
+      assert.notDeepEqual(later.get(kind)[0], faces)
+      assert.equal(rotated.length, faces.length)
+      for (const [i, face] of faces.entries()) for (const [j, [x, y, z]] of face.entries()) {
+        const [u, v, w] = rotated[i][j]
+        assert.ok(Math.abs(29 - z - u) + Math.abs(y - v) + Math.abs(29 + x - w) < 1e-9)
+      }
+    }
+    for (const kind of [0, 6]) assert.deepEqual(first.get(kind)[0][0][0], later.get(kind)[0][0][0])
+  }
+})

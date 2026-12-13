@@ -3,32 +3,39 @@ import { dashLength, dashSpacing, laneMark } from './divide.js'
 // A free camera may see both shoulders of a bend in front of the kart.
 // Share the race mesh and its depth buffer instead of stretching road
 // strips or a rear-facing kart sprite through a side view.
-import { pack, cells, atlasLayout, surroundings, drawActors, sceneCoverage } from './gpu.js'
+import { pack, roadsideCells, atlasLayout, surroundings, drawActors, sceneCoverage } from './gpu.js'
 import { environment, visibility, sight } from './environment.js'
 import { terrainKind, clamp } from './track.js'
 import { bodyFrame, joints, seatFrame } from './joints.js'
 import { resizeCanvas } from './programs.js'
 import { covered } from './raster.js'
+import { faceAxis } from './mesh.js'
+import { skyParade } from './procession.js'
 
 const { size: atlasSize, roadsideX, iconRow, roadside } = atlasLayout
 const corners = () => Array.from({ length: 4 }, () => [0, 0, 0])
 const full = [0, 0, 1, 1]
 const light = [0.53, 0.77, -0.39]
 const near = 0.72
+const minAlpha = .015
 const pigments = [0x676982, 0x916d67, 0x403668, 0x697c93, 0x694554, 0x796e5d]
+
+// Invert the disc and glow profiles at the alpha threshold. Round
+// the squared radius outwards so the final alpha test owns the edge.
+function radialBound(effect, alpha) {
+  if (effect !== 1 && effect !== 2) return 1
+  const edge = minAlpha / alpha
+  const limit = effect === 2 ? (1 - Math.sqrt(edge)) ** 2 : 1 - edge
+  return Math.min(1, limit + 16 * Number.EPSILON)
+}
 
 // Shade both compact landmark meshes and nearby track walls using the
 // diagonals of a face, including triangles emitted as degenerate quads.
-export function shadeFace(a, b, u, v, color) {
-  const x = a[0] - u[0],
-    y = a[1] - u[1],
-    d = a[2] - u[2]
-  const X = b[0] - v[0],
-    Y = b[1] - v[1],
-    D = b[2] - v[2]
-  const i = y * D - d * Y,
-    j = d * X - x * D,
-    k = x * Y - y * X
+function shadeFace(a, b, u, v, color) {
+  return faceAxis(a, b, u, v, faceTint, color)
+}
+
+function faceTint(i, j, k, color) {
   const lambert = Math.abs(0.42 * i + 0.55 * j + 0.72 * k) / Math.sqrt(0.0001 + i * i + j * j + k * k)
   const gain = 18 + Math.round(lambert * 14)
   return ((((color & 0xff00ff) * gain) >> 5) & 0xff00ff) | ((((color & 0xff00) * gain) >> 5) & 0xff00)
@@ -46,7 +53,10 @@ function edge(a, b, out) {
 // Give each renderer its own textures and projection workspace. A second
 // view can reuse those buffers once the preceding frame has been copied.
 export function createSoftware(document, studio) {
+  const ink = new Uint8ClampedArray([0, 0, 0, 255])
   const buffer = {
+    ink,
+    rgba: new Uint32Array(ink.buffer),
     document,
     studio,
     vectors: [],
@@ -82,11 +92,12 @@ function read(document, image, x = 0, y = 0, width = image.width, height = image
 // half and select its twin for gaps without stretching the aggregate.
 const density = 32, stripeWidth = 5
 const stripe = Math.round(256 - laneMark * density - stripeWidth / 2)
-export function pavementIndex(u, v, road = false) {
+export function pavementIndex(u, v, road) {
   const x = (Math.floor(u) & 511) - 256
   const column = x ^ (x >> 31)
   let row = Math.floor(v) & 511
-  if (road && column >= stripe && column < stripe + stripeWidth) {
+  // Reject both sides of the narrow painted strip in one unsigned test.
+  if (((column - stripe) >>> 0) < stripeWidth && road) {
     const dash = mod(v, dashSpacing * density) < dashLength * density
     if ((row < 256) !== dash) row = 511 - row
   }
@@ -139,7 +150,7 @@ function pavement(buffer, art, m, road, color) {
   return new Uint32Array(c.getImageData(0, 0, 256, 512).data.buffer)
 }
 
-// The texture pages exist only while the fallback needs free views.
+// The texture pages belong to the software fallback alone.
 // Install the second region lazily, just as the hardware path does.
 function prepare(buffer, art) {
   const { document, sheets } = buffer
@@ -150,12 +161,12 @@ function prepare(buffer, art) {
     atlas.map.width = 0
   }
   if (art.props && art.places && !atlas.props)
-    for (const [key, y] of roadside) atlas[key] = cells(art[key], roadsideX, y, 6)
+    for (const [key, y] of roadside) atlas[key] = roadsideCells(art, key, y)
 }
 
-function softwareScene(buffer, c, w, p, viewport, horizon, world, art, t, air, camera, reach, viewScale) {
+function softwareScene(buffer, w, p, viewport, horizon, world, art, t, air, camera, reach, viewScale) {
   prepare(buffer, art)
-  const { document, studio, atlas, sheets, vectors, source, clipped, points, bill } = buffer
+  const { document, studio, atlas, sheets, vectors, source, clipped, points: boundary, bill, ink, rgba } = buffer
   const { cast, raster, rasterFrame, raceShell } = studio
   const course = w.track.circuit
   if (buffer.course !== course) {
@@ -163,7 +174,7 @@ function softwareScene(buffer, c, w, p, viewport, horizon, world, art, t, air, c
     buffer.course = course
   }
   const { id } = w.track
-  const { lens, immersion } = world
+  const { lens, immersion, bank: roll = 0 } = world
   // Use the seat scale. Transient camera zoom must never resize the
   // colour and depth buffers between drivers or on successive frames.
   const scale = Math.min(viewScale, 0.75, Math.sqrt(372000 / (720 * viewport)))
@@ -180,7 +191,7 @@ function softwareScene(buffer, c, w, p, viewport, horizon, world, art, t, air, c
     sy = (height * lens) / 720
   const center = (width - 1) * 0.5,
     skyline = (height * horizon) / 720 - 0.5
-  const projection = [(2 * lens) / viewport, (2 * lens) / 720, 1 - horizon / 360, 0]
+  const projection = [(2 * lens) / viewport, (2 * lens) / 720, 1 - horizon / 360, roll]
   const shoulder = [3, 4, 8][terrainKind[id]]
   const palette = art.daylight?.[w.track.circuit]
   const asphalt = palette?.road ?? pigments[id]
@@ -207,12 +218,14 @@ function softwareScene(buffer, c, w, p, viewport, horizon, world, art, t, air, c
       : (terrain[m] ??= pavement(buffer, art, m, false, colors[m]))
   let opacity = 1,
     coverage = 1,
-    trackside = true
+    // The side and near-plane tests below already cover a straight view.
+    // Only a rotated view can need an additional foreground dissolve.
+    trackside = !!world.sin
   let mat, texture, red, green, blue, alpha, ground, road, fringe, patch, slope, side
-  let bones, marker, ice, radius, spread, bank, seabed
+  let bones, marker, ice, radius, spread, bank, seabed, radial, cutoff
   // Each scan line interpolates u/z, v/z and reciprocal depth between
   // its two edges. Keep the opaque floor loop free of alpha blending.
-  function triangle(a, b, d) {
+  function triangle(a, b, d, solid = 0) {
     if (b[1] < a[1]) {
       const tmp = b
       b = a
@@ -237,9 +250,18 @@ function softwareScene(buffer, c, w, p, viewport, horizon, world, art, t, air, c
       dy = d[1] - a[1]
     const area = bx * dy - by * dx
     if (Math.abs(area) < 1e-7) return
-    const du = ((b[3] - a[3]) * dy - (d[3] - a[3]) * by) / area
-    const dv = ((b[4] - a[4]) * dy - (d[4] - a[4]) * by) / area
-    const dz = ((b[2] - a[2]) * dy - (d[2] - a[2]) * by) / area
+    // Edge deltas and the numeric face tint stay constant for every
+    // sample. Keep the changing material state out of the pixel loop.
+    const ru = d[3] - a[3], rv = d[4] - a[4], rz = d[2] - a[2]
+    const faceR = +red, faceG = +green, faceB = +blue, faceAlpha = +alpha
+    const du = solid ? 0 : ((b[3] - a[3]) * dy - ru * by) / area
+    const dv = solid ? 0 : ((b[4] - a[4]) * dy - rv * by) / area
+    const dz = ((b[2] - a[2]) * dy - rz * by) / area
+    const shape = radial | 0, bound = cutoff, band = mat === -8
+    const dither = coverage < 1
+    // A face-on disc or glow has one vertical coordinate per row.
+    // Keep the full perspective calculation on sloping spans and rims.
+    const fixedY = shape > 0 && shape < 3 && dv === 0 && dz === 0
     const left = dx / dy,
       top = by ? bx / by : 0,
       bottom = dy > by ? (dx - bx) / (dy - by) : 0
@@ -249,37 +271,61 @@ function softwareScene(buffer, c, w, p, viewport, horizon, world, art, t, air, c
       const end = row < b[1] ? a[0] + diff * top : b[0] + (row - b[1]) * bottom
       const x0 = Math.max(0, Math.ceil(Math.min(x, end)))
       const x1 = Math.min(width, Math.ceil(Math.max(x, end)))
+      if (x1 <= x0) continue
       const k = diff / dy
-      let u = a[3] + k * (d[3] - a[3]) + (x0 - x) * du
-      let v = a[4] + k * (d[4] - a[4]) + (x0 - x) * dv
-      let z = a[2] + k * (d[2] - a[2]) + (x0 - x) * dz
-      let i = row * width + x0
-      const last = row * width + x1
-      if (ground) {
-        for (; i < last; i++, u += du, v += dv, z += dz) {
+      let z = a[2] + k * rz + (x0 - x) * dz
+      let i = (row * width + x0) >>> 0
+      const last = (row * width + x1) >>> 0
+      if (solid) {
+        for (; i < last; i++, z += dz) {
           if (z <= depth[i]) continue
-          const k = density / z
-          let data = ground
-          if (side || ice) {
-            const dx = u - patch * z - v * slope
-            if (ice ? Math.abs(dx) > radius * z + v * spread : dx * side > 0) data = fringe
-          }
-          packed[i] = data[pavementIndex(u * k, v * k, road && data === ground)]
+          packed[i] = solid
           depth[i] = z
         }
         continue
       }
+      let u = a[3] + k * ru + (x0 - x) * du
+      let v = a[4] + k * rv + (x0 - x) * dv
+      if (ground) {
+        const marked = road ? ground : null, border = side !== 0 || ice === true
+        for (; i < last; i++, u += du, v += dv, z += dz) {
+          if (z <= depth[i]) continue
+          const k = density / z
+          let data = ground
+          if (border) {
+            const dx = u - patch * z - v * slope
+            if (ice ? Math.abs(dx) > radius * z + v * spread : dx * side > 0) data = fringe
+          }
+          packed[i] = data[pavementIndex(u * k, v * k, data === marked)]
+          depth[i] = z
+        }
+        continue
+      }
+      const yRow = fixedY ? (v / z) * 2 - 1 : 0
+      if (yRow * yRow > bound) continue
       for (; i < last; i++, u += du, v += dv, z += dz) {
-        if (z <= depth[i] || (coverage < 1 && !covered(i, row, coverage))) continue
-        let r = red,
-          g = green,
-          b = blue,
-          f = alpha
-        if (texture) {
-          const x = u / z,
-            y = v / z
-          const tex = texture.data
-          const key = 4 * (((x * texture.size) | 0) + ((y * texture.size) | 0) * texture.width - texture.offset)
+        if (z <= depth[i] || (dither && !covered(i, row, coverage))) continue
+        let r = faceR,
+          g = faceG,
+          b = faceB,
+          f = faceAlpha
+        if (shape) {
+          const t = u / z, x = t * 2 - 1
+          const y = fixedY ? yRow : (v / z) * 2 - 1
+          const r2 = band && y < -1 ? 1 - t ** 2 : x * x + y * y
+          if (r2 > bound) {
+            // Once x is moving away from the centre with fixed y and z,
+            // no further sample in this row can enter the disc.
+            if (fixedY && (x < 0 ? du <= 0 : du >= 0)) break
+            continue
+          }
+          if (shape === 3) f *= 0.08 + 0.79 * r2 * r2 * r2
+          else f *= shape === 2 ? (1 - Math.sqrt(r2)) ** 2 : 1 - r2
+        } else if (texture) {
+          // Keep the perspective divide exact, then address a four-byte atlas texel.
+          const { data: tex, size, width: pitch, offset } = texture
+          const x = ((u / z) * size) | 0, y = ((v / z) * size) | 0
+          const key = (x + Math.imul(y, pitch) - offset) << 2
           f *= tex[key + 3] / 255
           if (!(f > 0.12)) continue
           r *= tex[key] / 255
@@ -296,15 +342,12 @@ function softwareScene(buffer, c, w, p, viewport, horizon, world, art, t, air, c
           g += (seabed[key + 1] - g) * tint
           b += (seabed[key + 2] - b) * tint
         } else if (mat === -62) {
-          // Stream hoops, inward chevrons and the guide filament share
-          // the actual flight path, including when seen through the back.
-          const x = u / z,
-            y = v / z
+          // The hoop mesh supplies radial distance for its halo.
+          const x = u / z, y = v / z
           if (marker > 0) {
-            const band = Math.abs(Math.sqrt(x * x + y * y) - 1)
-            if (band > 0.23) continue
-            f *= Math.min(1, (0.23 - band) * 6)
-            if (band < 0.035) r = g = b = 255
+            const band = Math.abs(y)
+            if (band > .23) continue
+            f *= (.23 - band) * 3
           } else if (marker < 0) {
             const arm = Math.abs(x - 0.15 - 0.81 * Math.abs(y))
             if (arm > 0.21 || Math.abs(y) > 0.71) continue
@@ -314,32 +357,45 @@ function softwareScene(buffer, c, w, p, viewport, horizon, world, art, t, air, c
           const x = (u / z) * 2 - 1,
             y = v / z
           f *= Math.max(0, 1 - x * x * 3) * y * (1 - y) * 2
-        } else if (mat === -4 || mat === -8 || mat === -9 || mat === -60 || mat === -66 || mat === -17) {
-          const x = (u / z) * 2 - 1,
-            y = (v / z) * 2 - 1
-          const r2 = mat === -8 && y < -1 ? 1 - (u / z) ** 2 : x * x + y * y
-          if (r2 > 1) continue
-          if (mat === -8 || mat === -66) f *= 0.08 + 0.79 * r2 * r2 * r2
-          else f *= mat === -9 ? (1 - Math.sqrt(r2)) ** 2 : 1 - r2
         }
-        const j = 4 * i
-        if (f >= 0.99) {
+        if (!(f > minAlpha)) continue
+        const j = i << 2
+        // Most glows and shadows fall on opaque samples. Their
+        // destination alpha stays at one, so skip its normalization.
+        const dst = pixels[j + 3]
+        if (dst === 255 && f < 0.99) {
+          const old = 1 - f
+          pixels[j] = f * r + old * pixels[j]
+          pixels[j + 1] = f * g + old * pixels[j + 1]
+          pixels[j + 2] = f * b + old * pixels[j + 2]
+        } else if (f >= 0.99) {
           pixels[j] = r
           pixels[j + 1] = g
           pixels[j + 2] = b
           pixels[j + 3] = 255
-          depth[i] = z
-        } else if (f > 0.015) {
-          const old = (pixels[j + 3] / 255) * (1 - f),
+        } else {
+          const old = (dst / 255) * (1 - f),
             total = f + old
           pixels[j] = (f * r + old * pixels[j]) / total
           pixels[j + 1] = (f * g + old * pixels[j + 1]) / total
           pixels[j + 2] = (f * b + old * pixels[j + 2]) / total
           pixels[j + 3] = total * 255
-          if (f > 0.62) depth[i] = z
         }
+        if (f > 0.62) depth[i] = z
       }
     }
+  }
+  // Half-open pixel bounds. Even a subpixel face may cover one sample.
+  function empty(limit, a, b, d, e) {
+    return Math.ceil(Math.max(0, Math.min(a, b, d, e))) >= Math.ceil(Math.min(limit, Math.max(a, b, d, e)))
+  }
+  function project(v, q) {
+    const iz = (v[2] = 1 / q[2])
+    // Clipping can project a point in place. Keep both coordinates
+    // until the shared road, actor and driver roll has been applied.
+    const x = q[0], y = q[1]
+    v[0] = center + (x - roll * y) * sx * iz
+    v[1] = skyline - (y + roll * x) * sy * iz
   }
   function vertex(v, q, u, t) {
     v[0] = q[0]
@@ -348,11 +404,68 @@ function softwareScene(buffer, c, w, p, viewport, horizon, world, art, t, air, c
     v[3] = u
     v[4] = t
   }
+
+  function opaque(f) {
+    return coverage === 1 && opacity * f >= .99
+  }
+  function shade(normal, plant) {
+    const k = normal[0] * light[0] + normal[1] * light[1] + normal[2] * light[2]
+    return plant ? .84 + .29 * Math.max(0, k) : .73 + .4 * Math.max(-.28, k)
+  }
+  // Round the final tint once using ImageData's native byte order.
+  function tint(r, g, b) {
+    ink[0] = r
+    ink[1] = g
+    ink[2] = b
+    return rgba[0] | 0
+  }
+  function outside(a, b, d, e, max) {
+    const limit = max * world.sideLimit
+    return Math.max(a[0], b[0], d[0], e[0]) < -limit || Math.min(a[0], b[0], d[0], e[0]) > limit
+  }
+
+  // Opaque kart panels share two rolling rows. Project each position
+  // once, including the half-open sample bounds. Keep the original
+  // winding and hand near-plane intersections to the common clipper.
+  function band(strip, current, last, count, row, color, m, wheel = false) {
+    for (let i = 0; i < count; i++) {
+      const d = strip[current + i]
+      const D = d.view ??= [0, 0, 0, 0, 0]
+      if (d.p[2] < near) D[2] = 0
+      else {
+        project(D, d.p)
+        D[3] = Math.max(0, Math.min(width, Math.ceil(D[0])))
+        D[4] = Math.max(0, Math.min(height, Math.ceil(D[1])))
+      }
+      if (!row || !i) continue
+      const a = strip[last + i - 1],
+        b = strip[wheel ? current + i - 1 : last + i],
+        e = strip[wheel ? last + i : current + i - 1]
+      const A = a.view, B = b.view, E = e.view
+      if (!A[2] || !B[2] || !D[2] || !E[2]) {
+        quad(a.p, b.p, d.p, e.p, color, m, full, 1, a.n)
+        continue
+      }
+      // If the diagonal and the third corner share a clipped ceil
+      // on either axis, that triangle contains no sample centre.
+      const x = A[3] === D[3], y = A[4] === D[4]
+      const first = !((x & (A[3] === B[3])) | (y & (A[4] === B[4])))
+      const second = !((x & (A[3] === E[3])) | (y & (A[4] === E[4])))
+      if (!(first | second)) continue
+      if (Math.abs(a.p[0]) > a.p[2] * world.sideLimit &&
+        outside(a.p, b.p, d.p, e.p, Math.max(a.p[2], b.p[2], d.p[2], e.p[2]))) continue
+      const gain = a.n ? shade(a.n, false) : 1
+      const solid = tint((color >> 16) * gain, ((color >> 8) & 255) * gain, (color & 255) * gain)
+      if (first) triangle(A, B, D, solid)
+      if (second) triangle(A, D, E, solid)
+    }
+  }
+
   function quad(a, b, d, e, color = 0xffffff, m = -1, uv = full, f = 1, na, nb, nc = na) {
     if (trackside) f *= sceneCoverage(world, a, b, d, e, m)
     // The Canvas panorama already includes the far sky, valley and sea.
     if (
-      opacity * f < 0.015 ||
+      opacity * f < minAlpha ||
       m === -47 ||
       (m === -61 && (uv[0] === 0 || uv[0] < -1)) ||
       (m === -67 && !(na?.[0] < 0))
@@ -360,49 +473,91 @@ function softwareScene(buffer, c, w, p, viewport, horizon, world, art, t, air, c
       return
     if (m === -60 || m === -66 || m === -17) uv = full
     const max = Math.max(a[2], b[2], d[2], e[2])
-    if (
-      max < near ||
-      Math.max(a[0], b[0], d[0], e[0]) < -max * world.sideLimit ||
-      Math.min(a[0], b[0], d[0], e[0]) > max * world.sideLimit
-    )
+    if (max < near || outside(a, b, d, e, max)) return
+    const lit = m === -5 || m === -6 || m === -16 || m === -65
+    bank = m === -64 && immersion && uv.length === 6 && Math.abs(uv[0]) === 8
+    // The bank blends into the seabed per pixel. Other walls have a
+    // single shaded face colour, even during a dive.
+    const wall = m === -20 || (m <= -31 && m >= -50) || m === -61 || m === -64
+    const flat = (lit || m === -1 || m === -11 || (wall && !bank)) && opaque(f)
+    let points = source, n = 4
+    const A = source[0], B = source[1], D = source[2], E = source[3]
+    if (Math.min(a[2], b[2], d[2], e[2]) >= near) {
+      project(A, a)
+      project(B, b)
+      project(D, d)
+      project(E, e)
+      if (empty(height, A[1], B[1], D[1], E[1]) || empty(width, A[0], B[0], D[0], E[0])) return
+      if (!flat) {
+        A[3] = uv[0] * A[2]
+        A[4] = uv[1] * A[2]
+        B[3] = uv[2] * B[2]
+        B[4] = uv[1] * B[2]
+        D[3] = (uv[5] ?? uv[2]) * D[2]
+        D[4] = uv[3] * D[2]
+        E[3] = (uv[4] ?? uv[0]) * E[2]
+        E[4] = uv[3] * E[2]
+      }
+    } else {
+      vertex(A, a, uv[0], uv[1])
+      vertex(B, b, uv[2], uv[1])
+      vertex(D, d, uv[5] ?? uv[2], uv[3])
+      vertex(E, e, uv[4] ?? uv[0], uv[3])
+      points = boundary
+      n = 0
+      let cuts = 0, last = E
+      for (const q of source) {
+        if (last[2] < near !== q[2] < near) points[n++] = edge(last, q, clipped[cuts++])
+        if (q[2] >= near) points[n++] = q
+        last = q
+      }
+      let top = height, bottom = 0, left = width, right = 0
+      for (let j = 0; j < n; j++) {
+        const q = points[j]
+        project(q, q)
+        left = Math.min(left, q[0])
+        right = Math.max(right, q[0])
+        top = Math.min(top, q[1])
+        bottom = Math.max(bottom, q[1])
+        q[3] *= q[2]
+        q[4] *= q[2]
+      }
+      if (top >= bottom || left >= right) return
+    }
+    // Painted plants are lit too. Keep their UVs and alpha coverage
+    // even when the entire model is close enough for full opacity.
+    const gain = (lit || m === -10) && na ? shade(na, m === -10) : m === -26 || m === -27 ? 1.34 : 1
+    if (m === -49 && na) {
+      if (na[2] + nc[2] < 0.1) return
+      if (na[1] + nc[1] >= 1) color = 0xe1f5ff
+    }
+    if (wall) color = shadeFace(a, b, d, e, m === -20 ? 0x39cfea : color)
+    let faceR = (color >> 16) * gain
+    let faceG = ((color >> 8) & 255) * gain
+    let faceB = (color & 255) * gain
+    if (m === -64 && immersion) {
+      faceR += (0.41 * faceR - faceR) * immersion
+      faceG += (78 - 0.66 * faceG) * immersion
+      faceB += (99 - 0.53 * faceB) * immersion
+    }
+    if (flat) {
+      const solid = tint(faceR, faceG, faceB)
+      for (let j = 2; j < n; j++) triangle(points[0], points[j - 1], points[j], solid)
       return
-    vertex(source[0], a, uv[0], uv[1])
-    vertex(source[1], b, uv[2], uv[1])
-    vertex(source[2], d, uv[5] ?? uv[2], uv[3])
-    vertex(source[3], e, uv[4] ?? uv[0], uv[3])
-    let n = 0,
-      cuts = 0,
-      last = source[3]
-    for (const q of source) {
-      if (last[2] < near !== q[2] < near) points[n++] = edge(last, q, clipped[cuts++])
-      if (q[2] >= near) points[n++] = q
-      last = q
     }
-    let top = height,
-      bottom = 0,
-      left = width,
-      right = 0
-    for (let j = 0; j < n; j++) {
-      const q = points[j],
-        iz = (q[2] = 1 / q[2])
-      q[0] = center + q[0] * sx * iz
-      q[1] = skyline - q[1] * sy * iz
-      q[3] *= iz
-      q[4] *= iz
-      left = Math.min(left, q[0])
-      right = Math.max(right, q[0])
-      top = Math.min(top, q[1])
-      bottom = Math.max(bottom, q[1])
-    }
-    if (top >= bottom || left >= right) return
+    red = faceR
+    green = faceG
+    blue = faceB
     alpha = opacity * f
+    // Classify the falloff once per face (soft disc, glow or rim).
+    radial = m === -4 || m === -60 || m === -17 ? 1 : m === -9 ? 2 : m === -8 || m === -66 ? 3 : 0
+    cutoff = radialBound(radial, alpha)
     mat = m
     marker = na?.[2] ?? 0
     texture = null
     ground = null
     road = false
     side = 0
-    bank = m === -64 && immersion && uv.length === 6 && Math.abs(uv[0]) === 8
     if (bank) seabed ??= new Uint8ClampedArray(floor(3, false).buffer)
     ice = m === 12
     if (ice) {
@@ -446,22 +601,6 @@ function softwareScene(buffer, c, w, p, viewport, horizon, world, art, t, air, c
         texture = sheets[key] ??= read(document, art[key], roadsideX, y)
       }
     }
-    if (m === -49 && na) {
-      if (na[2] + nc[2] < 0.1) return
-      if (na[1] + nc[1] >= 1) color = 0xe1f5ff
-    }
-    if ((m <= -31 && m >= -50) || m === -61 || m === -64) color = shadeFace(a, b, d, e, color)
-    let shine = m === -26 || m === -27 ? 1.34 : 1
-    if ((m === -5 || m === -6 || m === -16) && na)
-      shine = 0.73 + 0.4 * Math.max(-0.28, na[0] * light[0] + na[1] * light[1] + na[2] * light[2])
-    red = (color >> 16) * shine
-    green = ((color >> 8) & 255) * shine
-    blue = (color & 255) * shine
-    if (m === -64 && immersion) {
-      red += (0.41 * red - red) * immersion
-      green += (78 - 0.66 * green) * immersion
-      blue += (99 - 0.53 * blue) * immersion
-    }
     for (let j = 2; j < n; j++) triangle(points[0], points[j - 1], points[j])
   }
   function billboard([x, y, z], w, h, uv, color, f, m = -2, angle = 0) {
@@ -483,6 +622,7 @@ function softwareScene(buffer, c, w, p, viewport, horizon, world, art, t, air, c
     raster(surface, cast.model(r.skin, detail), bones, projection, light, 3, coverage * opacity)
     raster(surface, raceShell(r.car, detail), bodyFrame(body), projection, light, 3, coverage * opacity)
   }
+  quad.renderer = buffer
   const draw = {
     quad,
     billboard,
@@ -497,10 +637,11 @@ function softwareScene(buffer, c, w, p, viewport, horizon, world, art, t, air, c
     seams: art.seams,
     distance(gap, limit = sight) {
       opacity = visibility(gap, Math.min(reach, limit), world)
-      return opacity > 0.015
+      return opacity > minAlpha
     },
     coverage(k) {
       coverage = k
+      quad.band = opaque(1) ? band : null
     },
     fade(k) {
       opacity *= k
@@ -510,10 +651,16 @@ function softwareScene(buffer, c, w, p, viewport, horizon, world, art, t, air, c
   world.power = w.power
   world.sideLimit = (viewport * 0.54) / lens
   world.layout = environment(w.track, w.seed)
+  skyParade(quad, world, w, camera.turn, t, 1 - Math.max(air, immersion))
   surroundings(draw, world, w, p, t, clamp(1 - Math.max(air, immersion) / 0.3, 0, 1))
   trackside = false
-  const labels = drawActors(draw, world, w, p, t, camera, viewport, horizon, 0)
+  const labels = drawActors(draw, world, w, p, t, camera, viewport, horizon, roll)
+  // Find the last pixel that needs a backdrop, including translucent
+  // edges. Leave two extra rows for filtering as the surface is scaled.
+  let i = pixels.length - 1
+  if (air < 1 && immersion < 1)
+    while (i >= 0 && pixels[i] === 255) i -= 4
+  const sky = (Math.floor(i / (4 * width)) + 3) * 720 / height
   ctx.putImageData(frame, 0, 0)
-  c.drawImage(surface, 0, 0, viewport, 720)
-  return labels
+  return { surface, labels, sky }
 }

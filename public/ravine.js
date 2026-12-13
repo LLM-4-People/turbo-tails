@@ -1,6 +1,9 @@
+import { sceneryModel } from './scenery-model.js'
 import { rampHeight, rampLength } from './gaps.js'
 import { outerShore, shorelinePoint } from './environment.js'
-import { mod, sides, tau } from './math.js'
+import { mod, sides, smooth, tau } from './math.js'
+import { travel } from './procession.js'
+import { boulder } from './pickups.js'
 
 const cream = 0xfff6c8,
   gold = 0xffb409,
@@ -236,7 +239,7 @@ function peak({ quad, billboard, atlas }, world, id, d, x, rise, width, seed, t)
     return
   }
   const n = compact ? 6 : 11
-  let last
+  let last, ledge
   const tip = id === 3
   for (const [k, h] of [
     [1.21, -22],
@@ -276,6 +279,7 @@ function peak({ quad, billboard, atlas }, world, id, d, x, rise, width, seed, t)
         )
       }
     }
+    if (h === rise) ledge = row[Math.round(n * 0.75)]
     last = row
   }
   if (id === 0 || id === 5) {
@@ -283,25 +287,11 @@ function peak({ quad, billboard, atlas }, world, id, d, x, rise, width, seed, t)
     const size = width * (id === 5 ? 1.93 : 1.51)
     const leaf =
       id === 5 ? atlas.wilds[width > 5 ? 6 : 7] : width > 5 ? atlas.props[0] : atlas.foliage[1]
-    billboard(
-      at(d, x, rise + size * 0.28),
-      Math.sign(x) * size,
-      size,
-      leaf,
-      0xdef6cd,
-      1,
-      -10,
-      Math.sin(t * 0.024 + d) * 0.038
-    )
-    billboard(
-      at(d - 1.23, x, rise + 0.12),
-      size * 1.16,
-      size * 0.83,
-      id === 5 ? atlas.wilds[7] : atlas.foliage[2],
-      0xd9ffb3,
-      1,
-      -10
-    )
+    // Plant into the cap and its front lip, including each crag’s tilt.
+    sceneryModel(quad, last[0][0], world.frame(d), Math.sign(x) * size, size, leaf,
+      0xdef6cd, 1, -0.038 * Math.sin(t * 0.024 + d), 0.28, world.sideLimit)
+    sceneryModel(quad, ledge[0], world.frame(d + ledge[1][2]), size * 1.16, size * 0.83,
+      id === 5 ? atlas.wilds[7] : atlas.foliage[2], 0xd9ffb3, 1, 0, 0.24, world.sideLimit)
   }
   if (id === 4) {
     billboard(at(d, x, rise + 2.81), width * 2.6, 8, undefined, gold, 0.95, -18)
@@ -398,7 +388,8 @@ export function ravine(draw, world, track, z, t, gap) {
         for (let i = 0; i < (compact ? 2 : 4); i++) {
           const x = s * (mod(t * 0.54 + i * 13 + z * 0.6, 52) - 26)
           const p = (u, h) => at(centre + 3 * s, x - u * s, -3.6 + s * 1.35 + h)
-          billboard(p(0, 0), 4.8 * s, 4.8, draw.atlas.life[5], 0xffffff, 1, -2)
+          const fade = smooth((26 - Math.abs(x)) / 5)
+          travel(quad, world, 5, p(0, 0), p(-1, 0), 4.8, t + i * 13, .015, .09 * s, fade)
           quad(
             p(1, 0.04),
             p(1, 0.19),
@@ -407,24 +398,19 @@ export function ravine(draw, world, track, z, t, gap) {
             s > 0 ? 0x8affff : 0xfc3bbf,
             -1,
             undefined,
-            0.55
+            0.55 * fade
           )
         }
       } else if (id === 0) {
         // Dolphins breach beside the takeoff lane, clear of every kart.
         const k = mod(t / 133 + z * 0.029 + s * 0.19, 1)
         const x = s * (10.2 + 2.1 * k)
-        const h = -9 + 14 * 4 * k * (1 - k)
-        billboard(
-          at(centre, x, h),
-          s * 3.84,
-          3.84,
-          draw.atlas.life[2],
-          0xffffff,
-          1,
-          -2,
-          s * (k - 0.5) * 2.54
-        )
+        const d = centre + (k - .5) * 8
+        const pos = bottom(x, d)
+        // Start below the actual water, including the ripple at the lip.
+        pos[1] += -2.5 + 25.5 * 4 * k * (1 - k)
+        const pitch = Math.atan2(102 * (1 - 2 * k), Math.hypot(8, 2.1))
+        travel(quad, world, 2, pos, at(d + 8, x + s * 2.1), 3.84, t, pitch)
       }
       // Vary debris by scene and keep particles clear of the racing line.
       for (let i = 0; i < (compact ? 5 : 18); i++) {
@@ -437,7 +423,7 @@ export function ravine(draw, world, track, z, t, gap) {
         const c = lava ? gold : id === 5 ? 0xffdc26 : id === 1 ? 0xf2ab55 : ice
         if (id === 1) {
           const radius = 0.42 + 0.67 * Math.sin(i * 2.68) ** 2
-          billboard(point, radius, radius, draw.atlas.icons.rock, 0xd9966b, fade, -2, q * 4)
+          boulder(draw, point, radius * .39, q * 4, false, fade)
         } else {
           billboard(point, lava ? 0.18 : 0.13, lava ? 0.48 : 0.17, undefined, c, fade, -4, i + q)
           if (i % 2) billboard(point, 1.49, 1.49, undefined, c, fade * 0.87, -9)

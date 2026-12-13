@@ -1,83 +1,37 @@
-import { mix, sides, tau } from './math.js'
+import { sides, tau } from './math.js'
 import * as words from './dictionary.js'
 import { decimal, suffix, tr } from './i18n.js'
 import { touchKeys } from './controls.js'
 import { createChaseView } from './orbit.js'
-import { cameraFor, cameraNames, chaseFrame, deckSpread, projectedBend, projector, raceHorizon } from './camera.js'
-import { shadeFace, createSoftware } from './software.js'
+import { cameraFor, cameraNames, raceView } from './camera.js'
+import { createSoftware } from './software.js'
 import { cueWidth, eventWidth, hudLayout, inventoryHeight, inventoryScale, inventoryWidth } from './hud-layout.js'
 import { visualDefaults } from './visual-options.js'
-import { cliff, crown, dashLength, dashSpacing, forkStructures, forkSurvey, laneMark } from './divide.js'
-import { bottle, flight } from './toss.js'
-import { itemTile, pearlScale } from './bonus.js'
+import { itemTile } from './bonus.js'
 import { bottleIcon } from './bottle.js'
-import { fizzStrength, incomingBottle, sway, swayRoll, tossTicks } from './fizz.js'
-import { routeColor } from './route-map.js'
+import { fizzStrength, incomingBottle, sway, tossTicks } from './fizz.js'
 import { minimap } from './minimap.js'
-import {prizeRadius} from './challenges.js'
-import {routeCard} from './signs.js'
-import {trickCue,trickPose} from './tricks.js'
-import {gapAt,rampLength,deckLift} from './gaps.js'
-import {bodyFrame,seatFrame,joints} from './joints.js'
-import { designs } from './bodywork.js'
-import { rescueVisibility, createReaction, createVehicle, chargeColor, paint as kartPaint, trim as kartTrim } from './vehicle.js'
-import { carving, skiFold, skiTrack } from './alpine.js'
-import {lightAt, reserved, tunnelAt} from './exposure.js'
-import { cameraCenter, deployment, linePan, pitchOffset, riderLine, stabilizeChase } from './channels.js'
+import { routeCard } from './signs.js'
+import { trickCue } from './tricks.js'
+import { createVehicle } from './vehicle.js'
+import { lightAt } from './exposure.js'
 import { conditions, weatherTypes, frontAt } from './weather.js'
-import { paintPeril } from './hazard-art.js'
 import { waterVisor } from './visor.js'
 import { airVisor } from './slipstream.js'
 import { createRoadVisor } from './grit.js'
-import { renderRuns } from './monuments.js'
-import { gantry } from './gantry.js'
-import { landmarks } from './wildways.js'
 import { diveState } from './submerge.js'
-import { glacierSky, paintGlacier, pennant } from './blizzard.js'
+import { glacierSky, pennant } from './blizzard.js'
 import { skyView } from './stratosphere.js'
-import {
-  junction, paths, sky, water, glacier, express, scenic, channel, airborne, jet, jetRadius, jetHeight, jetLift, skyLift,
-  openEdge, streamActive, streamGoal, reformTick, rescueTicks,
-} from './branches.js'
+import { junction, glacier } from './branches.js'
 import { overlay } from './replay.js'
 import { flyover, shot } from './flyover.js'
-import {
-  environment, gateAt, gateSpacing, standLength,
-  visibleSites,
-  visibleObjects,
-  visibility,
-  sight,
-  racerVisibility,
-  visibleRacer,
-  labelVisibility,
-  rearSight,
-  objectVisibility,
-} from './environment.js'
 import { createRenderer, panoramaPanels, skyFrame } from './gpu.js'
 import { panoramaOverlap } from './shaders.js'
 import {
-  terrainKind,
-  flyoverTicks,
-  zoneAt,
-  shoreline,
-  fromSeed,
-  mod,
-  clamp,
-  curve,
-  roadHalfWidth,
-  hoverHeight,
-  circuits,
-  hz,
-  items,
-  tournis,
-  itemVerbs,
-  bonusReady,
-  events,
-  nextEvent,
-  driftThreshold,
-  cruiseSpeed,
+  terrainKind, flyoverTicks, fromSeed, mod, clamp, circuits, hz, sight, items, tournis,
+  itemVerbs, bonusReady, events, nextEvent, driftThreshold, cruiseSpeed,
 } from './track.js'
-import { standings, heading, draftThreshold, driverLabel } from './game.js'
+import { standings, draftThreshold, driverLabel } from './game.js'
 import { common, scenery, regionFor, createArtwork } from './artwork.js'
 import { daylight } from './vista.js'
 
@@ -109,27 +63,6 @@ function oval(c, color, x, y, w, h = w) {
   c.ellipse(x, y, w, h, 0, 0, tau)
   c.fill()
 }
-
-const skiBinding = (side, k, yaw) => side * skiTrack(k) * 96 - 116 * yaw
-
-// Fit the field at the roll pivot, before steering shears the sprite.
-// A leaning pilot sweeps the ear tips outwards. The runners stay on
-// the snow while the chassis rises above them.
-export function rearShield(c, angle, stun, tilt, span, dive, ski, lift) {
-  const turn = Math.abs(angle), swing = 145 * Math.abs(stun)
-  const radius = Math.max(240 + 60 * turn + 48 * Math.abs(tilt),
-    ski && Math.hypot(skiBinding(1, ski, -turn) + 42 * ski, lift + 17 * ski) + 10)
-  c.save()
-  c.scale(Math.max(radius, 148 + span, 160 + 96 * dive) + swing, radius + swing)
-  const glow = c.createRadialGradient(0, 0, 0, 0, 0, 1)
-  glow.addColorStop(0, '#37f9ff12')
-  glow.addColorStop(.8, '#37f9ff35')
-  glow.addColorStop(.96, '#76ffff89')
-  glow.addColorStop(1, '#ceffffee')
-  oval(c, glow, 0, 0, 1)
-  c.restore()
-}
-
 function label(c, str, x, y, size, color = 'white', align = 'center', stroke = 0, display = true, maxWidth) {
   c.textAlign = align
   c.textBaseline = 'middle'
@@ -148,83 +81,6 @@ function label(c, str, x, y, size, color = 'white', align = 'center', stroke = 0
   else c.fillText(str, x, y)
 }
 
-function strip(c, a, b, l, r, col, high = 0) {
-  poly(
-    c,
-    col,
-    a.x + a.s * l,
-    a.y - a.s * high,
-    b.x + b.s * l,
-    b.y - b.s * high,
-    b.x + b.s * r,
-    b.y - b.s * high,
-    a.x + a.s * r,
-    a.y - a.s * high
-  )
-}
-
-// Project each end of the dash in metres, even where it falls between
-// deck joints. A half-width entrance carries only its original stripe.
-export function lanePaint(c, a, b, color, arm, next) {
-  const start = arm?.mark ?? a.d
-  const length = (next?.mark ?? b.d) - start
-  const sign = arm?.s ?? 1
-  const lo = arm ? sign * arm.u : -8
-  const hi = next ? sign * next.u : -8
-  function section(t) {
-    const near = a.zoom ?? a.s, far = b.zoom ?? b.s
-    const k = t * near / mix(far, near, t)
-    const edge = mix(lo, hi, t)
-    const width = sign * mix(a.s, b.s, k)
-    const s = width * 16 / (8 - edge)
-    return { x: mix(a.x, b.x, k) + 8 * (width - s), y: mix(a.y, b.y, k), s, edge }
-  }
-  for (let d = -mod(start, dashSpacing); d < length; d += dashSpacing) {
-    if (d + dashLength <= 0) continue
-    for (const side of sides) {
-      const left = side * laneMark - .07, right = side * laneMark + .07
-      if (Math.min(lo, hi) >= right) continue
-      const from = Math.max(d / length, lo > right ? (right - lo) / (hi - lo) : 0)
-      const to = Math.min((d + dashLength) / length, hi > right ? (right - lo) / (hi - lo) : 1)
-      if (to <= from) continue
-      const p = section(from), q = section(to)
-      poly(c, color, p.x + p.s * Math.max(p.edge, left), p.y, q.x + q.s * Math.max(q.edge, left), q.y,
-        q.x + q.s * right, q.y, p.x + p.s * right, p.y)
-    }
-  }
-}
-
-function skyTraffic(id, width, horizon, turn, t, seed, show, yaw = 0) {
-  if (id > 2) return
-  const span = width + 360
-  const fly = (rate, phase) => mod(t * rate - turn * 0.72 - yaw * span / tau + phase, span) - 180
-  if (id === 0) {
-    show(0, fly(0.19, seed), horizon * 0.47 + Math.sin(t * 0.015) * 13, 111)
-    show(1, fly(0.56, seed * 5), horizon + 34 + Math.sin(t * 0.054) * 3, 88)
-    const phase = mod(t + seed, 460)
-    if (phase < 110) {
-      const k = phase / 110
-      show(
-        2,
-        fly(-1.85, seed * 5 + 420),
-        horizon + 99 - 85 * 4 * k * (1 - k),
-        57,
-        false,
-        (k - 0.5) * 2.6
-      )
-    }
-  } else if (id === 1) {
-    show(4, fly(-2.1, seed), 102 + Math.sin(t * 0.033) * 21, 94)
-    show(3, fly(-1.08, seed * 2), horizon + 5, 93)
-  } else {
-    for (let i = 0; i < 3; i++) {
-      const x = fly((-1) ** i * (2.6 + i * 1.25), seed * (i + 1)),
-        y = 82 + 68 * i + Math.sin(0.05 * t + i) * 18
-      show(5, x, y, 47 + i * 17, i % 2 === 0)
-    }
-  }
-}
-
 function roadMaterial(track, z) {
   const { id } = track
   const section = mod(z, track.length) / track.length
@@ -237,144 +93,6 @@ function roadMaterial(track, z) {
       : section > 0.55 && section < 0.78
         ? 1
         : 0
-}
-
-// The flat Canvas deck samples the same physical turns as the banked
-// camera. Keep the parallel sections used by its painter and sprites.
-export function ribbonView(track, p, width, camera, lens, rear, altitude, horizon) {
-  const { heightAt, pitch, line, exhibit, flyover, replay } = camera
-  const depth = p.d
-  // A retreating camera sees more than three metres of road behind
-  // the kart. Extend the same deck to the near plane in every view.
-  const start = Math.floor((depth - rear) / 3) * 3
-  const cameraLift = altitude + heightAt(depth) + (line?.y ?? 0) + deckLift(track, depth)
-  const eye = cameraCenter(p, line, exhibit, replay, lens, width, flyover && !flyover.grid ? undefined : rear)
-  const scaleAt = d => lens / Math.max(.7, rear + d - depth + (line?.extra?.(d) ?? 0))
-  const path = []
-  let dx = 0, slope = 0, previous = 0
-  for (let i = 0; i <= (sight + rear) / 3 + 3; i++) {
-    const d = start + 3 * i,
-      gap = d - depth
-    const scale = scaleAt(d)
-    const y = horizon + (cameraLift - heightAt(d) + pitchOffset(pitch, gap)) * scale
-    const route = junction(track, d)
-    const bend = projectedBend(curve(track, d), route?.kind ? 0 : deckSpread(route, d))
-    if (gap > 0) {
-      // Integrate a linear change of curvature, including the partial
-      // first cell, so the camera crosses each joint at a steady rate.
-      const dz = Math.min(gap, 3)
-      const from = mix(bend, previous, dz / 3)
-      dx += dz * (slope + dz * (2 * from + bend) / 6)
-      slope += dz * (from + bend) * .5
-    }
-    previous = bend
-    path.push({ s: scale, x: width * .5 + scale * (dx - eye - linePan(line, gap)), y, d, route })
-  }
-  function project(d) {
-    const t = (d - start) / 3,
-      a = path[Math.floor(t)],
-      b = path[Math.ceil(t)],
-      k = t % 1
-    const s = scaleAt(d)
-    return {
-      s,
-      x: width / 2 + s * (((a.x - width / 2) / a.s) * (1 - k) + ((b.x - width / 2) / b.s) * k),
-      y: horizon + s * (((a.y - horizon) / a.s) * (1 - k) + ((b.y - horizon) / b.s) * k),
-    }
-  }
-  return { path, start, project, cameraLift }
-}
-
-// The neutral Canvas view projects a ribbon with parallel cross sections.
-// Queue each visible face at its own depth alongside the sprites and cars.
-export function ribbonProps({ draw, world }, put, eye, lift, layout) {
-  world.layout = layout
-  world.sea = layout.edge.shelf - lift
-  const frames = new Map()
-  world.frame = d => {
-    let frame = frames.get(d)
-    if (!frame) {
-      const [x, y, z] = world.at(d, 0, 0)
-      frame = { x, y, z, c: 1, s: 0 }
-      frames.set(d, frame)
-    }
-    return frame
-  }
-  const side = point => {
-    const limit = point[2] * world.sideLimit
-    if (point[0] > limit) return 1
-    if (point[0] < -limit) return 2
-    return point[1] > point[2] * world.top ? 4 : point[1] < point[2] * world.bottom ? 8 : 0
-  }
-  // The painted ground has no depth buffer. Clip the buried feet of
-  // structures at the shoulder so they never cover the foreground rail.
-  const shoulder = .92
-  function clip(point) {
-    const d = point[3] ?? Math.round(eye + point[2]), f = world.frame(d)
-    const dx = point[0] - f.x, offset = Math.abs(dx)
-    const atSea = layout.edge.seaLevel && offset > layout.width(d, Math.sign(dx))
-    const floor = atSea ? world.sea : f.y + clamp((11.8 - offset) * .43, 0, shoulder)
-    if (point[1] < floor) point[1] = floor
-  }
-  // A split changes projected depth. Keep the actual course distance
-  // for sorting a solid against karts and flying items, and its original
-  // height so the open base behind the barrier remains double-sided.
-  function at(d, x, height, point = []) {
-    const f = world.frame(d)
-    point[0] = f.x + x
-    point[1] = f.y + height
-    point[2] = f.z
-    point[3] = d
-    point[4] = height
-    if (height < shoulder) clip(point)
-    return point
-  }
-  function quad(a, b, u, v, color, material) {
-    if (Math.min(a[2], b[2], u[2], v[2]) <= 1 || (side(a) & side(b) & side(u) & side(v))) return
-    let d
-    if (a[3] === undefined) {
-      d = eye + (a[2] + b[2] + u[2] + v[2]) * .25
-      clip(a)
-      clip(b)
-      clip(u)
-      clip(v)
-    } else {
-      if (Math.min(a[4], b[4], u[4], v[4]) >= shoulder &&
-        (u[0] / u[2] - a[0] / a[2]) * (v[1] / v[2] - b[1] / b[2]) >=
-        (u[1] / u[2] - a[1] / a[2]) * (v[0] / v[2] - b[0] / b[2])) return
-      d = (a[3] + b[3] + u[3] + v[3]) * .25
-    }
-    if (material < -1) color = shadeFace(a, b, u, v, color)
-    put(d, () => draw.quad(a, b, u, v, color))
-  }
-  function billboard(pt, width, height, uv, color, alpha) {
-    const z = pt[2]
-    if (z <= 1 || Math.abs(pt[0]) > world.sideLimit*z + width/2) return
-    put(eye + z, () => draw.billboard(pt, width, height, uv, color, alpha))
-  }
-  const distance = (gap, limit) => gap < limit
-  function gate(w, z, t, vectors) {
-    const depth = world.frame(z).z
-    if (depth >= 2) gantry(quad, at, w, z, t, depth, true, vectors)
-  }
-  return { quad, billboard, distance, gate, world }
-}
-
-function hint(c, q, turn) {
-  c.save()
-  c.translate(q.x - q.s * 10.7 * turn, q.y)
-  c.scale(q.s * turn, q.s)
-  rect(c, ink, -0.1, -2, 0.2, 2)
-  c.beginPath()
-  c.roundRect(-1.8, -3.6, 3.6, 2.2, 0.36)
-  c.fillStyle = yellow
-  c.fill()
-  c.lineWidth = 0.095
-  c.strokeStyle = ink
-  c.stroke()
-  for (const i of [-1.6, -0.18])
-    poly(c, ink, i, -3.45, i + 0.75, -3.45, i + 1.5, -2.53, i + 0.75, -1.58, i, -1.58, i + 0.75, -2.53)
-  c.restore()
 }
 
 const silver = '#d7e3f6'
@@ -643,13 +361,11 @@ export function createGraphics({
 }) {
   signal.throwIfAborted()
   const { document } = window
-  const { headshot, setupStudio, raster, kartRear, cast, yieldFrame } = studio
-  const { model } = cast
+  const { headshot, setupStudio, yieldFrame } = studio
   const { connected, raceLabel } = controls
   const { art, decode } = createArtwork(window, signal)
   const roadVisor = createRoadVisor()
-  const reaction = createReaction()
-  let softwareScene, flaskVectors, shots
+  let softwareScene, history
 
   function surface(w, h) {
     const canvas = document.createElement('canvas')
@@ -668,46 +384,8 @@ export function createGraphics({
   }
   const snowFlag = () => cached('pennant', 200, 224, pennant)
   const seams = [0.576, 0.58, 0.5, 0.504, 0.582, 0.582, 0.506, 0.515]
-  function kart(p) {
-    // The projected pilot sits behind the lip of the rear wing.
-    return cached('car' + p.car, 400, 400, (c) => {
-      if (designs[p.car]) return kartRear(c.canvas, p.car)
-      const unit = art.grid.width / 2
-      const row = (i) => Math.floor((i % 4) / 2) * unit
-      const edge = seams[p.car] * unit
-      c.drawImage(
-        p.car < 4 ? art.grid : art.grid2,
-        (p.car % 2) * unit,
-        row(p.car) + edge,
-        unit,
-        unit - edge,
-        0,
-        225,
-        400,
-        175
-      )
-    })
-  }
-  function roadside(id, variant) {
-    const atlas = variant < 2 ? art.props : art.places
-    const size = atlas.width / 3,
-      i = id * 2 + (variant % 2)
-    return cached('side' + id + variant, size, size, (c) => {
-      c.drawImage(
-        atlas,
-        (i % 3) * size + 2,
-        Math.floor(i / 3) * size + 2,
-        size - 4,
-        size - 4,
-        0,
-        0,
-        size,
-        size
-      )
-    })
-  }
   const painting = {}
-  function backdrop(c, track, width, horizon, turn, t, polar = 0, yaw = 0) {
+  function backdrop(c, track, width, horizon, turn, t, polar, yaw, bank, sky) {
     horizon = Math.max(40, horizon)
     const circuit = track.id
     const light = polar ? null : skyLights[track.circuit]
@@ -717,8 +395,12 @@ export function createGraphics({
     const row = polar || (dunes && art.tempest?.width ? 2 : 0)
     const id = row || circuit % 3
     const panorama = row ? art.tempest : circuit < 3 ? art.horizon : art.vistas
+    // Cover the exposed corners when the camera banks.
+    skyFrame(width, horizon, bank, 0, turn, painting)
+    const left = width / 2 - painting.edge
+    const bleed = Math.abs(bank) * width / 2
     if (polar && !panorama.width) {
-      rect(c, gradient(c, 0, 720, '#103172', '#98d7ee', '#60aeec'), 0, 0, width, 720)
+      rect(c, gradient(c, 0, 720, '#103172', '#98d7ee', '#60aeec'), left, -bleed, 2 * painting.edge, 720 + 2 * bleed)
       return
     }
     const height = horizon * 1.28
@@ -727,7 +409,6 @@ export function createGraphics({
     const crop = imgHeight * (dunes && row ? .63 : .94)
     // Keep the same painting through a turn. Only a seam needs a masked
     // copy, sampled at the original resolution to avoid a filtering jump.
-    skyFrame(width, horizon, 0, 0, turn, painting)
     const offset = painting.offset * painting.span
     panoramaPanels(painting, yaw, (a, b, u, v, blend) => {
       const panel = blend ? cached('panorama' + (row ? 'storm' + row : circuit), panorama.width, imgHeight, ctx => {
@@ -739,27 +420,34 @@ export function createGraphics({
         rect(ctx, edge, 0, 0, panorama.width, imgHeight)
       }) : panorama
       c.drawImage(panel, u * panel.width, blend ? 0 : top, (v-u) * panel.width,
-        crop, width / 2 + a, 0, b - a, height)
+        crop, width / 2 + a, -bleed, b - a, height + bleed)
     })
-    const ground = c.createLinearGradient(0, height - 64, 0, 720)
+    // Even at a low horizon, finish the fade before the painting ends.
+    // Leave two units for filtering along the tilted edge.
+    const overlap = 64, span = 720 - height + overlap
+    const fade = Math.min(.13, (overlap - 2) / Math.max(1, span))
+    const ground = c.createLinearGradient(0, height - overlap, 0, 720)
     ground.addColorStop(0, '#ffffff00')
-    ground.addColorStop(0.13, polar ? '#93c6ef' : light?.haze ?? ['#16bcdc', '#ca6435', '#512f84'][id])
+    ground.addColorStop(fade, polar ? '#93c6ef' : light?.haze ?? ['#16bcdc', '#ca6435', '#512f84'][id])
     ground.addColorStop(1, polar ? '#567fc2' : light?.verge ?? ['#60ecd6', '#fc9962', '#080b31'][id])
-    rect(c, ground, 0, height - 64, width, 720)
+    // The opaque scene hides the rest of the gradient. Preserve its
+    // original stops and allow for the roll at both ends of the panel.
+    const visible = sky + Math.abs(bank) * painting.edge - (height - overlap)
+    rect(c, ground, left, height - overlap, 2 * painting.edge, Math.min(span + bleed, Math.max(0, visible)))
     if (light) {
       const hue = light.haze
       c.globalCompositeOperation = 'multiply'
-      rect(c, dunes ? '#ceffff' : hue, 0, 0, width, height)
+      rect(c, dunes ? '#ceffff' : hue, left, -bleed, 2 * painting.edge, height + bleed)
       c.globalCompositeOperation = 'source-over'
       const zenith = track.circuit === 10 ? '#221633c2' : hue+'13'
-      rect(c, gradient(c, 0, height, zenith, hue+'45', hue+'12'), 0, 0, width, height)
+      rect(c, gradient(c, 0, height, zenith, hue+'45', hue+'12'), left, -bleed, 2 * painting.edge, height + bleed)
       if (track.circuit === 9) {
         // Light catches in the folds of a moving curtain above the peaks.
         const ray = cached('aurora', 4, 96, ctx => {
           rect(ctx, gradient(ctx, 0, 96, '#249bd200', '#65ffef54', '#95fff6a0', '#65ffef00'), 0, 0, 4, 96)
         })
         c.globalCompositeOperation = 'lighter'
-        for (let x = 0; x < width; x += 6) {
+        for (let x = Math.floor(left / 6) * 6; x < width - left; x += 6) {
           const u = (x + offset)*.011 + t*.0043
           const fold = .17*Math.sin(u) + .068*Math.sin(1.54*u)
           c.globalAlpha = .39 + .21*Math.sin(u*7)
@@ -770,22 +458,21 @@ export function createGraphics({
       } else if (dunes) {
         for (let j = 0; j < 2; j++) {
           c.beginPath()
-          c.moveTo(0, height)
-          for (let x = 0; x <= width + 12; x += 12) {
+          c.moveTo(left, height)
+          for (let x = Math.floor(left / 12) * 12; x <= width - left + 12; x += 12) {
             const u = (x + offset) * .011 + 2.6 * j
             c.lineTo(x, horizon * (.71 + j*.14 + .12*Math.sin(u + 7*yaw) + .048*Math.sin(1.54*u + 11*yaw)))
           }
-          c.lineTo(width, height)
+          c.lineTo(width - left, height)
           c.fillStyle = gradient(c, 0, height, hue, j ? '#ffcc6d' : '#f5bd7f', '#c26931')
           c.fill()
         }
       }
     }
   }
-  // Each atlas is decoded once. A mirrored second row hides seams when a
-  // material wraps. Use the same projection for physical patches and asphalt.
-  function tile(index, shore = false) {
-    return cached((shore ? 'shore' : 'tile') + index, 420, 420, (c) => {
+  // Mirror the backdrop tile in both directions to hide repeat seams.
+  function tile(index) {
+    return cached('tile' + index, 420, 420, (c) => {
       const size = art.surfaces.width / 3
       for (const x of sides)
         for (const y of sides) {
@@ -802,71 +489,13 @@ export function createGraphics({
             210
           )
         }
-      if (shore) {
-        // Bake the shallow edge once. Project it outwards from the moving
-        // boundary, preserving the road and lane paint under the fringe.
-        c.setTransform(1, 0, 0, 1, 0, 0)
-        const mask = c.createLinearGradient(0, 0, 106, 0)
-        mask.addColorStop(0, '#0000')
-        mask.addColorStop(.3, '#0002')
-        mask.addColorStop(.51, '#0008')
-        mask.addColorStop(1, '#000f')
-        c.globalCompositeOperation = 'destination-in'
-        rect(c, mask, 0, 0, 420, 420)
-      }
     })
   }
-  function terrainTexture(c, index, a, b, l, r, nextL, nextR, alpha, pixels, side = 0) {
-    if (a.y - b.y < 0.8 || b.y >= 720) return
-    const img = tile(index, side)
-    const source = 420 / 10
-    const offset = mod(-b.d / 3, 10) * source
-    const bottom = Math.min(Math.round(a.y * pixels), Math.ceil(721 * pixels))
-    const top = Math.round(b.y * pixels)
-    const dy = (a.y - b.y) * pixels
-    const span = bottom - top
-    if (span < 1) return
-    l -= side * 1.5
-    nextL -= side * 1.5
-    c.save()
-    c.beginPath()
-    c.moveTo(a.x + l * a.s, a.y + 1)
-    c.lineTo(a.x + r * a.s, a.y + 1)
-    c.lineTo(b.x + nextR * b.s, b.y - 1)
-    c.lineTo(b.x + nextL * b.s, b.y - 1)
-    c.clip()
-    if (side < 0) c.scale(-1, 1)
-    c.globalAlpha = alpha
-    // Align each strip to whole device pixels to prevent seams on high-DPI
-    // screens. Farther strips cover several metres but only a few pixels.
-    const inset = index === 2 ? 31 : 1
-    const near = side ? side * (a.x + a.s * l) : a.x - a.s * 8.4
-    const far = side ? side * (b.x + b.s * nextL) : b.x - b.s * 8.4
-    const width = side ? Math.max(Math.abs(r-l), Math.abs(nextR-nextL)) + .16 : 16.8
-    const crop = (420 - 2 * inset) * width / 16.8
-    const stride = Math.max(2, Math.floor(3.5 * pixels))
-    for (let y = 0; y < span; y += stride) {
-      const height = Math.min(stride, span - y)
-      const t = (y + 0.5 * height) / dy,
-        s = b.s + (a.s - b.s) * t
-      c.drawImage(
-        img,
-        inset,
-        offset + (y * source) / dy,
-        crop,
-        (source * height) / dy,
-        far + (near - far) * t,
-        (top + y) / pixels,
-        s * width,
-        height / pixels
-      )
-    }
-    c.restore()
-  }
-  function groundDetail(c, id, width, horizon, depth, turn, t, light) {
+  function groundDetail(c, id, width, horizon, depth, turn, t, light, bottom) {
+    const top = horizon * 1.11
+    if (bottom <= top) return
     const water = id === 0
     const img = tile(3 + id)
-    const top = horizon * 1.11
     c.save()
     const gradient = c.createLinearGradient(0, top, 0, 720)
     const tint = light?.verge ?? ['#1dc3dc', '#de7949', '#311953'][id]
@@ -877,235 +506,17 @@ export function createGraphics({
     c.rect(0, top, width, 720 - top)
     c.clip()
     c.save()
-    c.translate(
-      -mod(turn + (water ? t * 0.17 : 0), 630),
-      top + mod(depth * 3 + (water ? t * 0.24 : 0), 210)
-    )
+    const origin = top + mod(depth * 3 + (water ? t * 0.24 : 0), 210)
+    c.translate(-mod(turn + (water ? t * 0.17 : 0), 630), origin)
     c.scale(1.5, 0.5)
     c.globalAlpha = light ? .31 : id === 2 ? 0.38 : 0.7
-    rect(c, c.createPattern(img, 'repeat'), 0, -420, width + 630, 1440)
+    // Bound only the repeated texture. Keep the full gradient and clip
+    // so their antialiased edges are independent of the road silhouette.
+    const height = Math.min(1440, 420 + 2 * (bottom - origin))
+    rect(c, c.createPattern(img, 'repeat'), 0, -420, width + 630, height)
     c.restore()
     rect(c, gradient, 0, top, width, 720 - top)
     c.restore()
-  }
-  function sprite(c, index, x, y, size, flip = false) {
-    const cell = art.life.width / 3
-    c.save()
-    c.translate(x, y)
-    if (flip) c.scale(-1, 1)
-    c.drawImage(
-      art.life,
-      cell * (index % 3) + 3,
-      cell * Math.floor(index / 3) + 3,
-      cell - 6,
-      cell - 6,
-      -size / 2,
-      -size / 2,
-      size,
-      size
-    )
-    c.restore()
-  }
-  function crowd(c, q, side, t, n) {
-    const h = q.s * 2.28
-    const center = q.x + side * q.s * 12
-    oval(c, '#0822518c', center, q.y, h * 1.52, h * 0.34)
-    rect(c, '#286bb4', center - h * 1.43, q.y - h * 0.15, h * 2.86, h * 0.3)
-    oval(c, '#daf5ff', center, q.y - h * 0.12, h * 1.44, h * 0.13)
-    for (let i = -1; i <= 1; i++) {
-      const x = q.x + side * (q.s * 12 + h * i * 0.81)
-      const hop = Math.abs(Math.sin(t * 0.075 + n + i * 1.5)) * 0.25
-      sprite(c, 6 + mod(n + i, 3), x, q.y - h * (0.63 + hop), h, side < 0)
-    }
-  }
-  function road(c, a, b, z, track, finish, tick, pixels) {
-    // Snap both asphalt edges to the same pixel as the texture strips.
-    // Painting over the previous strip leaves lines across the water.
-    a = { ...a, y: Math.round(a.y * pixels) / pixels }
-    b = { ...b, y: Math.round(b.y * pixels) / pixels }
-    const id = terrainKind[track.id]
-    const light = skyLights[track.circuit]
-    const trim = light?.trim
-    const odd = mod(z, 6) < 3
-    const asphalt = [
-      ['#626880', '#656b83'],
-      ['#846476', '#876678'],
-      ['#454275', '#474578'],
-    ][id]
-    const edge = trim || ['#1684e6', '#f99f31', '#e936e9'][id]
-    strip(c, a, b, -9.9, 9.9, edge)
-    strip(c, a, b, -8.72, 8.72, odd ? trim || '#ff3953' : '#fff6ed')
-    strip(c, a, b, -8.12, 8.12, '#f0fcff')
-    strip(c, a, b, -7.96, 7.96, light?.road ?? asphalt[+odd])
-    const material = roadMaterial(track, z)
-    terrainTexture(c, material, a, b, -7.94, 7.94, -7.94, 7.94, trim ? .31 : material === 0 ? 0.4 : 0.66, pixels)
-    lanePaint(c, a, b, '#d9e9ff8f')
-    const zone = zoneAt(track, z)
-    if (zone) {
-      const edge = zone.side * 7.94
-      const near = shoreline(track, zone, z, tick) * roadHalfWidth,
-        far = shoreline(track, zone, z + 3, tick) * roadHalfWidth
-      terrainTexture(c, [3, 4, 8][id], a, b, near, edge, far, edge, 0.91, pixels, zone.side)
-    }
-    for (const side of sides) {
-      strip(c, a, b, side * 7.94, side * 6.8, id === 2 ? '#00dfff33' : '#30334b30')
-      strip(c, a, b, side * 7.94, side * 7.36, id === 2 ? '#02d9fa55' : '#0a183526')
-      strip(c, a, b, side * 7.92, side * 7.71, id === 2 ? ice : '#15143240')
-      if (id === 2) strip(c, a, b, side * 7.64, side * 7.54, '#ffffff77')
-    }
-    if (finish) {
-      const mid = { s: (a.s + b.s) / 2, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
-      for (let i = -6; i < 6; i++) {
-        const l = i * 1.34
-        strip(c, a, mid, l, l + 1.34, i % 2 ? ink : 'white')
-        strip(c, mid, b, l, l + 1.34, i % 2 ? 'white' : ink)
-      }
-    }
-    for (const sign of sides) {
-      const k = sign * 9.28
-      const red = odd ? trim || '#f22f46' : '#f4f6ff'
-      const stripe = light?.road ?? (id === 2 ? '#313866' : red)
-      const face = (bottom, top, color) =>
-        poly(
-          c,
-          color,
-          a.x + a.s * k,
-          a.y - a.s * bottom,
-          b.x + b.s * k,
-          b.y - b.s * bottom,
-          b.x + b.s * k,
-          b.y - b.s * top,
-          a.x + a.s * k,
-          a.y - a.s * top
-        )
-      face(0, 0.94, stripe)
-      face(0, 0.23, '#09173555')
-      face(0.69, 0.83, trim || (id === 2 ? ice : '#ffffff75'))
-      strip(c, a, b, k, k + sign * 0.55, trim ? red : id === 2 ? '#a276ff' : odd ? '#ff7c80' : 'white', 0.94)
-    }
-  }
-  // Project the same deck joints, bank heights and landmarks as the
-  // hardware renderer. Each cross section is shared with the next strip.
-  const pigments = {}
-  const hex = color => pigments[color] ??= '#' + color.toString(16).padStart(6, '0')
-  const rocks = cliff.map(hex), caps = crown.map(hex)
-  function greenery(c, id, index, x, y, h) {
-    const plant = id < 3 ? art.garden : art.wilds
-    const unit = plant.width / 3
-    c.drawImage(plant, index * unit + 2, (id % 3) * unit + 2, unit - 4, unit - 4,
-      x - h * .5, y - h * .83, h, h)
-  }
-  // Reuse the compact bridge, spire, gantry and vault meshes. Convert
-  // the Canvas ribbon back to metres for the common geometry builders.
-  function forkPainter(c, width, horizon, lens, path, project, tick) {
-    const half = width / 2, start = path[0].d, end = path.at(-1).d
-    const at = (d, x, y) => {
-      const q = path[(d - start) / 3] ?? project(clamp(d, start, end))
-      return [(q.x - half) / q.s + x, (horizon - q.y) / q.s + y, lens / q.s]
-    }
-    const world = { at, compact: true, sideLimit: half / lens, top: horizon / lens, bottom: (horizon - 720) / lens }
-    const x = point => half + point[0] * lens / point[2]
-    const y = point => horizon - point[1] * lens / point[2]
-    const atlas = { icons: { cone: 'cone', box: 'box' } }
-    function quad(a, b, u, v, color, material, icon) {
-      const l = x(a), r = x(b), m = x(u), n = x(v)
-      if (Math.max(l, r, m, n) < 0 || Math.min(l, r, m, n) > width) return
-      if (material === -5) {
-        // The curved glass shares the same winding from base to stopper.
-        if ((m - l) * (y(v) - y(b)) >= (n - r) * (y(u) - y(a))) return
-        color = shadeFace(a, b, u, v, color)
-      }
-      if (material === -2) {
-        const q = { x: (l + r) / 2, y: y(v), s: Math.abs(r - l) / 2.5 }
-        pickup(c, { x: 0, type: icon }, q, 0, true)
-      } else poly(c, hex(color), l, y(a), r, y(b), m, y(u), n, y(v))
-    }
-    function billboard(point, w, h, _, color, alpha) {
-      const scale = lens / point[2], u = x(point), v = y(point)
-      const r = scale * w / 2
-      if (r < .5 || u < -r || u > width + r) return
-      const glow = c.createRadialGradient(u, v, 0, u, v, r)
-      glow.addColorStop(0, hex(color))
-      glow.addColorStop(1, hex(color) + '00')
-      const opacity = c.globalAlpha
-      c.globalAlpha *= alpha
-      oval(c, glow, u, v, r, scale * h / 2)
-      c.globalAlpha = opacity
-    }
-    const draw = { quad, billboard, atlas }
-    const structures = (f, a, b, id) => forkStructures(draw, world, f, a, b, id, tick)
-    return { draw, world, structures }
-  }
-  // Project the same deck joints and banks as the hardware renderer.
-  // Each cross section is shared with the next strip.
-  function forkRoad(c, w, p, f, a, b, pixels, width, structures) {
-    const id = w.track.id
-    const row = point => point.fork ??= forkSurvey(w.track, w.seed, f, point.d)
-    const near = row(a), far = row(b)
-    const on = a.d % 6 === 0
-    for (const i of p.route === express ? [1, 0] : [0, 1]) {
-      const arm = near.arms[i], next = far.arms[i]
-      const { v, s, material } = arm, u = next.v
-      const hue = routeColor(i ? scenic : express)
-      const dark = i ? '#164878' : '#6a3543'
-      const face = (j, k, color) => poly(c, color,
-        a.x + a.s * v[j][0], a.y - a.s * v[j][1], b.x + b.s * u[j][0], b.y - b.s * u[j][1],
-        b.x + b.s * u[k][0], b.y - b.s * u[k][1], a.x + a.s * v[k][0], a.y - a.s * v[k][1])
-      if (near.open || far.open) {
-        face(17, i ? 28 : 18, i ? dark : caps[id])
-        face(18, 19, rocks[id])
-        face(18, 19, '#171e454a')
-        face(19, 20, rocks[id])
-        face(20, 21, caps[id])
-      }
-      if (arm.fall < 1 || next.fall < 1) {
-        face(22, 23, caps[id])
-        face(23, 24, rocks[id])
-        face(24, 25, caps[id])
-      }
-      face(8, 22, dark)
-      const grow = (j, scale) => {
-        const x = a.x + .5 * a.s * (v[j][0] + v[j + 1][0])
-        const h = a.s * Math.min(scale, Math.abs(v[j][0] - v[j + 1][0]) * .96)
-        if (h < 2 || x < -h || x > width + h) return
-        const y = a.y - .5 * a.s * (v[j][1] + v[j + 1][1])
-        greenery(c, id, (a.d / 3 + j + f.shape) % 3, x, y, h)
-      }
-      if (!i && a.d > p.d - 1) {
-        if (near.rise && a.d % 21 === 0) grow(20, 9)
-        if (near.rise && a.d % 12 === 3) grow(17, 4.5)
-        if (!arm.fall && a.d % 15 === 6) grow(22, 5)
-      }
-      const deck = (pt, v) => ({
-        d: pt.d, zoom: pt.s,
-        x: pt.x + pt.s * (v[0][0] + v[9][0]) / 2,
-        y: pt.y - pt.s * v[0][1],
-        s: pt.s * Math.abs(v[0][0] - v[9][0]) / 16,
-      })
-      const left = deck(a, v), right = deck(b, u)
-      if ((left.x + 12 * a.s < 0 && right.x + 12 * b.s < 0) ||
-          (left.x - 12 * a.s > width && right.x - 12 * b.s > width)) continue
-      strip(c, left, right, -8, 8, i ? '#165d86' : '#494255')
-      terrainTexture(c, material, left, right, -8, 8, -8, 8, .64, pixels)
-      lanePaint(c, left, right, '#ffffff87', arm, next)
-      for (const j of [0, 9]) {
-        if (!i && !j && (near.drop || far.drop)) {
-          const alert = p.tether && p.route === express ? ice : '#ff314d'
-          strip(c, left, right, 7.4 * s, 8 * s, alert)
-          if (near.drop && on) {
-            const x = a.x + a.s * v[0][0], y = left.y - .49 * a.s
-            for (const h of [-.55, .55])
-              poly(c, alert, x, y, x + s * a.s * .6, y + h * a.s,
-                x + s * a.s * 1.12, y + h * a.s, x + s * a.s * .52, y)
-          }
-          continue
-        }
-        face(j, j + 2, on ? hue : 'white')
-        face(j + 2, j + 5, dark)
-        face(j + 5, j + 7, hue)
-      }
-    }
-    structures(f, near, far, id)
   }
   function prize(c, index, x, y, size, image = art.rewards) {
     const unit = image.width / 3
@@ -1120,345 +531,6 @@ export function createGraphics({
       size,
       size
     )
-  }
-  function pickup(c, o, q, tick, isolated = false) {
-    const type = o.type
-    c.save()
-    c.translate(q.x + q.s * o.x * roadHalfWidth, q.y)
-    c.scale(q.s / 100, q.s / 100)
-    if (!isolated) oval(c, '#070d345e', 0, 0, 113, 26)
-    const icon = { gum: 4, star: 6, cone: 7, moving: 7, rock: 8 }[type]
-    if (type === 'ring') {
-      c.translate(0, -o.y * 100)
-      for (const [color, thick] of [
-        ['#ff8b1a', 50],
-        ['#ffea1e', 32],
-        ['#fffdee', 12],
-      ]) {
-        c.beginPath()
-        c.arc(0, 0, 230, 0, tau)
-        c.lineWidth = thick
-        c.strokeStyle = color
-        c.stroke()
-      }
-      c.rotate(0.03 * tick)
-      for (let i = 0; i < 8; i++) {
-        oval(c, 'white', 0, 265, 20, 10)
-        c.rotate(Math.PI * 0.25)
-      }
-    } else if (type === 'party') {
-      const radius=prizeRadius(o)*100
-      c.translate(0, -radius - o.y*100)
-      c.scale(radius/158,radius/158)
-      c.rotate(o.spin * 0.52)
-      const sphere = c.createRadialGradient(-61, -70, 9, 0, 0, 165)
-      sphere.addColorStop(0, 'white')
-      sphere.addColorStop(0.24, '#ffd434')
-      sphere.addColorStop(0.83, '#ff4556')
-      sphere.addColorStop(1, '#c62866')
-      oval(c, sphere, 0, 0, 158)
-      prize(c, 6, 0, 0, 164)
-    } else if (type === 'frost') {
-      prize(c, 3, 0, -60, 136, art.powers)
-    } else if (icon) {
-      if (type === 'moving') {
-        oval(c, yellow, 0, -12, 106, 22)
-        oval(c, ink, 0, -15, 89, 15)
-      }
-      prize(c, icon, 0, type === 'star' ? -129 : type === 'gum' ? -60 : -102, type === 'gum' ? 147 : 212)
-    } else if (type === 'box') {
-      if (!isolated) c.scale(pearlScale, pearlScale)
-      c.translate(0, -129 + Math.sin(tick * 0.073 + o.x * 5) * 13)
-      const pearl = c.createRadialGradient(-38, -54, 0, 0, 0, 111)
-      ;['#74fbff', '#199eff', '#4230d7', '#7928ed', '#aeffff'].forEach((color, i) =>
-        pearl.addColorStop([0, 0.31, 0.6, 0.87, 1][i], color)
-      )
-      oval(c, ink, 0, 0, 117)
-      oval(c, gradient(c, -110, 220, 'white', ice, 'white'), 0, 0, 111)
-      oval(c, pearl, 0, 0, 102)
-      label(c, '?', -6, 12, 212, 'white', 'center', 14)
-      glint(c, -78, -57, 25)
-      oval(c, 'white', -83, -30, 5)
-    } else if (type === 'portal' || type === 'geyser') {
-      if (type === 'portal') {
-        for (const [width, color] of [
-          [38, '#b42bff'],
-          [14, '#fff'],
-        ]) {
-          c.strokeStyle = color
-          c.lineWidth = width
-          c.beginPath()
-          c.arc(0, -105, 165, 0, tau)
-          c.stroke()
-        }
-      } else {
-        oval(c, '#0ed7ff', 0, -16, 141, 50)
-        for (let i = -3; i <= 3; i++)
-          oval(c, i % 2 ? '#78efff' : '#efffff', i * 29, -71, 19, 97 + 53 * Math.sin(i * 8 + tick * 0.095))
-      }
-    } else {
-      const ramp = type === 'ramp'
-      poly(c, ink, -149, 35, -118, -99, 118, -99, 149, 35)
-      poly(
-        c,
-        ramp ? '#ff5431' : type === 'gold' ? yellow : '#05dfef',
-        -143,
-        22,
-        -112,
-        -110,
-        112,
-        -110,
-        143,
-        22
-      )
-      for (const top of [-104, -42])
-        poly(c, 'white', -96, top + 31, 0, top, 96, top + 31, 96, top + 55, 0, top + 23, -96, top + 55)
-    }
-    c.restore()
-  }
-
-  const rearModels = new Map()
-  const rearBody = (x, y, z) => [x, y - 2.07 + z * .118, z + 6]
-  const rearSeat = seatFrame(rearBody), rearShell = bodyFrame(rearBody)
-  const rearLens = [3.05, 3.05, 0, 0], rearLight = [.53, .77, -.39]
-  let rearBones
-  // The neutral camera fixes the seat and its light in the portrait tile.
-  // Save just the occupied span, with depth so the moving pilot can lean
-  // behind it. A finer worker mesh gets its own projection on arrival.
-  const rearBases = []
-  function rearBase(target, car, detail) {
-    const mesh = studio.raceShell(car, detail)
-    const layers = rearBases[detail] ??= []
-    const base = layers[car]
-    const { frame, depth } = studio.rasterFrame(target)
-    if (base?.mesh === mesh) {
-      frame.data.fill(0)
-      depth.fill(0)
-      frame.data.set(base.pixels, base.start * 4)
-      depth.set(base.depth, base.start)
-      return
-    }
-    raster(target, mesh, rearShell, rearLens, rearLight, 1)
-    const start = depth.findIndex(z => z > 0)
-    if (start < 0) return
-    const end = depth.findLastIndex(z => z > 0) + 1
-    layers[car] = { mesh, start, pixels: frame.data.slice(start * 4, end * 4), depth: depth.slice(start, end) }
-  }
-  const skiPaint = kartPaint.map(hex), skiTrim = kartTrim.map(hex)
-  function snowKart(c, p, f, k, self, time, yaw) {
-    const paint = skiPaint[p.car], trim = skiTrim[p.car]
-    for (const side of sides) {
-      c.save()
-      c.translate(skiBinding(side, k, yaw), 0)
-      c.scale(side * k, k)
-      const nose = side * (yaw * 196 + p.steer * 29) - 19
-      poly(c, ink, -31, 17, -40, 1, nose - 22, -94, nose - 11, -125,
-        nose + 17, -119, nose + 33, -73, 42, 1, 31, 17)
-      poly(c, paint, -29, 6, nose - 17, -88, nose - 9, -118,
-        nose + 13, -113, nose + 29, -70, 36, 2, 27, 8)
-      poly(c, trim, -16, 6, nose - 9, -98, nose, -116, nose + 8, -105, -3, 6)
-      poly(c, ice, 26, 6, nose + 12, -113, nose + 24, -89, 36, 0)
-      const top = -66 - (!p.jump ? 85 * p.heave + side * 112 * p.roll : 0)
-      poly(c, ink, -82, top + 24, -64, top - 9, 17, -27, 11, 0, -25, -3)
-      poly(c, '#d2e4ff', -70, top + 8, -62, top, 11, -21, 4, -12)
-      poly(c, paint, -65, top + 18, -50, top + 8, -19, -31, -34, -18)
-      if (self) for (let j = 0; j < 4; j++) {
-        const u = -52 + j * 9, y = top + 4 + (j + 1.8) * (-top - 21) / 8
-        poly(c, trim, u, y + 4, u + 4, y + 6, u + 13, y - 10, u + 9, y - 13)
-      }
-      oval(c, '#7483a3', 0, -17, 16)
-      oval(c, trim, 0, -17, 10)
-      oval(c, ink, 0, -17, 5)
-      oval(c, p.brake > .17 ? '#ff482a' : ice, 0, 10, 21, 3)
-      c.restore()
-    }
-    if (p.jump || p.rescue || p.finish || p.v < 3) return
-    const speed = Math.min(1, p.v / 58)
-    const alpha = c.globalAlpha
-    const flash = p.charge >= driftThreshold && hex(chargeColor(p.charge))
-    const plume = cached('powder', 96, 96, ctx => {
-      const shade = ctx.createRadialGradient(48, 48, 3, 48, 48, 46)
-      shade.addColorStop(0, 'white')
-      shade.addColorStop(.45, '#e9feffb2')
-      shade.addColorStop(1, '#bbddff00')
-      rect(ctx, shade, 0, 0, 96, 96)
-    })
-    const mark = (_, x, z, slip, powder, force, span) => {
-      const u = (x - p.x * roadHalfWidth) * 96, y = 15 * (p.d - z)
-      const width = 4 + powder * 14
-      const end = u - 96 * slip * span
-      const depth = y + 23 * span
-      const line = c.createLinearGradient(u, y, u, depth)
-      line.addColorStop(0, '#346099')
-      line.addColorStop(1, '#34609900')
-      c.globalAlpha = alpha * force * .61
-      poly(c, line, u - width, y, u + width, y, end + width, depth, end - width, depth)
-    }
-    const flake = (x, z, h, side, age, r, powder, force, spark) => {
-      const u = (x - p.x * roadHalfWidth) * 96, y = 15 * (p.d - z) - 92 * h
-      const size = 2.3 + 5 * r
-      if (powder && !spark) {
-        const w = 19 + age * 51, h = 12 + age * 33
-        c.globalAlpha = alpha * force * powder * .76
-        c.drawImage(plume, u - w, y - h, w * 2, h * 2)
-      }
-      c.globalAlpha = alpha * force
-      poly(c, spark ? flash : '#c5faff', u, y - size, u + side * size, y,
-        u, y + size, u - side * size * .51, y)
-    }
-    carving(p, f, k, speed, time, self, mark, flake, yaw)
-    c.globalAlpha = alpha
-  }
-  function racer(c, q, p, self, tick, names, racers, track, alpha) {
-    const jump = hoverHeight(p) / 1.86
-    const size = q.s * 3.31
-    const x = q.x + q.s * p.x * roadHalfWidth
-    c.save()
-    c.translate(x, q.y)
-    const deploy = p.deploy ?? 0
-    const ski = p.route === glacier ? deploy : 0
-    if (p.rescue) c.globalAlpha *= rescueVisibility(p)
-    if (!p.overGap && (!p.rescue || p.rescue < reformTick) && (!p.deploy || ski)) {
-    const shadow = c.createRadialGradient(0, 0, 0, 0, 0, size * 0.64)
-    shadow.addColorStop(0, '#040a23e0')
-    shadow.addColorStop(0.65, '#06122b88')
-    shadow.addColorStop(1, '#06122b00')
-    c.save()
-    c.scale(1, 0.225)
-    oval(c, shadow, 0, 0, size * 0.64)
-    c.restore()
-    }
-    c.scale(size / 320, size / 320)
-    if(p.rescue){
-      const k=(rescueTicks-p.rescue)/(rescueTicks-reformTick)
-      c.translate(0,p.rescue>reformTick?525*k*k:-167*(p.rescue/reformTick)**2)
-    }
-    c.translate(0, -jump * 165)
-    const angle = heading(p), stunt = trickPose(p, tick)
-    const pose = reaction(p, tick, angle, racers, track)
-    const stun = p.stun ? .18 * Math.sin(tick * .6) : 0
-    const wings = p.glide >= 0 || p.route === sky
-    const span = wings ? 128 * (p.deploy ?? clamp(jump * .7, 0, 1)) : 0
-    const dive = p.route === water ? deploy : 0
-    const clearance = 9 * ski, bounce = p.heave * 83, lift = 145 + stunt.rise * 68
-    if (ski) {
-      c.save()
-      c.translate(0, -clearance)
-    }
-    c.translate(0, -bounce)
-    c.translate(0, -lift)
-    c.rotate(-p.roll-stunt.roll)
-    if (p.shield) rearShield(c, angle, stun, pose.tilt, span, dive, ski, lift + bounce + clearance)
-    c.translate(0,145)
-    if (p.stun) c.rotate(stun)
-    c.translate(-78 * angle, 0)
-    c.transform(Math.cos(angle), -angle * 0.16, -angle * 0.55, 1, 0, 0)
-    if (dive) {
-      c.save()
-      c.globalAlpha *= dive
-      oval(c, '#88eeff49', 0, -185, 135, 161)
-      c.strokeStyle = '#b3faffbb'
-      c.lineWidth = 5
-      c.stroke()
-      c.restore()
-    }
-    if (wings) {
-      for (const side of sides)
-        for (let j = 0; j < 3; j++) {
-          const end = side * (128 + span * (1 - 0.18 * j))
-          const y = -115 + 18 * j
-          poly(c, ink, side * 84, y, end, y - 22, end, y - 5, side * 84, y + 41)
-          poly(c, j === 1 ? ice : yellow, side * 84, y + 3, end, y - 20, end, y - 12, side * 84, y + 26)
-          oval(c, '#fff', end, y - 13, 6)
-        }
-    }
-    const n=self?216:96
-    if(!rearModels.has(n))rearModels.set(n,surface(n,n).canvas)
-    const target=rearModels.get(n)
-    const detail = self ? 1 : 0
-    // Resolve the seat and pilot against the same depth buffer before
-    // compositing the rear sprite, including in the centred chase view.
-    rearBones = joints(rearSeat, p, tick, pose, false, rearBones)
-    rearBase(target, p.car, detail)
-    raster(target, model(p.skin, detail), rearBones, rearLens, rearLight, 2)
-    // End the portrait inside the opaque spoiler. The seat and steering
-    // column cannot leak through the gap between the wing and the engine.
-    c.drawImage(target, 0, 0, n, n * .75, -169, -380, 338, 338 * .75)
-    // Retract the tyre portion of the rear sprite under the suspension
-    // covers. Leave the spoiler intact even on a wide rally chassis.
-    if (ski) {
-      const half = 160 - 64 * skiFold(ski)
-      c.save()
-      c.beginPath()
-      c.rect(-161, -320, 322, 237)
-      c.rect(-half, -84, 2 * half, 88)
-      c.clip()
-    }
-    c.drawImage(kart(p), -160, -319, 320, 322)
-    if (ski) {
-      c.restore()
-      for (const side of sides) {
-        c.save()
-        c.scale(side, 1)
-        c.globalAlpha *= ski
-        poly(c, ink, 88, -82, 117, -91, 134, -76, 121, -29, 97, -9, 83, -28)
-        poly(c, skiPaint[p.car], 94, -78, 116, -85, 128, -74, 115, -44, 95, -35)
-        poly(c, ice, 97, -67, 119, -73, 116, -64, 99, -59)
-        c.restore()
-      }
-    }
-    if (dive) {
-      for (const side of sides) {
-        c.save()
-        c.translate(132 * side, -38)
-        c.scale(side * dive, dive)
-        poly(c, ice, 0, -32, 92, -52 - p.climb * 3, 33, 8, 0, 9)
-        oval(c, ink, 0, 0, 45, 42)
-        oval(c, p.boost ? 'white' : ice, 0, 0, 35, 33)
-        c.rotate(tick * .32)
-        for (let blade=0; blade<4; blade++) {
-          oval(c, '#174874', 0, 16, 7, 14)
-          c.rotate(Math.PI / 2)
-        }
-        c.restore()
-      }
-    } else if (p.boost) {
-      for (const s of sides) {
-        const i = s * (p.car === 1 ? 29 : p.car === 2 ? 18 : 22)
-        const len = 52 + Math.sin(tick * 0.61 + s) * 15 + Math.cos(tick * 0.27) * 15
-        poly(c, '#13deff', i - 16, -35, i + 16, -35, i + 12, 4, i, len, i - 12, 5)
-        poly(c, '#fff', i - 9, -34, i + 9, -34, i, len * 0.72)
-      }
-    }
-    if (ski) {
-      c.restore()
-      snowKart(c, p, junction(track, p.d), ski, self, tick, angle)
-    } else if (p.route !== glacier && p.terrain >= 0 && p.v > 8 && !p.jump) {
-      const rand = fromSeed(tick >>> 1)
-      for (let i = 0; i < 14; i++) {
-        const dx = i % 2 ? 1 : -1
-        const outward = rand() * 102
-        oval(
-          c,
-          ['#bbf5ffbc', '#ffb867aa', '#ccffffcc'][p.terrain],
-          dx * (126 + outward),
-          p.route === water ? rand() * outward - 30 : -rand() * outward * 0.7,
-          2 + rand() * 7
-        )
-      }
-    }
-    if (p.charge && !ski) {
-      const rand = fromSeed(Math.floor(tick / 3))
-      for (let i = 0; i < 24 * p.charge; i++) {
-        const s = i % 2 ? 1 : -1,
-          x = s * (140 + rand() * 78),
-          y = rand() * 84 - 40
-        poly(c, i % 3 ? yellow : 'white', x, y, x + 26 * s, y + 12, x + 6 * s, y - 6)
-      }
-    }
-    c.restore()
-    if (!self && alpha)
-      names.push({ driver: p, x, y: q.y - size * (1.08 + jump * 0.52) - 3, k: q.s, alpha })
   }
   // Only one badge per starting slot. A takeover can change a seat from
   // human to computer mid-lap, even when the displayed name stays the same.
@@ -1537,47 +609,40 @@ export function createGraphics({
     }
     c.restore()
   }
-  const snowBrush = { gradient, oval, poly, strip, terrainTexture, flag: snowFlag, road, greenery, hex }
-  function scene(c,w,p,width,camera,viewScale) {
-    const {line,exhibit,flyover,replay,turn}=camera
-    const { track, tick } = w,
+  function scene(c, w, p, width, camera, viewScale) {
+    const { turn } = camera
+    const { track, tick: t } = w,
       { id } = track
     const depth = p.d
     const route = junction(track, depth)
     const air = skyView(route, depth)
     const cold = glacierSky(track, route, depth)
-    const seat = exhibit ?? replay ?? flyover
-    const f = exhibit ? 1 : clamp(width / 1160, .53, 1)
-    const focal = exhibit?.lens ?? 600 * f * (replay?.zoom ?? 1)
-    const boom = seat?.rear ?? Math.max(6.5, 9.2 * f)
-    const skyline = seat?.horizon ?? Math.max(66, raceHorizon(camera, air))
-    const rig = chaseFrame(camera.chase, width, focal, boom, skyline, 330, camera)
-    const lens = rig?.lens ?? focal
-    const rear = rig?.rear ?? boom
-    const world = rig?.orbit && projector(w, p, camera, lens, width, air, stabilizeChase(null, 0), rig)
-    const yaw = world?.yaw ?? 0
-    // The camera follows some of the rise so vertical input stays visible.
-    // Follow the actual lens through the waterline, including between views.
-    const lift = (hoverHeight(p) + (line?.lift ?? 0)) * .79
-    const chase = (rig?.eye ?? 330 * rear / lens) + air * 100 * rear / lens + lift
-    const altitude = (seat ? seat.eye + (chase - seat.eye) * (flyover?.land ?? 0) : chase) + (replay ? lift : 0)
-    const wet = diveState(track, depth, world?.rear ?? rear, 0, world?.eye ?? altitude)[0]
-    const horizon = rig?.horizon ?? skyline
-    camera.immersion = wet
-    const t = tick
+    const world = raceView(w, p, camera, width, air, history ??= new WeakMap())
+    const { horizon, yaw, bank } = world
+    const wet = diveState(track, depth, world.rear, 0, world.eye)[0]
+    world.immersion = camera.immersion = wet
+    const reach = sight - wet * (sight - 105) - cold[0] * (sight - 127)
+    softwareScene ??= createSoftware(document, studio)
+    const { surface, labels, sky } = softwareScene(w, p, width, horizon, world, art, t, Math.max(air, cold[0]), camera, reach, viewScale)
     if (wet < 1) {
-      if (cold[0] < 1) backdrop(c, track, width, horizon + air * 280, turn, t, 0, yaw)
+      if (bank) {
+        // Match the roll about the lens used by all projected vertices.
+        c.save()
+        c.transform(1, -bank, bank, 1, -bank * horizon, bank * width / 2)
+      }
+      if (cold[0] < 1) backdrop(c, track, width, horizon + air * 280, turn, t, 0, yaw, bank, sky)
       c.globalAlpha = 1 - air
       if (air < 1 && cold[0] < 1) {
-        groundDetail(c, terrainKind[id], width, horizon, depth, turn + yaw * 630 / Math.PI, t, skyLights[track.circuit])
-        skyTraffic(id, width, horizon, turn, t, w.seed % 1573, (...args) => sprite(c, ...args), yaw)
+        const bottom = sky + Math.abs(bank) * width / 2
+        groundDetail(c, terrainKind[id], width, horizon, depth, turn + yaw * 630 / Math.PI, t, skyLights[track.circuit], bottom)
       }
       c.globalAlpha = 1
       if (cold[0]) {
         c.globalAlpha = cold[0]
-        backdrop(c, track, width, horizon, turn, t, cold[1], yaw)
+        backdrop(c, track, width, horizon, turn, t, cold[1], yaw, bank, sky)
         c.globalAlpha = 1
       }
+      if (bank) c.restore()
       if (air) {
         c.globalAlpha = air
         rect(c, gradient(c, horizon, 510, '#cbecff00', '#abeaffdd', '#d7f7ff'), 0, 0, width, 720)
@@ -1594,310 +659,27 @@ export function createGraphics({
       }
       c.globalAlpha = 1
     }
-    const reach = sight - wet * (sight - 105) - cold[0] * (sight - 127)
-    let names
-    if (world) {
-      world.immersion = wet
-      softwareScene ??= createSoftware(document, studio)
-      names = softwareScene(c, w, p, width, horizon, world, art, t, Math.max(air, cold[0]), camera, reach, viewScale)
-    } else names = ribbon(c, w, p, width, camera, lens, rear, altitude, horizon, wet, air, t, reach)
+    c.drawImage(surface, 0, 0, width, 720)
     if (wet) {
       c.globalAlpha = wet
       rect(c, gradient(c, 0, 720, '#77fffe40', '#0059aa25', '#002f7640'), 0, 0, width, 720)
       c.globalAlpha = 1
     }
     const light=lightAt(track,p.d,p.dazzle),weather=frontAt(track,p.d)
-    if(light.shade)rect(c,'rgba(0,8,30,'+light.shade*(world ? .36 : .69)+')',0,0,width,720)
+    if(light.shade)rect(c,'rgba(0,8,30,'+light.shade*.36+')',0,0,width,720)
     if(weather){
       const type=weatherTypes[weather.type]
-      c.globalAlpha=(1-conditions(track,p.d,tick).range/80)*.52*(1-light.shade)
+      c.globalAlpha=(1-conditions(track,p.d,t).range/80)*.52*(1-light.shade)
       rect(c,'#'+type.haze.toString(16).padStart(6,'0'),0,0,width,720)
       c.globalAlpha=1
     }
     if(light.exit)rect(c,'rgba(255,249,230,'+light.exit*.77+')',0,0,width,720)
-    return names
+    return labels
   }
-  // Faces are queued until the end of this view. Separate gates in the
-  // same queue need distinct vertices, reused by the next view.
-  const gatePoints = []
-  function ribbon(c, w, p, width, camera, lens, rear, altitude, horizon, wet, air, t, reach) {
-    const { line, range, flyover, replay } = camera
-    const { track, tick } = w, { id, length } = track
-    const depth = p.d
-    const { path, start, project, cameraLift } = ribbonView(track, p, width, camera, lens, rear, altitude, horizon)
-    function locate(r){
-      const pt=project(r.d), q=r===p ? line : riderLine(track,r)
-      if(!q){
-        pt.y-=deckLift(track,r.d)*pt.s
-        return [pt,gapAt(track,r.d)?{...r,overGap:true}:r]
-      }
-      pt.x += pt.s * q.center
-      pt.y -= (q.y + q.lift) * pt.s
-      const deploy = deployment(junction(track, r.d), r.d)
-      return [pt, { ...r, x:r.x*q.scale, deploy }]
-    }
-    const pixels = c.getTransform().d
-    const names = []
-    const objects = []
-    const put = (d, draw) => { if (d <= depth + reach) objects.push({ d, draw }) }
-    const layout = environment(track, w.seed)
-    let painter, props, gates = 0
-    const geometry = () => painter ??= forkPainter(c, width, horizon, lens, path, project, t)
-    const trackside = () => props ??= ribbonProps(geometry(), put, depth - rear, cameraLift, layout)
-    for (let i = path.length - 2; i >= 0; i--) {
-      const a = path[i],
-        b = path[i + 1],
-        z = a.d
-      if (z > depth + reach) continue
-      const finish = mod(z, length) < 3
-      const fork = a.route
-      const gap=gapAt(track,z,rampLength)
-      if (fork?.kind === glacier) {
-        paintGlacier(c, w, p, fork, a, b, pixels, t, width, snowBrush)
-        continue
-      }
-      if (fork && !fork.kind) {
-        forkRoad(c, w, p, fork, a, b, pixels, width, geometry().structures)
-        continue
-      }
-      if (fork) {
-        for (const lane of paths(fork)) {
-          const projected = q => {
-            const k = channel(fork,q.d,lane)
-            const lift = lane === sky ? skyLift(fork,q.d) : lane === water ? -3.6*airborne(fork,q.d) : 0
-            return { d:q.d, x:q.x+q.s*k.center, y:q.y-q.s*(k.y+lift), s:q.s*k.scale }
-          }
-          const left = projected(a), right = projected(b)
-          const hue = routeColor(lane)
-          const i = (z - fork.start) / 3
-          if (lane === sky && z >= fork.start + 9 && z < fork.end - 9) {
-            if (air && i%5===1) {
-              const cloud = cached('mist', 256, 128, c=>{
-                const shade = c.createRadialGradient(128,64,21,128,64,123)
-                shade.addColorStop(0,'#ffffffdf')
-                shade.addColorStop(1,'#edfbff00')
-                c.scale(1, .5)
-                oval(c,shade,128,125,121)
-              })
-              const w = left.s*(11+4*Math.sin(i))
-              c.globalAlpha = air
-              c.drawImage(cloud,left.x-w+left.s*13*Math.cos(i+t*.004),left.y+left.s*4,2*w,w)
-              c.globalAlpha = 1
-            }
-            if (streamActive(fork,z)) {
-              if (i % 5 === 0) {
-                const edge = !openEdge(fork,z) ? yellow : p.tether ? ice : '#ff4659'
-                for (const sign of sides) {
-                  const x = left.x + sign*left.s*roadHalfWidth, y = left.y
-                  oval(c, edge, x, y, left.s*.43)
-                  oval(c, 'white', x, y, left.s*.21)
-                }
-              }
-              for (const q of [left, right]) {
-                q.x += jet(fork,q.d,tick)*q.s*roadHalfWidth
-                q.y -= jetLift(fork,q.d,tick)*q.s
-              }
-              const color = p.stream >= streamGoal ? ice : yellow
-              strip(c, left, right, -.13, .13, color, .22)
-              if (i % 10 === 0) {
-                put(z, () => {
-                  oval(c, '#fdfaf207', left.x, left.y-1.55*left.s,
-                    left.s*jetRadius*roadHalfWidth, left.s*jetHeight)
-                  c.lineWidth = .34*left.s
-                  c.strokeStyle = color
-                  c.stroke()
-                  c.lineWidth = .1*left.s
-                  c.strokeStyle = '#fff'
-                  c.stroke()
-                })
-              }
-            }
-            continue
-          }
-          const dive = lane === water
-          const shade = dive ? '#0a7284' : '#145685'
-          strip(c,left,right,-8.02,8.02,shade)
-          terrainTexture(c,dive ? 3 : roadMaterial(track,z),left,right,-8,8,-8,8,.53,pixels)
-          for (const s of sides) {
-            strip(c,left,right,7.08*s,7.82*s,hue)
-            if (i%3 === 0) strip(c,left,right,7.3*s,7.58*s,'white')
-          }
-          if (dive && wet) {
-            c.globalAlpha = wet
-            const side = i%2 ? 1 : -1
-            for (const s of sides) {
-              strip(c,left,right,7.82*s,42*s,'#0f6070')
-              const lip = q => q.y - q.s * (7+2*Math.sin(q.d*.27+s))
-              poly(c,'#0a3c64',left.x+s*8*left.s,left.y,right.x+s*8*right.s,right.y,
-                right.x+s*16*right.s,lip(right),left.x+s*16*left.s,lip(left))
-            }
-            if (i%9 === 2) {
-              for (let j = 0; j < 4; j++) {
-                const s=left.s, f=t*.023+i
-                const x=left.x+s*side*(8+j+Math.sin(f))
-                const y=left.y-s*(8+j*.84+Math.sin(f+j))
-                const color=j%2?'#ffc750':'#30eefe'
-                oval(c,color,x,y,s*.8,s*.39)
-                poly(c,color,x+.55*s*side,y,x+1.12*s*side,y-s*.47,x+1.12*s*side,y+s*.47)
-                oval(c,ink,x-.43*s*side,y-.09*s,.134*s)
-              }
-            }
-            c.globalAlpha = 1
-          }
-          if (dive && i%3 === 0) {
-            const x = left.x + (i%2 ? 1 : -1)*left.s*8.8
-            for (let j=0; j<3; j++) {
-              const y = left.y - left.s*mod(t*.045 + j*2.1 + z, 7)
-              oval(c, '#a5faff77', x+left.s*Math.sin(i+j+t*.08), y, left.s*(.16+.09*j))
-            }
-          }
-        }
-        continue
-      }
-      if(gap){
-        if(z<gap.start){
-          const ramp=q=>({...q,y:q.y-deckLift(track,q.d)*q.s})
-          strip(c,ramp(a),ramp(b),-8,8,z%6?'#16588c':'#ffb020')
-        }else if(z+3===gap.end)strip(c,a,b,-9,9,ice)
-        else strip(c,a,b,-10,10,'#0c1b35')
-        continue
-      }
-      if (a.y > b.y) {
-        road(c, a, b, z, track, finish, tick, pixels)
-        paintPeril(c, a, b, track, tick)
-      }
-      const tunnel = tunnelAt(track,z)
-      if(tunnel){
-        const rim = id%2 ? '#ffe997' : ice
-        for (const s of sides) {
-          poly(c,'#112b54',a.x+s*a.s*9.3,a.y,b.x+s*b.s*9.3,b.y,
-            b.x+s*b.s*9.3,b.y-b.s*7,a.x+s*a.s*9.3,a.y-a.s*7)
-          strip(c,a,b,s*8.9,s*9.3,z%12 === 0 ? rim : '#184f92',.68)
-        }
-        strip(c,a,b,-9.3,9.3,'#09163a',7)
-        if ((z-tunnel.start)%12===0) {
-          c.strokeStyle = rim
-          c.lineWidth = a.s*.26
-          c.beginPath()
-          c.moveTo(a.x-9.3*a.s,a.y)
-          c.lineTo(a.x-9.3*a.s,a.y-7*a.s)
-          c.lineTo(a.x+9.3*a.s,a.y-7*a.s)
-          c.lineTo(a.x+9.3*a.s,a.y)
-          c.stroke()
-        }
-        continue
-      }
-      const section = mod(z, length)
-      if (gateAt(track, z) && !reserved(track, z, 4)) {
-        trackside().gate(w, z, t, gatePoints[gates] ??= [])
-        gates++
-      }
-      if (z < depth - rearSight) continue
-      if (section % gateSpacing < standLength && z % 6 === 0) {
-        const side = z % 12 === 0 ? -1 : 1
-        put(z, () => crowd(c, a, side, t, z / 6))
-      }
-      if (z % 18 === 0 && Math.abs(curve(track, z)) > 0.47)
-        put(z, () => hint(c, a, Math.sign(curve(track, z))))
-    }
-    const land = track.circuit >= 6 && landmarks(track, layout)
-    if (land) {
-      const draw = trackside()
-      renderRuns(draw, draw.world, w, p, start, t, land.route)
-    }
-    visibleSites(land || layout, length, depth - 1, depth + reach, (site, d) => {
-      if(reserved(track,d,site.radius+2))return
-      const q = project(d)
-      const x = q.x + q.s * site.side * site.x
-      const h = q.s * site.height
-      const y = q.y - q.s * layout.height(d, site.side, site.x)
-      if (x < -h || x > width + h) return
-      put(d, () => {
-        oval(c, '#13234572', x, y, h * 0.51, h * 0.084)
-        if (site.kind === 'garden') greenery(c, id, site.index, x, y, h)
-        else c.drawImage(roadside(id, site.index), x - h * 0.5, y - h * 0.94, h, h)
-        if (track.circuit === 11) {
-          const glow = cached('firefly', 48, 48, firefly)
-          const phase = d + t*.025
-          const r = q.s*(.83 + .23*Math.cos(phase))
-          c.drawImage(glow, x + h*.43*Math.sin(.63*phase) - r, y - h*(.58 + .2*Math.cos(phase)) - r, 2*r, 2*r)
-        }
-      })
-    })
-    // Canvas draws sprites last. Fade out the other arm as the ridge
-    // closes the sight line, then reveal its racers again at the merge.
-    const station = (depth - start) / 3
-    const near = Math.floor(station)
-    const ridge = i => path[i].fork?.rise ?? 0
-    const cover = line?.extra ? ridge(near) + (station - near) * (ridge(near + 1) - ridge(near)) : 0
-    const laneVisibility = r => cover && r.route === -p.route ? 1 - cover : 1
-    const show = o => {
-      const alpha = laneVisibility(o) * objectVisibility(o, p)
-      if (alpha) put(o.d, () => {
-        c.globalAlpha *= alpha
-        const [pt,actor]=locate(o)
-        pickup(c, actor, pt, tick)
-      })
-    }
-    visibleObjects(w, p, show)
-    if (w.ball && !w.ball.burst && w.ball.d >= depth - 3 && w.ball.d < depth + sight) show(w.ball)
-    let focus
-    const axle = (pt, actor) => [
-      (pt.x - width / 2) / pt.s + actor.x * roadHalfWidth,
-      (horizon - pt.y) / pt.s + hoverHeight(actor),
-      lens / pt.s,
-    ]
-    for (const driver of w.players) {
-      if (driver.lob && laneVisibility(driver)) {
-        const arc = flight(w, driver, (shots ??= [])[driver.id] ??= {})
-        if (arc && arc.d >= start) put(arc.d, () => {
-          const { draw, world } = geometry()
-          draw.vectors = flaskVectors ??= []
-          c.globalAlpha *= laneVisibility(driver)
-          bottle(draw, world, arc)
-        })
-      }
-      const r = visibleRacer(driver, p, rear, w.tick, replay)
-      const alpha = r && laneVisibility(r)
-      if (!alpha) continue
-      put(r.d, () => {
-        c.globalAlpha *= alpha
-        const [pt,actor]=locate(r)
-        if (r.d < depth) {
-          focus ??= axle(...locate(p))
-          c.globalAlpha *= racerVisibility(focus, axle(pt, actor))
-          if (c.globalAlpha <= .004) return
-        }
-        if (r.finish && r !== p) c.globalAlpha *= r.coastAlpha
-        const tag = labelVisibility(r, p, range, camera.nameplates) * c.globalAlpha
-        racer(c, pt, actor, r === p || r.id === flyover?.seat, tick, names, w.players, track, tag)
-      })
-    }
-    const wash = c.createLinearGradient(0, horizon - 40, 0, 720)
-    wash.addColorStop(0, '#ffffff00')
-    wash.addColorStop(0.12, ['#d2f9ff39', '#ffd29343', '#1e39f539'][terrainKind[id]])
-    wash.addColorStop(0.18, '#5e8fde00')
-    wash.addColorStop(1, '#12133355')
-    rect(c, wash, 0, horizon - 40, width, 760 - horizon)
-    objects.sort((a, b) => b.d - a.d)
-    for (const entry of objects) {
-      c.globalAlpha = visibility(entry.d - depth, reach)
-      entry.draw()
-    }
-    c.globalAlpha = 1
-    return names
-  }
-  const skyLights = daylight.map(({haze, trim, road, verge}) => trim && ({
-    haze: hex(haze), trim: hex(trim), road: hex(road), verge: hex(verge),
-  }))
 
-  function firefly(ctx) {
-    const halo = ctx.createRadialGradient(24,24,0,24,24,24)
-    halo.addColorStop(0, '#ffffe4')
-    halo.addColorStop(.17, skyLights[11].trim)
-    halo.addColorStop(1, '#c3ff4c00')
-    rect(ctx, halo, 0, 0, 48, 48)
-  }
+  const hex = color => '#' + color.toString(16).padStart(6, '0')
+  const skyLights = daylight.map(({ haze, trim, verge }) => trim && ({ haze: hex(haze), verge: hex(verge) }))
+
   function portrait(c, skin, x, y, r) {
     const face = cached('face' + skin, 160, 160, (ctx) => {
       oval(ctx, ink, 80, 81, 79)
@@ -2357,7 +1139,7 @@ export function createGraphics({
     try {
       // Packing textures and dispatching world shaders need not wait
       // for the worker and the badge sheets in the portrait studio.
-      Object.assign(art, { document, daylight, vehicle: createVehicle(reaction), pickup, hint, flag: snowFlag, traffic: skyTraffic, seams, material: roadMaterial })
+      Object.assign(art, { document, daylight, vehicle: createVehicle(), flag: snowFlag, seams, material: roadMaterial })
       gpu = await createRenderer(canvas, art, textures, (fraction) => {
         passesDone = fraction
       }, studio, signal)
@@ -2524,24 +1306,7 @@ export function createGraphics({
       camera.replay = reel?.shot
       const pad = connected(i, pads, split)
       if (!reel && !overview) camera.chase = chaseView(w, i, settings, pad, angle?.grid)
-      const tipsy = p.dizzy && !reel && !fly
-      if (tipsy) {
-        const amount = camera.chase?.movement ?? 1
-        const yaw = sway(p, w.tick) * amount
-        if (active) camera.sway = yaw
-        else {
-          // Roll the current Canvas view and its labels together. Sending yaw
-          // into the orbit rig would switch renderers every time it hit zero.
-          const ratio = Math.max(viewport / 720, 720 / viewport)
-          const bank = Math.min(swayRoll, .12 / ratio)
-          const zoom = 1 + bank * ratio * amount * fizzStrength(p)
-          c.save()
-          c.translate(viewport / 2, 360)
-          c.rotate(-bank * yaw)
-          c.scale(zoom, zoom)
-          c.translate(-viewport / 2, -360)
-        }
-      }
+      if (p.dizzy && !reel && !fly) camera.sway = sway(p, w.tick) * (camera.chase?.movement ?? 1)
       let names
       if (active) {
         names = view(i, split, horizontal, frame, p, viewport, camera)
@@ -2557,7 +1322,6 @@ export function createGraphics({
         continue
       }
       if (!reel && w.tick > 42) nameplates(c, names, viewport, camera.nameplates === 1)
-      if (tipsy && !active) c.restore()
       if (waterVisor(c,w,p,viewport,camera)) painted = -1
       if (airVisor(c,w,p,viewport,camera)) painted = -1
       if (roadVisor(c,w,p,viewport,camera)) painted = -1
@@ -2583,12 +1347,10 @@ export function createGraphics({
   signal.addEventListener('abort', () => {
     releaseRenderer()
     raceContext = null
-    softwareScene = undefined
-    for (const layers of [cache, rearModels]) {
-      for (const layer of layers.values()) layer.width = 0
-      layers.clear()
-    }
-    rearBases.length = plates.length = pending.length = 0
+    softwareScene = history = undefined
+    for (const layer of cache.values()) layer.width = 0
+    cache.clear()
+    plates.length = pending.length = 0
     installed.clear()
     failed.clear()
   }, { once: true })

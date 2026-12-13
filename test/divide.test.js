@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import {rearTrack} from '../public/chassis.js'
 import test from 'node:test'
-import { channel, paths, routeLength, sky } from '../public/branches.js'
+import { channel, paths, routeLength, scenic, sky } from '../public/branches.js'
 import { dashLength, dashSpacing, forkSurvey, laneMark, roadFork } from '../public/divide.js'
-import { lanePaint, ribbonView } from '../public/graphics.js'
 import { pavementIndex } from '../public/software.js'
 import { riderLine, routed } from '../public/channels.js'
-import { projectedBend, projector } from '../public/camera.js'
+import { cameraFor, projectedBend, projector, raceView } from '../public/camera.js'
 import { createGame } from '../public/game.js'
+import { registerScenery } from '../public/scenery-model.js'
 import { edgeProfile, environment, shorelinePoint } from '../public/environment.js'
 import { circuits, makeTrack, roadHalfWidth } from '../public/track.js'
 
@@ -123,6 +123,72 @@ test('fork decks follow both driving lines, leave room for cars and close on the
           const foot = shorelinePoint(at, world.sea, profile, z, edge)
           assert.ok(mouths.some((p) => p.every((v, i) => close(v, foot[i]))))
         }
+    }
+  }
+})
+
+test('both ends of a fork foundation touch their own projected ridge triangles', () => {
+  // Solve in the rendered XZ plane, independently of the survey fractions.
+  function seated([x, y, z], a, b, c) {
+    const u = b[0] - a[0], v = b[2] - a[2], w = c[0] - a[0], t = c[2] - a[2]
+    const det = u * t - w * v
+    const i = ((x - a[0]) * t - (z - a[2]) * w) / det
+    const j = ((z - a[2]) * u - (x - a[0]) * v) / det
+    return i >= 0 && j >= 0 && i + j <= 1 &&
+      close(y + .016, a[1] * (1 - i - j) + b[1] * i + c[1] * j)
+  }
+  const models = { ...atlas }
+  for (const name of ['places', 'wilds'])
+    models[name] = registerScenery(name, atlas[name].map(tile => tile.slice()))
+  for (const [circuit, start, z, reach] of [[0, 4440, 4521, 1], [10, 14040, 14265, 2]]) {
+    const w = createGame(389, { circuit, laps: 3, power: 2 }, [{}])
+    const { track, seed, players: [p] } = w
+    const fork = track.forks.find(f => f.start === start)
+    Object.assign(p, { d: z - 63, route: scenic, x: 0 })
+    const world = raceView(w, p, cameraFor(track, p), 1280, 0)
+    world.layout = environment(track, seed)
+    world.sideLimit = 1.1
+    const roots = [], supports = []
+    const draw = {
+      atlas: models, billboard() {},
+      quad(a, b, c, d, color, m, uv, alpha, normal) {
+        if (m === -10 && normal[1] < -.999) for (const point of [a, b, c, d]) roots.push(point.slice())
+        if (m === -34 && c === d) supports.push([a.slice(), b.slice(), c.slice()])
+      },
+    }
+    roadFork(draw, world, w, p, z - 3, fork, 299)
+    const ridge = d => forkSurvey(track, seed, fork, d).arms[1].v.slice(20, 22)
+      .map(([x, y, d]) => world.at(d, x, y))
+    const contacts = new Map()
+    let [a, b] = ridge(z - reach * 3)
+    for (let i = -reach; i < reach; i++) {
+      const [d, c] = ridge(z + 3 * (i + 1))
+      for (const point of roots)
+        if (seated(point, a, b, c) || seated(point, a, c, d)) contacts.set(point, i)
+      a = d
+      b = c
+    }
+    assert.ok(roots.length >= 4)
+    assert.equal(contacts.size, roots.length)
+    assert.equal(Math.min(...contacts.values()), -reach)
+    assert.equal(Math.max(...contacts.values()), reach - 1)
+
+    // Both straight edges on circuit 10 bridge a crease. The convex bank
+    // on circuit 0 already hides the entire sill and needs no infill.
+    assert.equal(supports.length, circuit === 10 ? 2 : 0)
+    for (const [u, v, tip] of supports) {
+      const contact = point => contacts.get(roots.find(p => p.every((x, i) => x === point[i])))
+      const strip = contact(u)
+      assert.equal(strip, contact(v))
+      const [left] = ridge(z + 3 * strip), [, right] = ridge(z + 3 * (strip + 1))
+      const above = (p, q) => {
+        const k = (tip[0] - p[0]) / (q[0] - p[0])
+        assert.ok(k > 0 && k < 1 && close(tip[2], p[2] + k * (q[2] - p[2])))
+        return p[1] + k * (q[1] - p[1]) - tip[1]
+      }
+      const depth = above(left, right)
+      assert.ok(depth > 0 && depth < .03)
+      assert.ok(above(u, v) > depth + .03)
     }
   }
 })
@@ -279,6 +345,37 @@ test('fork reflectors follow the median down to both sloping decks at the merge'
   }
 })
 
+test('merge sign shells and sloping bridge stays have open edges only at their mounts', () => {
+  const seed = 53, track = makeTrack(seed, 4, 1), f = track.forks[0]
+  const layout = environment(track, seed)
+  const merge = f.end - 30, stay = 3 * Math.round((f.start + f.end) / 6) + 6
+  function panels(z, compact) {
+    const faces = []
+    function quad(a, b, c, d, color, m) {
+      const marker = (m === -34 && color === 0x19355c) ||
+        (m === undefined && (color === 0xffc02c || color === 0x36ffdd))
+      if (z === merge ? marker : color === 0x21c8bc) faces.push([a, b, c, d])
+    }
+    const world = { at, layout, compact, sideLimit: Infinity, sea: -5 }
+    roadFork({ atlas, billboard() {}, quad }, world, { track, seed }, { d: z - 6 }, z, f, 0)
+    return faces
+  }
+  for (const z of [merge, stay]) {
+    const faces = panels(z, false), edges = new Map()
+    assert.deepEqual(panels(z, true), faces)
+    for (const face of faces) for (let i = 0; i < 4; i++) {
+      const p = face[i], q = face[(i + 1) % 4]
+      if (p === q) continue
+      const key = [p, q].sort().join('/')
+      if (!edges.delete(key)) edges.set(key, [p, q])
+    }
+    // Two triangular post feet, or the two feet and two cable sockets.
+    assert.equal(edges.size, z === merge ? 6 : 12)
+    for (const [p, q] of edges.values()) assert.ok(Math.abs(p[1] - q[1]) < .2)
+    assert.ok(faces.some(face => face.some(p => p[2] > z + .1)))
+  }
+})
+
 test('the software camera changes only paint, keeping the mirrored asphalt at its original scale', () => {
   const seed = 12345, track = makeTrack(seed, 5)
   for (const f of track.forks) for (const arm of forkSurvey(track, seed, f, f.end).arms) {
@@ -294,38 +391,36 @@ test('the software camera changes only paint, keeping the mirrored asphalt at it
   }
 })
 
-test('Canvas dashes follow arm distance, meet both halves at the merge and clip to perspective', () => {
-  function marks(a, b, arm, next) {
-    const paths = []
-    let points
-    lanePaint({
-      beginPath() { points = [] },
-      moveTo(x, y) { points.push([x, y]) },
-      lineTo(x, y) { points.push([x, y]) },
-      closePath() {},
-      fill() { paths.push(points) },
-    }, a, b, 'white', arm, next)
-    return paths
-  }
-  const a = { x: 0, y: 100, s: 2, d: dashLength - 1 }
-  const b = { x: 0, y: 0, s: 1, d: a.d + 3 }
-  const plain = marks(a, b)
-  assert.equal(plain.length, 2)
-  assert.ok(close(plain[0][1][1], 50))
-  for (const s of [-1, 1]) {
-    const half = q => ({ ...q, x: s * 4 * q.s, zoom: q.s, s: q.s / 2 })
-    const arm = q => ({ s, u: 0, mark: q.d + 6 * dashSpacing })
-    const [stripe, extra] = marks(half(a), half(b), arm(a), arm(b))
-    assert.equal(extra, undefined)
-    const center = (stripe[0][0] + stripe[3][0]) / 2
-    assert.ok(close(center, s * laneMark * a.s))
-    assert.ok(close(stripe[1][1], 50))
-    const offset = { s, u: -8 * s, mark: dashLength + 1 }
-    assert.deepEqual(marks(a, b, offset, { ...offset, mark: offset.mark + 3 }), [])
+test('the two road meshes carry one stripe each at the split and merge', () => {
+  const seed = 12345, track = makeTrack(seed, 5)
+  const world = { at, layout: environment(track, seed), sideLimit: Infinity, sea: -5, compact: true }
+  for (const fork of track.forks) for (const d of [fork.start, fork.end]) {
+    const lines = []
+    const draw = {
+      atlas, billboard() {},
+      quad(a, b, c, e, color, material, uv) {
+        if (!(material >= 0) || Math.abs(uv[0]) > 8 || Math.abs(uv[2]) > 8) return
+        const [left, right, u, v, mark] = d === fork.start
+          ? [a, b, uv[0], uv[2], uv[1]] : [e, c, uv[4], uv[5], uv[3]]
+        for (const target of [-laneMark, laneMark]) {
+          const k = (target - u) / (v - u)
+          if (!(k >= 0 && k <= 1)) continue
+          lines.push(left[0] + k * (right[0] - left[0]))
+          for (const gap of [-.01, .01, dashLength - .01, dashLength + .01]) {
+            const sample = pavementIndex(32 * target, 32 * (mark + gap), true)
+            assert.equal((sample >> 8) < 256, (d + gap) % dashSpacing < dashLength)
+          }
+        }
+      },
+    }
+    roadFork(draw, world, { track, seed }, { d: d - 12 }, d === fork.start ? d : d - 3, fork, 0)
+    lines.sort((a, b) => a - b)
+    assert.equal(lines.length, 2)
+    assert.ok(close(lines[0], -laneMark) && close(lines[1], laneMark))
   }
 })
 
-test('Canvas bends belong to the visible road and cross each camera row smoothly', () => {
+test('Projected bends belong to the visible road and cross each camera row smoothly', () => {
   const track = {
     length: 360, bend: new Float32Array(360).fill(.5),
     forks: [{ start: 90, end: 180 }], voyages: [{ start: 210, end: 300, kind: sky }],
@@ -333,24 +428,21 @@ test('Canvas bends belong to the visible road and cross each camera row smoothly
   function view(d, k) {
     const line = { k, center: 0, scale: 1, yaw: 0 }
     const camera = { line, heightAt: () => 0, pitch: 0 }
-    const { project } = ribbonView(track, { x: 0, d }, 1280, camera, 600, 9, 5, 240)
-    return row => {
-      const { x, s } = project(row)
-      return (x - 640) / s
-    }
+    return projector({ track }, { x: 0, d }, camera, 600, 1280, 0, { pan: 0 }, { rear: 9, eye: 5 }).frame
   }
   // Vary only the current lane separation. Only a split in
   // the sampled road should widen the projected radius.
   for (const k of [0, 1]) {
-    const x = view(15, k)
+    const frame = view(15, k)
+    const angle = d => Math.atan2(frame(d).s, frame(d).c)
     for (const row of [60, 135, 255]) {
-      const bend = (x(row - 3) - 2 * x(row) + x(row + 3)) / 9
+      const bend = angle(row + 1) - angle(row)
       assert.ok(close(bend, projectedBend(.5, row === 135 ? 1 : 0)))
     }
   }
   track.bend[33] = -.5
   const delta = .0001
-  const offset = d => view(d, 0)(144)
+  const offset = d => view(d, 0)(144).x
   assert.ok(Math.abs(offset(30 - delta) - 2 * offset(30) + offset(30 + delta)) / delta < .0001)
 })
 
@@ -364,10 +456,7 @@ test('a distant marker changes height smoothly through the pitch limit in either
       const p = { d: marker - sign * gap, x: 0 }
       const world = projector({ track }, p, camera, 600, 1280, 0, { pan: 0 }, rig)
       const y = world.frame(marker).y
-      if (sign > 0) {
-        const point = ribbonView(track, p, 1280, camera, 600, 9, 5, 240).project(marker)
-        assert.ok(close(y, (240 - point.y) / point.s))
-      }
+      assert.ok(close(world.at(marker, 0)[1], y))
       return sign * (y + world.eye)
     }
     assert.ok(close(height(90), 90 * .2 * .24))

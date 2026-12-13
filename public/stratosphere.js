@@ -1,10 +1,13 @@
+import { hoop } from './hoop.js'
+import { sceneryModel } from './scenery-model.js'
 import {
   sky, channel, depth, airborne, skyLift, openEdge, jet, jetLift, jetRadius, jetHeight, streamGoal,
 } from './branches.js'
 import { roadHalfWidth } from './track.js'
 import { guardRail, outerShore, shorelinePoint } from './environment.js'
 import { rooted } from './landscape.js'
-import { smooth, mod, sides, tau } from './math.js'
+import { smooth, mod, mix, sides, tau } from './math.js'
+import { travel } from './procession.js'
 
 const white = 0xffffff, gold = 0xffa325, mint = 0x22fada, steel = 0x264476
 const stone = [0x996d69, 0xcb572b, 0x281970, 0x76cafa, 0x332441, 0x74534a]
@@ -315,7 +318,7 @@ function billows(draw, world, z, f, q, t) {
 // caldera, a mesa or a glass spire. Coordinates sent to the material are
 // local to the mountain so erosion and windows stay put in a banked turn.
 function summit(draw, world, id, z, f, q, t, index) {
-  const { quad, billboard, atlas } = draw
+  const { quad, atlas } = draw
   const seed = index * 2.37 + f.phase
   const side = index % 2 ? f.side : -f.side
   const city = id === 2, ice = id === 3, fire = id === 4
@@ -332,7 +335,7 @@ function summit(draw, world, id, z, f, q, t, index) {
   const n = city ? 8 : world.compact ? 9 : 14
   const layers = city ? [[1.18,-68],[1.16,-7],[1,-7],[1,0],[0,.04]] :
     [[1.85,-49],[1.21,-12],[.97,-4.5],[ice ? .31 : fire ? .44 : .67,0],[0,ice ? 4.7 : fire ? -1.7 : 1]]
-  let prev
+  let prev, rim
   for (const [radius, level] of layers) {
     const ring = []
     for (let j = 0; j < n; j++) {
@@ -342,6 +345,7 @@ function summit(draw, world, id, z, f, q, t, index) {
       const lift = level === 0 && !city ? Math.sin(j * 2.4 + seed) * (ice ? 2.8 : .83) : 0
       ring.push([Math.sin(theta) * size, level + twist * size * .63 + lift, Math.cos(theta) * size])
     }
+    if (level === 0) rim = ring
     if (prev) for (let j = 0; j < n; j++) {
       const k = (j + 1) % n
       face(prev[j], prev[k], ring[k], ring[j])
@@ -367,15 +371,20 @@ function summit(draw, world, id, z, f, q, t, index) {
   const village = id === 0 || id === 1 || id === 2
   const major = village ? atlas.places[id * 2 + (index % 2)] : atlas.wilds[(id - 3) * 3 + 2]
   const scale = r * (city ? 2.1 : ice ? .77 : 1.02)
+  // Every spoke runs from the summit to an actual vertex of the rim.
+  // Follow the same uneven crown on icy peaks and inside a crater.
+  const crown = prev[0]
   if (index % 2 || city || fire)
-    billboard(point([0, scale * .32 + (ice ? 2 : 0), 0]), scale, scale, major, white, alpha, -10)
+    sceneryModel(quad, point(crown), frame, scale, scale, major, white, alpha, 0, .32, world.sideLimit)
   if (!city) for (let j = 0; j < (world.compact ? 2 : 4); j++) {
-    const u = Math.cos(seed + j * 2.47)
+    const along = mod(n * (.25 - (seed + j * 2.47) / tau), n)
+    const k = Math.floor(along), left = rim[k], right = rim[(k + 1) % n]
+    const sample = axis => mix(crown[axis], mix(left[axis], right[axis], along - k), .6)
     const height = r * (.51 + .22 * Math.sin(j * 5 + seed))
     const sprite = id === 0 ? (j % 2 ? 0 : 2) : id % 3 * 3 + j % 2
-    const pos = point([u * .42 * r, height * .33, Math.sin(seed + j * 2.47) * .31 * r])
-    billboard(pos, height, height, flora[sprite], white, alpha, -10,
-      id === 0 || id === 5 ? .04 * Math.sin(t * .041 + j) : 0)
+    const root = point([sample(0), sample(1), sample(2)])
+    const sway = id === 0 || id === 5 ? -.04 * Math.sin(t * .041 + j) : 0
+    sceneryModel(quad, root, frame, height, height, flora[sprite], white, alpha, sway, .33, world.sideLimit)
   }
 }
 
@@ -420,7 +429,7 @@ function updraft({ quad }, world, id, z, f, t) {
 // Aircraft fly once past the course and fade into distant haze, leaving
 // thinner wakes behind them. A second crossing can go the opposite way.
 function traffic(draw, world, id, z, f, q, t) {
-  const { billboard, atlas } = draw
+  const { billboard, quad } = draw
   const first = z - f.start < 100
   const sign = first ? f.side : -f.side
   const u = f.phase + t * .012 + (z - f.start) * .029
@@ -431,7 +440,8 @@ function traffic(draw, world, id, z, f, q, t) {
   const altitude = offset => 20 + 3.1 * Math.cos(u - offset / 31) - 3 * smooth(Math.abs(x - offset) / 42)
   if (fade) {
     const bank = -sign * Math.sin(u) * .17
-    billboard(pos(sign * x, altitude(0)), -10 * sign, 10, atlas.life[city ? 5 : 4], white, fade, -10, bank)
+    travel(quad, world, city ? 5 : 4, pos(sign * x, altitude(0)), pos(sign * (x + 1), altitude(-1)),
+      10, t, undefined, bank, fade)
     for (let j = 0; j < 4; j++) {
       const back = 5.1 + 3.22 * j
       const tail = pos(sign * (x - back), altitude(back) - .59)
@@ -443,7 +453,8 @@ function traffic(draw, world, id, z, f, q, t) {
   }
   if (!city && id !== 4 && first) {
     const x = sign * (20 + 5 * Math.sin(u * .28))
-    billboard(pos(x, 1 + 6 * Math.sin(u * .6)), 9, 9, atlas.life[0], white, 1, -10, Math.cos(u) * .032)
+    const height = 1 + 6 * Math.sin(u * .6)
+    travel(quad, world, 0, pos(x, height), pos(x + 1, height), 9, t, .032 * Math.cos(u), .047 * Math.sin(u))
   }
 }
 
@@ -485,19 +496,16 @@ function stream(draw, world, p, z, f, a, b, tick, t) {
   }
   const low = row(z, a)
   if (i % 10 === 0) {
-    // Analytic radii keep distant rings round at every resolution. The
-    // normal varying carries the rotation of the three illuminated clips.
-    const w = roadHalfWidth * a.scale * jetRadius * 1.46
-    const h = jetHeight * 1.46
-    const angle = z * .24 + t * .032
-    const phase = [Math.cos(angle), Math.sin(angle), 1]
-    const left = low(-w, 1.55), right = low(w, 1.55)
-    // The projector limits camber outside the main verge. Keep the
-    // aperture centred even when only one end crosses that limit.
-    const y = low(0, 1.55)[1], tilt = (left[1] - right[1]) * .5
-    const corner = (p, sign, h) => [p[0], y + sign * tilt + h, p[2]]
-    quad(corner(left, 1, h), corner(right, -1, h), corner(right, -1, -h), corner(left, 1, -h),
-      color, -62, [-1.46, 1.46, 1.46, -1.46], 1, phase)
+    const width = roadHalfWidth * a.scale * jetRadius
+    const axle = 1.55
+    const center = low(0, axle)
+    // Sample both ends of the opening. Camber stops at the verge, so
+    // their midpoint can differ from the physical target on a bank.
+    const left = low(-width, axle), right = low(width, axle)
+    const axis = [(right[0] - left[0]) * .5, (right[1] - left[1]) * .5, (right[2] - left[2]) * .5]
+    hoop(draw, center, axis, jetHeight, {
+      angle: (z * .24 + t * .032) / 3, paint: color, light: color, compact: world.compact, jet: true, world,
+    })
   }
   if (!near) return
   // A thin moving filament below the centre of each opening. The glints
@@ -788,24 +796,9 @@ vec4 cloudSurface(vec4 c,int m) {
     return vec4(led,c.a*fade*saturate(bar+.8*gleam));
   }
   if(normal.z>.5) {
-    float r = length(uv);
-    float aa = clamp(fwidth(r),.003,.08);
-    float d = abs(r-1.);
-    if(d>.45)discard;
-    vec2 v = uv/max(.1,r);
-    vec2 triple = v*vec2(4.*v.x*v.x-3.,3.-4.*v.y*v.y);
-    float clip = smoothstep(.79,.92,dot(triple,normal.xy));
-    float trim = abs(r-1.186);
-    float outer = clip*(1.-smoothstep(.028,.048+aa,trim));
-    float band = 1.-smoothstep(.041,.065+aa,d);
-    float glow = exp(-12.*d);
-    float core = 1.-smoothstep(.005,.029+aa,d);
-    vec3 rim = mix(c.rgb,vec3(1.,1.,.85),core*.86+clip*.11);
-    float border = smoothstep(.04,.071,d)*(1.-smoothstep(.08,.107+aa,d));
-    rim = mix(rim,c.rgb*.32,border*.81);
-    rim += glow*vec3(.21,.14,.045)+outer*.41;
-    float fade = smoothstep(1.1,3.6,view.z)*(1.-smoothstep(57.,197.,view.z));
-    return vec4(rim,c.a*fade*saturate(band+outer+glow*.71+border*.71));
+    // Only scattered light remains on this narrow annular strip.
+    float glow = exp(-12.*abs(uv.y));
+    return vec4(c.rgb+glow*vec3(.21,.14,.045),c.a*glow*.71);
   }
   float line = 1.-smoothstep(.0,.98,abs(uv.x));
   float wave = .5+.5*cos(uv.y*.83-clock*.16);

@@ -2,8 +2,9 @@ import { roadHalfWidth, sight } from './track.js'
 import { guardRail } from './environment.js'
 import { rescueTicks, reformTick } from './branches.js'
 import { mod, smooth, sides } from './math.js'
-import { unitRing } from './mesh.js'
-import { perilAt, perilEdge } from './perils.js'
+import { spar, unitRing } from './mesh.js'
+import { orb } from './pageant.js'
+import { perilEdge } from './perils.js'
 
 const { sin, cos } = Math
 const white = 0xffffff
@@ -19,23 +20,46 @@ const surfaces = {
   roots: { floor: 0x70485c, material: 6, rim: 0xd2ff48, mist: 0xe2ff83 },
 }
 
-// Directional beacons clipped to the top of the guard rail. Arrowheads
-// point away from the approaching hazard, in the same direction as the HUD.
-function beacon({ quad, billboard }, at, d, side, t) {
-  const pt = (x, y, off = 0) => at(d - off, side * (guardRail + 0.4 - x), y)
-  const panel = (a, b, low, high, color, off) =>
-    quad(pt(a, low, off), pt(b, low, off), pt(b, high, off), pt(a, high, off), color)
-  panel(-0.14, 0.14, 0.61, 2.89, 0x283559)
-  panel(-0.045, 0.045, 0.85, 2.65, 0xf5edf5, 0.03)
-  panel(-1.51, 1.51, 2.2, 3.92, 0xff6a31)
-  panel(-1.43, 1.43, 2.29, 3.83, 0x170e31, 0.035)
-  for (const x of [-1.16, -0.33, 0.5]) {
-    const arrow = (u, y) => pt(x + u, 3.06 + y, 0.075)
-    for (const s of sides) {
-      quad(arrow(0, s * 0.57), arrow(0.33, s * 0.57), arrow(0.76, 0), arrow(0.43, 0), 0xffef7e)
-    }
+// Hazard boards clip to the guard rail. The quieter double chevrons stand
+// in the verge. Both have a solid post, bevelled housing and inset paint.
+export function beacon({ quad, billboard }, at, d, side, t) {
+  const warning = t !== undefined
+  const center = warning ? 3.06 : 2.49
+  const x = warning ? guardRail + .4 : 10.86
+  const pt = (u, h, v) => at(d + v, side * (x - u), h)
+  const dark = 0x170e31
+  let base, top
+  for (const [u, v] of unitRing(6)) {
+    const a = pt(.14 * u, warning ? .57 : -.45, .06 + .14 * v)
+    const b = pt(.14 * u, center, .06 + .14 * v)
+    if (base) quad(base, a, b, top, v < 0 ? 0xabbfdf : 0x30416b)
+    base = a
+    top = b
   }
-  const lamp = pt(0, 4, 0.05)
+  const rear = pt(0, center, .22), front = pt(0, center, -.122)
+  let last
+  for (const [u, v] of unitRing(8)) {
+    const a = .924 * u - .383 * v, b = .924 * v + .383 * u
+    const rim = (inset, depth) => pt(1.18 * Math.sign(a) + (.35 - inset) * a,
+      center + .535 * Math.sign(b) + (.35 - inset) * b, depth)
+    const back = rim(0, .22), edge = rim(0, -.065), lip = rim(.099, -.122)
+    if (last) {
+      quad(last.back, back, rear, rear, 0x435078)
+      quad(last.back, back, edge, last.edge, b > .44 ? 0x7087ac : 0x242747)
+      quad(last.edge, edge, lip, last.lip, warning ? 0xff6a31 : dark)
+      quad(last.lip, lip, front, front, warning ? dark : 0xffdb24)
+    }
+    last = { back, edge, lip }
+  }
+  const scale = warning ? 1 : 1.43
+  for (let i = 0; i < (warning ? 3 : 2); i++) {
+    const start = warning ? -.83 + i * .83 : (i - .5) * 1.12
+    const arrow = (x, y) => pt(start + x * scale, center + y, -.148)
+    for (const s of sides)
+      quad(arrow(-.38, s * .57), arrow(-.05, s * .57), arrow(.38, 0), arrow(.05, 0), warning ? 0xffef7e : dark)
+  }
+  if (!warning) return
+  const lamp = pt(0, 4, -.05)
   billboard(lamp, 0.49, 0.32, undefined, 0xffefba, 1, -4)
   billboard(lamp, 4.4, 3.1, undefined, 0xff5321, 0.72 + 0.25 * sin(t * 0.087 + d), -9)
 }
@@ -122,10 +146,12 @@ function vine({ quad, billboard }, at, d, side, edge, t) {
   }
 }
 
-function discharge({ quad, billboard }, at, d, side, edge, t) {
-  const pole = (x, y) => at(d, side * x, y)
-  quad(pole(8.65, 0), pole(8.89, 0), pole(8.89, 1.43), pole(8.65, 1.43), 0x342366)
-  billboard(pole(8.77, 1.39), 0.62, 0.62, undefined, white, 1, -4)
+function discharge({ quad, billboard, vectors }, at, d, side, edge, t) {
+  const x = side * 8.77
+  const tip = at(d, x, 1.39)
+  spar(quad, vectors, at(d, x, -.19), tip, at(d, x + side, 0), .155, 0x342366, 0x9e77ff, 6)
+  orb(quad, white, tip[0], tip[1], tip[2], .24, .24, .24, 6, 3, 0, -16, 1, vectors)
+  billboard(tip, 1.32, 1.32, undefined, 0xf2deff, .88, -9)
   let previous
   for (let i = 0; i <= 13; i++) {
     const u = i / 13
@@ -291,50 +317,4 @@ function drawSection(draw, world, w, p, t, f, start) {
       for (let i = 0; i < 3; i++) spray(draw, at, r.d - 1, x, i * 0.34, biome.rim, t, false)
     }
   }
-}
-
-// Canvas fallback uses the same projected road-strip endpoints as WebGL.
-export function paintPeril(c, a, b, track, tick) {
-  const f = perilAt(track, a.d, markers[0])
-  if (!f) return
-  if (a.d < f.start) {
-    if (!markers.includes(f.start - a.d)) return
-    c.save()
-    c.translate(a.x + f.side * a.s * (guardRail + 0.4), a.y)
-    c.scale(-f.side * a.s, -a.s)
-    c.fillStyle = '#20203d'
-    c.fillRect(-0.12, 0.6, 0.24, 2.1)
-    c.fillStyle = '#ff6a31'
-    c.fillRect(-1.51, 2.2, 3.02, 1.72)
-    c.fillStyle = '#170e31'
-    c.fillRect(-1.43, 2.29, 2.86, 1.54)
-    c.fillStyle = '#ffef7e'
-    for (const x of [-1.16, -0.33, 0.5]) {
-      c.beginPath()
-      c.moveTo(x, 2.49)
-      c.lineTo(x + 0.33, 2.49)
-      c.lineTo(x + 0.76, 3.06)
-      c.lineTo(x + 0.33, 3.63)
-      c.lineTo(x, 3.63)
-      c.lineTo(x + 0.43, 3.06)
-      c.fill()
-    }
-    c.restore()
-    return
-  }
-  const near = perilEdge(f, a.d, tick) * roadHalfWidth
-  const far = perilEdge(f, b.d, tick) * roadHalfWidth
-  const band = (x, y, color) => {
-    c.fillStyle = color
-    c.beginPath()
-    c.moveTo(a.x + f.side * a.s * near, a.y)
-    c.lineTo(a.x + f.side * a.s * x, a.y)
-    c.lineTo(b.x + f.side * b.s * y, b.y)
-    c.lineTo(b.x + f.side * b.s * far, b.y)
-    c.fill()
-  }
-  const paint = surfaces[f.kind]
-  band(7.98, 7.98, '#' + paint.floor.toString(16).padStart(6, '0'))
-  band(near + 0.6, far + 0.6, '#571737')
-  band(near + 0.34, far + 0.34, a.d % 6 ? f.hue : '#fffcee')
 }

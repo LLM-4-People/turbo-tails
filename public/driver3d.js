@@ -1,4 +1,4 @@
-import {coordinates} from './lighting.js'
+import {coordinates,clipDepth} from './lighting.js'
 import {bones, vertexStride, surfaceBits, surfaceMask, meshIndices} from './sculpt.js'
 
 const project=`#version 300 es
@@ -32,7 +32,7 @@ void main(){
   }
   if(pass==2)P.y=reflectPoint(p,falling);
   vec2 screen=vec2(p.x-lens.w*p.y,p.y+lens.w*p.x);
-  gl_Position=vec4(screen*lens.xy+vec2(0.,lens.z*p.z),p.z*1.001-.55,p.z);
+  gl_Position=vec4(screen*lens.xy+vec2(0.,lens.z*p.z),${clipDepth('p.z')},p.z);
 // @endglsl
 }`
 
