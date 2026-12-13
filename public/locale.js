@@ -1,6 +1,8 @@
 import * as words from './dictionary.js'
 
 export const languages = Object.freeze({ fr: words.nameFrench, en: words.nameEnglish, es: words.nameSpanish })
+export const defaultLanguage = 'en'
+export const socialLocales = Object.freeze({ fr: 'fr_CA', en: 'en_CA', es: 'es_ES' })
 
 const key = 'turbo-tails-language'
 const supported = mode => typeof mode === 'string' && Object.hasOwn(languages, mode)
@@ -27,7 +29,7 @@ export function detectLanguage(navigator, intl = globalThis.Intl) {
   if (!supplied && !code) {
     try { code = primary(intl.DateTimeFormat().resolvedOptions().locale) } catch {}
   }
-  return supported(code) ? code : 'en'
+  return supported(code) ? code : defaultLanguage
 }
 
 export function readLanguage(window) {

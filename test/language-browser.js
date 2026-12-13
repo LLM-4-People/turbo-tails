@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { waitForLanguage } from './page-session.js'
+import { checkPreviewText, waitForLanguage } from './page-session.js'
 
 async function deviceLanguage(page, language) {
   await page.evaluate(language => {
@@ -12,8 +12,7 @@ async function expectLanguage(page, code, mode = code) {
   const html = page.locator('html[lang="' + code + '"][data-language="' + mode + '"]')
   await html.waitFor({ state: 'attached' })
   assert.equal(await page.locator('#language span').innerText(), code.toUpperCase())
-  const prefix = await page.locator('meta[property="og:locale"]').getAttribute('content')
-  assert.ok(prefix.startsWith(code + '_'))
+  checkPreviewText(await page.locator('head').innerHTML(), code)
 }
 
 // Exercise uninstrumented, production-only URLs including failures before

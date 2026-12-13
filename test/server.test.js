@@ -4,7 +4,8 @@ import { once } from 'node:events'
 import { readdirSync } from 'node:fs'
 import { get } from 'node:http'
 import { raceUrl } from '../public/network.js'
-import { metaFields, previewPage } from '../scripts/preview.js'
+import { previewPage } from '../scripts/preview.js'
+import { checkPreviewText } from './page-session.js'
 import { makeServer } from '../server.js'
 import { localServer } from '../scripts/local-server.js'
 import { buildClient } from '../scripts/client.js'
@@ -35,10 +36,10 @@ test('playing any one circuit stays below 1.5 MB with all drivers, karts, effect
   const base = 'http://' + host + '/'
   assert.equal(html.replaceAll(base, './'), previewPage(client.get('index.html').toString()))
   assert.ok(html.includes('<link rel="canonical" href="' + base + '"'))
-  const meta = metaFields(html)
+  assert.match(html, /<html [^>]*lang="en"/)
+  const meta = checkPreviewText(html, 'en')
   assert.equal(meta['og:url'], base)
   assert.equal(meta['og:title'], 'Turbo Tails')
-  assert.equal(meta['og:description'], meta.description)
   assert.match(meta.description, /kart/)
   assert.equal(meta['og:type'], 'website')
   assert.equal(meta['og:image'], base + 'art/social.jpg')
@@ -47,7 +48,7 @@ test('playing any one circuit stays below 1.5 MB with all drivers, karts, effect
   assert.equal(meta['og:image:height'], '630')
   assert.match(meta['og:image:alt'], /Roxy.*Baie Azur/)
   assert.equal(meta['twitter:card'], 'summary_large_image')
-  for (const key of ['title', 'description', 'image', 'image:alt'])
+  for (const key of ['title', 'image'])
     assert.equal(meta['twitter:' + key], meta['og:' + key], key)
   assert.match(html, /rel="icon" href="art\/mark\.svg\?v=[\w-]+" type="image\/svg\+xml" sizes="any"/)
   assert.equal((html.match(/rel="icon"/g) ?? []).length, 1)

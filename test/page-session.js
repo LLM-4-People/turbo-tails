@@ -1,3 +1,22 @@
+import assert from 'node:assert/strict'
+import { demoPageDescription, homePageDescription, homeSocialImageAlt } from '../public/dictionary.js'
+import { languages } from '../public/locale.js'
+import { metaFields } from '../scripts/preview.js'
+
+// Check the response seen by a crawler and the live head after language changes.
+export function checkPreviewText(html, code, localPlay = false) {
+  const meta = metaFields(html)
+  const column = Object.keys(languages).indexOf(code)
+  const description = localPlay ? demoPageDescription : homePageDescription
+  assert.equal(html.match(/property="og:locale"/g)?.length, 1)
+  assert.equal(meta['og:locale'], { fr: 'fr_CA', en: 'en_CA', es: 'es_ES' }[code])
+  for (const key of ['description', 'og:description', 'twitter:description'])
+    assert.equal(meta[key], description[column], key)
+  for (const key of ['og:image:alt', 'twitter:image:alt'])
+    assert.equal(meta[key], homeSocialImageAlt[column], key)
+  return meta
+}
+
 // Keep French text assertions independent of the machine running the suite.
 export const frenchPage = (browser, options) => browser.newPage({ ...options, locale: 'fr-CA' })
 export const waitForLanguage = page => page.locator('html[data-language]').waitFor({ state: 'attached' })
