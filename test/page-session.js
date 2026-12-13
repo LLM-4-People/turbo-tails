@@ -21,6 +21,15 @@ export function checkPreviewText(html, code, localPlay = false) {
 export const frenchPage = (browser, options) => browser.newPage({ ...options, locale: 'fr-CA' })
 export const waitForLanguage = page => page.locator('html[data-language]').waitFor({ state: 'attached' })
 
+export async function pressTouchControl(p, key) {
+  const control = p.locator('#touch [data-action=' + key + ']')
+  await control.waitFor({ state: 'visible' })
+  const box = await control.boundingBox()
+  await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await p.mouse.down()
+  await p.locator('#touch [data-action=' + key + '].down').waitFor({ state: 'visible' })
+}
+
 // Skip profile edits when a test needs the shared circuit and rules.
 export async function advanceToRaceSetup(page, go) {
   await go(page, 'launch')

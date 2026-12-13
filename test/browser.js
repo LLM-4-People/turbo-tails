@@ -5,7 +5,7 @@ import { tiltBrowser } from './tilt-browser.js'
 import { padBrowser } from './pad-browser.js'
 import { bindingBrowser } from './bindings-browser.js'
 import { preferencesBrowser } from './preferences-browser.js'
-import { checkSplitStep, frenchPage, observeSession } from './page-session.js'
+import { checkSplitStep, frenchPage, observeSession, pressTouchControl } from './page-session.js'
 import { glyphs, observeGlyphs } from './glyphs.js'
 import { sessionBrowser } from './session-browser.js'
 import { loadingBrowser } from './loading-browser.js'
@@ -477,12 +477,46 @@ async function solo() {
     'Keyboard, opening bubble use, setup, paused language change, solo finish and fresh rematch passed'
   )
 }
+async function checkRoomLaunch(p, slot) {
+  // Predictions advance independently. Both human karts must be moving
+  // in a single frame on each page, even when one renderer starts late.
+  try {
+    await p.waitForFunction(() => {
+      const { screen, world } = game()
+      if (screen !== 'race' || !world) throw Error('Left the race before launch')
+      const [a, b] = world.players
+      return world.tick > 80 && a.v > 12 && b.v > 12 && !a.bot && !b.bot
+    }, null, { timeout: 16000 })
+  } catch (cause) {
+    const state = await p.evaluate(() => {
+      const { screen, world } = game()
+      return { screen, seed: world?.seed, tick: world?.tick, speeds: world?.players.slice(0, 2).map(racer => racer.v) }
+    })
+    throw Error('Room launch stalled on seat ' + slot + ' ' + JSON.stringify(state), { cause })
+  }
+  await checkRaceSurface(p)
+  const { local, seed, drivers, power, circuit } = await p.evaluate(() => {
+    const { local, world } = game()
+    const [a, b] = world.players
+    return { local, seed: world.seed, drivers: [a.name, b.name, b.car, b.skin], power: world.power, circuit: world.track.id }
+  })
+  assert.deepEqual(local, [slot])
+  assert.deepEqual(drivers, ['Loup', 'Ours', 7, 6])
+  assert.deepEqual([power, circuit], [2, 5])
+  return seed
+}
 async function network() {
   const host = await racePage(),
     join = await racePage({ mobile: true })
   await go(join, 'language')
   await go(join, 'language-es')
   await wait(join, 'home')
+  // Require a held pedal. Automatic gas could conceal a missed press.
+  await go(join, 'settings')
+  await go(join, 'tab-controls')
+  await go(join, 'set-touchGas')
+  await go(join, 'back')
+  assert.equal(await join.evaluate(() => game().settings.touchGas), false)
   await go(host, 'multi')
   await go(host, 'host')
   await host.fill('#name', 'Loup')
@@ -506,28 +540,12 @@ async function network() {
   assert.match(await host.innerText('.commands'), /Manette/)
   assert.match(await join.innerText('.commands'), /Táctil/)
   await go(host, 'start')
-  await Promise.all([wait(host, 'race'), wait(join, 'race')])
-  assert.deepEqual(await host.evaluate(() => game().local), [0])
-  assert.deepEqual(await join.evaluate(() => game().local), [1])
-  assert.equal(
-    await host.evaluate(() => game().world.seed),
-    await join.evaluate(() => game().world.seed)
-  )
-  await host.keyboard.down('ArrowUp')
-  const box = await join.locator('[data-action=gas]').boundingBox()
-  await join.mouse.move(box.x + 8, box.y + 8)
-  await join.mouse.down()
-  await join.waitForFunction(() => game().world.tick > 80, null, { timeout: 16000 })
-  for (const p of [host, join]) {
-    await checkRaceSurface(p)
-    const [a, b] = await snap(p)
-    assert.equal(a.name, 'Loup')
-    assert.equal(b.name, 'Ours')
-    assert.equal(b.car, 7)
-    assert.equal(b.skin, 6)
-    assert.deepEqual(await p.evaluate(() => [game().world.power, game().world.track.id]), [2, 5])
-    assert.ok(a.v > 12 && b.v > 12)
-  }
+  await Promise.all([
+    wait(host, 'race').then(() => host.keyboard.down('ArrowUp')),
+    wait(join, 'race').then(() => pressTouchControl(join, 'gas')),
+  ])
+  const [hostSeed, joinSeed] = await Promise.all([host, join].map(checkRoomLaunch))
+  assert.equal(hostSeed, joinSeed)
   await Promise.all(
     [host, join].map((p) =>
       p.waitForFunction(() => game().screen === 'results', null, { timeout: 85000 })

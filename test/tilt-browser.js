@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { pressTouchControl } from './page-session.js'
 
 // Intercept only motion subscriptions. The game keeps its own animation
 // clock, input polling, calibration, permission UI and race simulation.
@@ -90,9 +91,7 @@ export async function tiltBrowser({ page, go, wait }) {
     testMotion.gravity = { x, y, z: 0 }
   }, { x, y, angle })
   async function hold(key, check) {
-    const box = await p.locator('#touch [data-action=' + key + ']').boundingBox()
-    await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-    await p.mouse.down()
+    await pressTouchControl(p, key)
     try { await check() } finally { await p.mouse.up() }
   }
   async function launch(allowed) {
