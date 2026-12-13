@@ -18,6 +18,21 @@ test('local options retain the existing mix, camera slots and controller opt-ins
   assert.deepEqual(loadPreferences(JSON.parse(JSON.stringify(saved))), saved)
 })
 
+test('mobile throttle and tilt settings do not change either player’s driving assists', () => {
+  const defaults = loadPreferences()
+  assert.equal(defaults.touchGas, true)
+  assert.equal(defaults.touchTilt, true)
+  assert.equal(defaults.touchGain, 100)
+  assert.ok(defaults.aids.every(seat => !seat.autoGas))
+  const touch = { touchGas: false, touchTilt: false }
+  for (const gain of [50, 80, 115, 150]) {
+    const saved = { ...defaults, ...touch, touchGain: gain }
+    assert.deepEqual(loadPreferences(JSON.parse(JSON.stringify(saved))), saved)
+  }
+  for (const gain of [45, 108, 155, '50'])
+    assert.deepEqual(loadPreferences({ touchGain: gain, touchTilt: 0, touchGas: 1 }), defaults)
+})
+
 test('invalid data falls back field by field and cannot inject unknown settings', () => {
   const defaults = loadPreferences()
   const saved = loadPreferences({

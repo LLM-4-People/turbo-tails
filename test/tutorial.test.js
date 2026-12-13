@@ -31,8 +31,8 @@ test('practice isolates the selected kart and does not modify profiles or ordina
 })
 
 const gas = { gas: 1 }
-const stepTo = (w, predicate, input = gas) => {
-  for (let i = 0; i < hz * 14 && !predicate() && !w.done; i++) w.lesson.step(input)
+const stepTo = (w, predicate, input = gas, auto = false) => {
+  for (let i = 0; i < hz * 14 && !predicate() && !w.done; i++) w.lesson.step(input, undefined, auto)
   assert.ok(predicate(), 'Expected lesson checkpoint before ' + w.players[0].d + ' m')
 }
 
@@ -50,11 +50,11 @@ function readPrompt(w, touch = false) {
   return lines.join(' ')
 }
 
-function stays(w, index, input = gas) {
-  stepTo(w, () => w.lesson.waiting, input)
+function stays(w, index, input = gas, auto = false) {
+  stepTo(w, () => w.lesson.waiting, input, auto)
   const tick = w.tick
   const position = w.players[0].d
-  for (let i = 0; i < 5 * 60 * hz; i++) w.lesson.step(input)
+  for (let i = 0; i < 5 * 60 * hz; i++) w.lesson.step(input, undefined, auto)
   assert.equal(w.lesson.index, index)
   assert.equal(w.tick, tick)
   assert.equal(w.players[0].d, position)
@@ -82,6 +82,91 @@ test('steering and braking each wait for their own input, including on an analog
   assert.ok(p.v < before)
   assert.equal(w.lesson.earned[0], true)
   stepTo(w, () => w.lesson.index === 1)
+})
+
+test('mobile throttle starts the kart, gives way to braking and leaves steering and braking to the learner', () => {
+  const w = lesson({})
+  const [p] = w.players
+  const handsOff = Object.freeze({ ...idle })
+  w.lesson.step(handsOff, undefined, false)
+  assert.equal(p.v, 0)
+  w.lesson.step(handsOff, undefined, true)
+  assert.ok(p.v > 0)
+  assert.match(readPrompt(w, true), /accélère tout seul.*Pause/)
+  stays(w, 0, handsOff, true)
+  assert.match(readPrompt(w, true), /Tourne avec les flèches/)
+  const tick = w.tick
+  w.lesson.step(handsOff, undefined, true, true)
+  assert.equal(w.tick, tick)
+  assert.match(readPrompt(w, true), /Incline.*flèches/)
+  w.lesson.step({ steer: -0.6 }, undefined, true, true)
+  stays(w, 0, handsOff, true)
+  assert.match(readPrompt(w, true), /Freine avec Frein/)
+  assert.equal(w.lesson.earned[0], false)
+  w.lesson.step(Object.freeze({ gas: 1, brake: 0.8 }), undefined, true)
+  assert.equal(w.lesson.earned[0], true)
+
+  w.lesson.control('retry')
+  p.v = 8
+  w.lesson.step(Object.freeze({ gas: 1, brake: 0.3 }), undefined, true)
+  const speed = p.v
+  assert.match(readPrompt(w, true), /Relâche Frein pour accélérer/)
+  w.lesson.control('retry')
+  p.v = 8
+  w.lesson.step({ brake: 0.3 })
+  assert.equal(p.v, speed)
+})
+
+test('mobile retries wait for a new physical gas press, even when braking suppressed a held pedal', () => {
+  const w = lesson({})
+  const [p] = w.players
+  w.lesson.control('1')
+  const start = p.d
+  const row = w.track.objects.find(o => o.type === 'box').d
+  for (const raw of [idle, Object.freeze({ gas: 1, brake: true })]) {
+    p.d = row + 4
+    stays(w, 1, raw, true)
+    if (raw.gas) assert.match(readPrompt(w, true), /Relâche Gaz/)
+    const tick = w.tick
+    stays(w, 1, idle, true)
+    assert.equal(w.tick, tick)
+    assert.match(readPrompt(w, true), /Touche Gaz pour réessayer/)
+    w.lesson.step(gas, undefined, true)
+    assert.equal(w.lesson.waiting, false)
+    assert.equal(w.tick, tick + 1)
+    assert.ok(p.d >= start && p.d < start + 1)
+    assert.equal(w.lesson.earned[1], false)
+  }
+})
+
+test('mobile throttle cannot use an item, drift, perform a trick, pick a route, fly or dive', () => {
+  const w = lesson({})
+  const [p] = w.players
+  for (const index of [1, 2, 3, 4, 5, 6]) {
+    w.lesson.control(String(index))
+    if (index === 6) {
+      stays(w, index, idle, true)
+      assert.ok(p.d < w.track.perils[0].start)
+      Object.assign(p, { d: w.track.voyages[0].start - 0.5, v: 42 })
+      w.lesson.step(idle, undefined, true)
+    }
+    stays(w, index, index === 1 ? Object.freeze({ use: true }) : idle, true)
+    assert.equal(w.lesson.earned[index], false)
+    if (index === 1) assert.equal(p.item, 2)
+    if (index === 2) assert.ok(p.d < 420)
+    if (index === 3) assert.ok(trickCue(p)?.perfect)
+    if (index === 4) assert.ok(p.d < w.track.forks[0].start)
+    if (index === 5) assert.equal(p.route, sky)
+  }
+  assert.equal(p.route, water)
+  assert.match(readPrompt(w, true), /Plonge avec Frein.*jauge/)
+  const sink = Object.freeze({ brake: true })
+  w.lesson.step(sink, undefined, true)
+  stays(w, 6, sink, true)
+  assert.ok(p.altitude < 0)
+  assert.match(readPrompt(w, true), /Remonte avec Glisse.*Relâche Frein/)
+  stepTo(w, () => w.lesson.earned[6], { drift: true }, true)
+  assert.ok(p.altitude > 0)
 })
 
 test('holding use before a pickup cannot clear the drill, even after an earlier success', () => {
@@ -260,7 +345,7 @@ test('a failed jump shows the normal recovery and never earns the jump mark', ()
 })
 
 test('a guided lap teaches either road, then flight and a full dive at separate locations', () => {
-  for (const path of [express, scenic]) {
+  for (const [path, auto] of [[express, false], [scenic, false], [scenic, true]]) {
     const w = lesson({ car: path === express ? 1 : 0, skin: path === express ? 1 : 0 })
     const [p] = w.players
     const [fork] = w.track.forks
@@ -293,7 +378,8 @@ test('a guided lap teaches either road, then flight and a full dive at separate 
         (p.route === sky && !w.lesson.earned[5]) ||
         (p.route === water && diving && !w.lesson.earned[6])
       const brake = (s === 0 && p.d > 64 && p.d < 70) || (p.route === water && !diving)
-      w.lesson.step({ steer: slide ? side : hold, gas: 1, use: !!p.item && s === 1, drift, brake })
+      const input = { steer: slide ? side : hold, gas: auto ? 0 : 1, use: !!p.item && s === 1, drift, brake }
+      w.lesson.step(input, undefined, auto, auto)
       airborne ||= !!p.jump
       perfect ||= p.fx === 'perfect'
       if (p.route) crossed.add(p.route)
@@ -350,6 +436,19 @@ test('replaying a flight or dive resets altitude and calls for an actual height 
     assert.equal(p.altitude, 0)
     assert.equal(p.climb, 0)
   }
+})
+
+test('hybrid input prompts follow the driver through keyboard and touch handoffs', () => {
+  const controls = createBindings()
+  const w = lesson({}, controls)
+  controls.touchDriving = false
+  w.lesson.step(idle)
+  assert.match(readPrompt(w, true), /↑.*Échap/)
+  controls.touchDriving = true
+  w.lesson.step(idle, { id: 'DualSense', awaitingInput: true })
+  assert.match(readPrompt(w, true), /Gaz.*Pause/)
+  w.lesson.step(idle, { id: 'DualSense' })
+  assert.match(readPrompt(w, true), /R2.*Options/)
 })
 
 test('prompts switch between keyboard, connected controllers and touch while driving', () => {

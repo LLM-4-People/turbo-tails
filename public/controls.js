@@ -126,7 +126,8 @@ export function createControls({ window, signal, settings }) {
   const issues = []
   let unavailable = false
   function driverWaiting() {
-    for (const seat of mapping.values()) if (seat.slot === primarySlot) return seat.stalled
+    for (const seat of mapping.values()) if (seat.slot === primarySlot) return !!seat.stalled
+    return false
   }
   // A tester can open after the pad has gone. Keep only the last reason
   // for each physical seat, independent of profile or device identity.
@@ -140,6 +141,8 @@ export function createControls({ window, signal, settings }) {
   let transformPads, nextReplacement = -1
   let lastCount = 0, primarySlot = 0, suspended = 0
   let hasTouch = !!navigator.maxTouchPoints
+  let touchDriving = hasTouch && !!window.matchMedia?.('(pointer: coarse)').matches
+  let pedalTap = false
   let capture, localPlayers
 
   signal.addEventListener('abort', () => {
@@ -250,7 +253,7 @@ export function createControls({ window, signal, settings }) {
     }
     keys.clear()
     bonusPress.clear()
-    touchUse = false
+    touchUse = pedalTap = false
     consumeItems(true)
     driftPress.clear()
     orbitPress.clear()
@@ -449,6 +452,7 @@ export function createControls({ window, signal, settings }) {
               else pause()
             }
           } else {
+            if (drivingActions.includes(action)) touchDriving = false
             keys.add(e.code)
             if (action === 'use') bonusPress.add(e.code)
             if (action === 'drift') driftPress.add(e.code)
@@ -469,7 +473,12 @@ export function createControls({ window, signal, settings }) {
         (e) => {
           if (!e.isTrusted) return
           // A touch-capable browser can report zero points at startup.
-          if (e.pointerType === 'touch' || e.type === 'touchend') hasTouch = true
+          if (e.pointerType === 'touch' || e.type === 'touchend') {
+            hasTouch = true
+            // A camera tap or a delayed touch release must not take
+            // acceleration away from a keyboard driver mid-race.
+            if (!players()) touchDriving = true
+          }
           if (!e.target.closest?.('[data-go=sound],[data-go=listen],[data-go=preview]')) unlock()
         },
         { capture: true, passive: true, signal }
@@ -507,9 +516,10 @@ export function createControls({ window, signal, settings }) {
     touch.addEventListener('pointerdown', (e) => {
       if (suspended) return
       const b = e.target.closest('button')
-      if (!b) return
+      if (!b?.dataset.action) return
       e.preventDefault()
       if (b.getAttribute('aria-disabled') === 'true') return
+      if (e.pointerType === 'touch') touchDriving = true
       b.setPointerCapture(e.pointerId)
       fingers.set(e.pointerId, b)
       if (b.classList.contains('down')) return
@@ -518,6 +528,7 @@ export function createControls({ window, signal, settings }) {
         touchUse ||= b
         touchSampled = false
       }
+      if (b.dataset.action === 'gas') pedalTap = true
       if (b.dataset.action === 'drift') driftPress.add('touch')
       b.classList.add('down')
     }, { signal })
@@ -528,6 +539,7 @@ export function createControls({ window, signal, settings }) {
       if (touchUse === b && e.type === 'pointerup') touchUse = true
       for (const other of fingers.values()) if (other === b) return
       if (touchUse === b) touchUse = false
+      if (b.dataset.action === 'gas' && e.type !== 'pointerup') pedalTap = false
       b.classList.remove('down')
     }
     for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'])
@@ -869,7 +881,8 @@ export function createControls({ window, signal, settings }) {
     }
     if (defer && tap) driftPress.add(slot)
     else driftPress.delete(slot)
-    if (held('gas')) input.gas = 1
+    if (held('gas') || (!slot && pedalTap)) input.gas = 1
+    if (!slot && !defer) pedalTap = false
     if (held('brake')) input.brake = true
     if (tap || held('drift')) input.drift = true
     // A release and a second tap can both happen before another poll.
@@ -987,6 +1000,7 @@ export function createControls({ window, signal, settings }) {
   return {
     ...bindings, haptics, bind, read, reset, queueItem, consumeItems, browserPads, connected, connection, lastPadIssue,
     get hasTouch() { return hasTouch },
+    get touchDriving() { return touchDriving },
     get unavailable() { return unavailable },
     driverWaiting,
     trigger, padActions, profileSlot, capturePad, startCapture, keyboardLegend, keyboardOrbit, padLegend, readOrbit,

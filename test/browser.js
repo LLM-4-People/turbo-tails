@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { orbitCanvasBrowser } from './orbit-canvas-browser.js'
+import { tiltBrowser } from './tilt-browser.js'
 import { padBrowser } from './pad-browser.js'
 import { bindingBrowser } from './bindings-browser.js'
 import { preferencesBrowser } from './preferences-browser.js'
@@ -929,6 +930,7 @@ async function settingsChecks() {
 }
 try {
   if (uhd) await checkUHD()
+  else if (process.argv.includes('--tilt')) await tiltBrowser({ page, go, wait })
   else if (process.argv.includes('--setup')) await setupChecks()
   else if (process.argv.includes('--pad')) await padBrowser({ page, go, wait })
   else if (process.argv.includes('--preferences')) await settingsChecks()
@@ -940,6 +942,7 @@ try {
       // browsers together and verifies that the server and both clients agree.
       await padBrowser({ page, go, wait })
       await settingsChecks()
+      await tiltBrowser({ page, go, wait })
       await setupChecks()
       await split()
       await solo()

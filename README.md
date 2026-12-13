@@ -50,7 +50,7 @@ Use the **globe** on the title screen or **Settings → General → Language** t
 | Camera | C / V | R3 / RS |
 | Pause | P / O | Options / Menu |
 
-**In the air and underwater, drift to climb and brake to descend.** Remap either player's controls in **Settings**. On mobile, use touch controls for solo races or connect a gamepad.
+**In the air and underwater, drift to climb and brake to descend.** Remap either player's controls in **Settings**. On a phone, hold it comfortably as the race starts. Tilt to steer, tap the wheel to recenter and brake to override automatic acceleration. Use HTTPS for motion controls and tap **Enable tilt** if prompted. The arrows work without sensor access. Change tilt sensitivity and touch acceleration in **Settings → Controls**. Keyboard and gamepad controls stay manual unless you enable driving assists.
 
 ## Host a race
 

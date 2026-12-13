@@ -1718,14 +1718,14 @@ test('a live spare can explicitly resume solo after a sustained radio gap', t =>
   frame(300)
   frame(2000)
   assert.equal(state.changes.at(-1)[3], true)
-  assert.ok(controls.driverWaiting())
+  assert.equal(controls.driverWaiting(), true)
   xbox.buttons[7].value = .7
   assert.equal(controls.read(0, false, frame()).gas, 0)
   xbox.buttons[7].value = 0
   state.screen = 'pause'
   xbox.buttons[0].pressed = true
   frame()
-  assert.ok(!controls.driverWaiting())
+  assert.equal(controls.driverWaiting(), false)
   assert.deepEqual(state.moves, ['ok'])
   xbox.buttons[0].pressed = false
   state.screen = 'race'
@@ -2223,6 +2223,27 @@ function touchKey(document, action) {
   }
   return { touch, button, fingers, classes, send }
 }
+
+test('a brief gas tap reaches one driving step and remains with the touch seat', t => {
+  const { document, controls, frame } = itemInput(t)
+  const { send } = touchKey(document, 'gas')
+  const gas = (i = 0, defer = false) => !!controls.read(i, true, frame(), defer).gas
+  send('pointerdown')
+  send('pointerup')
+  assert.ok(gas(0, true))
+  assert.equal(gas(1), false)
+  assert.ok(gas())
+  assert.equal(gas(), false)
+  for (const event of ['pointercancel', 'lostpointercapture']) {
+    send('pointerdown')
+    send(event)
+    assert.equal(gas(), false)
+  }
+  send('pointerdown')
+  send('pointerup')
+  controls.reset()
+  assert.equal(gas(), false)
+})
 
 test('the touch bonus ignores inactive presses and accepts a release and re-press between polls', t => {
   const { document, sample, controls } = itemInput(t)
