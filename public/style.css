@@ -21,6 +21,10 @@
   --ice: #87efff;
   --sun: #ffdb33;
   --edge: clamp(12px, 3.8vmin, 44px);
+  --inset-top: env(safe-area-inset-top, 0px);
+  --inset-right: env(safe-area-inset-right, 0px);
+  --inset-bottom: env(safe-area-inset-bottom, 0px);
+  --inset-left: env(safe-area-inset-left, 0px);
   --bold: italic 900 1em/1.1 Kanit, Impact, sans-serif;
   --gold: linear-gradient(172deg, #fff6a3, #ffdc2c 40%, #ffb617);
   --glass: linear-gradient(155deg, #164686ef, #09234eea 70%);
@@ -122,8 +126,8 @@ svg.icon {
 }
 #tools {
   position: absolute;
-  top: max(var(--edge), env(safe-area-inset-top));
-  right: max(var(--edge), env(safe-area-inset-right));
+  top: max(var(--edge), var(--inset-top));
+  right: max(var(--edge), var(--inset-right));
   display: flex;
   gap: max(7px, 1.35vmin);
 }
@@ -486,13 +490,15 @@ strong {
 
 /* In-race touch controls */
 #touch {
+  --reach: 3vw;
   position: absolute;
-  bottom: max(3vh, env(safe-area-inset-bottom));
+  bottom: max(3vh, var(--inset-bottom));
   left: 0;
   right: 0;
   display: flex;
   justify-content: space-between;
-  padding: 0 3vw;
+  padding-left: max(var(--reach), var(--inset-left));
+  padding-right: max(var(--reach), var(--inset-right));
   pointer-events: none;
   touch-action: none;
 }
@@ -549,7 +555,7 @@ strong {
 }
 @media (max-width: 378px) {
   #touch:has(.tilt-wheel:not([hidden])) {
-    padding: 0 1vw;
+    --reach: 1vw;
   }
   #touch:has(.tilt-wheel:not([hidden])) div {
     gap: 2px;
@@ -609,9 +615,9 @@ body:not(.playing) #tools [data-go='pause'] {
 }
 #skip {
   position: absolute;
-  top: max(4.4%, calc(env(safe-area-inset-top) + 17px));
+  top: max(4.4%, calc(var(--inset-top) + 17px));
   transform: translateY(-50%);
-  right: max(3%, env(safe-area-inset-right));
+  right: max(3%, var(--inset-right));
   border: 1px solid #ffffff66;
   background: #132848e8;
   color: white;
@@ -624,10 +630,10 @@ body:not(.playing) #tools [data-go='pause'] {
 }
 #skip svg {width:1em;height:1em}
 body.playing #tools {
-  top: 2.8vmin;
-  right: 2vmin;
+  top: max(2.8vmin, var(--inset-top));
+  right: max(2vmin, var(--inset-right));
 }
-#tools:has([data-go='camera']:not([hidden])) .round {
+body.playing #tools .round {
   min-width: 44px;
   min-height: 44px;
 }

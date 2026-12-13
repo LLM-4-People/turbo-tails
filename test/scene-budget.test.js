@@ -1,12 +1,42 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { parseModule, walk } from '../scripts/javascript.js'
+import { projectFiles } from '../scripts/project-files.js'
 import { renderTarget } from './render-target.js'
 import { cameraFor, rigs } from '../public/camera.js'
-import { express, junction } from '../public/branches.js'
+import { express, junction, rescueTicks } from '../public/branches.js'
 import { createGame } from '../public/game.js'
 import { circuits, maxRacers } from '../public/track.js'
-import { ink, stride } from '../public/stream.js'
+import { fallScale, ink, stride } from '../public/stream.js'
 import { family, translucentFamily } from '../public/shaders.js'
+
+test('camera-facing effects cannot replace scenery or racers with flat artwork', () => {
+  // Scan every emitter, including rare weather and items that a particular
+  // simulated race might miss. Use the same material routing as the GPU.
+  function effect(arg) {
+    if (arg?.type === 'ConditionalExpression') return effect(arg.consequent) && effect(arg.alternate)
+    if (arg?.type !== 'UnaryExpression' || arg.operator !== '-' || arg.argument.type !== 'Literal') return false
+    const material = -arg.argument.value
+    return material === -4 || family(material) === translucentFamily
+  }
+  const root = join(import.meta.dirname, '../public')
+  let emitters = 0
+  for (const file of projectFiles(root)) {
+    if (!file.endsWith('.js')) continue
+    const source = readFileSync(join(root, file), 'utf8')
+    if (!source.includes('billboard')) continue
+    walk(parseModule(file, source).ast, node => {
+      if (node.type !== 'CallExpression') return
+      const call = node.callee
+      if (call.name !== 'billboard' && call.property?.name !== 'billboard' && call.property?.value !== 'billboard') return
+      assert.ok(effect(node.arguments[6]), file + ' line ' + node.loc.start.line + ' needs a solid model or a particle material')
+      emitters++
+    })
+  }
+  assert.ok(emitters > 0)
+})
 
 test('crowded views on each course submit every surface and racer through the active passes', async t => {
   let now = 0, program = 0
@@ -227,4 +257,41 @@ test('successive glows retain independent cropped UVs and rotated corners in the
   gpu.frame(3840, 2160, w.track, 2)
   gpu.view(0, false, false, w, p, 1280, cameraFor(w.track, p))
   assert.deepEqual(seen, [2, 1, 0])
+})
+
+test('blended quads retain continuous opacity through a fall and a partial fade', async t => {
+  const point = [0, 0, 1], marker = [1234567, 0, 1, 1]
+  // A solid panel, two shared materials and a glow near the emission cutoff.
+  const samples = [[-1, 1], [-1, .64], [-4, 1], [-9, .00701]]
+  const vehicle = ({ quad }) => {
+    for (const [material, alpha] of samples)
+      quad(point, point, point, point, 0, material, marker, alpha)
+  }
+  const { gl, gpu, dispose } = await renderTarget({}, performance, vehicle)
+  t.after(dispose)
+  const w = createGame(516, { circuit: 0, racers: 1 }, [{}])
+  w.players.length = 1
+  const [p] = w.players
+  p.coastAlpha = .00401
+  const seen = []
+  gl.bufferSubData = (_, offset, data, start, count) => {
+    const v = new Float32Array(data.buffer)
+    for (let i = start; i < start + count; i += 4 * stride)
+      if (v[i + 4] === marker[0]) seen.push([data[i + 3] >> 24, v[i + 6]])
+  }
+  for (const rescue of [0, rescueTicks]) {
+    p.rescue = rescue
+    seen.length = 0
+    gpu.frame(3840, 2160, w.track, 2)
+    gpu.view(0, false, false, w, p, 1280, cameraFor(w.track, p))
+    // Only the solid panel can request screen-door coverage. The falling
+    // flag lies beyond the vertex shader's threshold even on the faint glow.
+    const expected = [samples[0], ...samples.slice(1).reverse()].map(([material, alpha], index) => {
+      const scale = (rescue ? fallScale : 1) * (index ? 1 : -1)
+      const raw = Math.fround(alpha * p.coastAlpha * scale)
+      if (rescue) assert.ok(Math.abs(raw) > 256)
+      return [material, raw]
+    })
+    assert.deepEqual(seen, expected)
+  }
 })

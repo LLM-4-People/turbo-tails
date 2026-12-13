@@ -5,7 +5,7 @@ import { cameraFor, cameraNames, chaseFrame, raceHorizon } from '../public/camer
 import { chaseMotion, stabilizeChase } from '../public/channels.js'
 import { archFloor, labelVisibility } from '../public/environment.js'
 import { createGame } from '../public/game.js'
-import { cueWidth, eventWidth, hudLayout, inventoryScale } from '../public/hud-layout.js'
+import { createHudLayout, cueWidth, eventWidth, hudLayout, inventoryScale } from '../public/hud-layout.js'
 import { hz } from '../public/track.js'
 import { visualDefaults } from '../public/visual-options.js'
 
@@ -180,4 +180,87 @@ test('the overhead map clears the camera or pause button only on the affected se
     else assert.equal(q.mapTop, base.mapTop)
     assert.deepEqual(layout(0, toolsBottom), layout(0))
   }
+})
+
+test('each HUD uses only its own screen edges and avoids the toolbar and pedals', () => {
+  const session = new AbortController()
+  for (const [w, h, insets, seats] of [
+    [390, 844, [59, 0, 34, 0], [[0, 59, 390, 810], [0, 59, 390, 422], [0, 0, 390, 388]]],
+    [844, 390, [0, 59, 21, 59], [[59, 0, 785, 369], [59, 0, 422, 369], [0, 0, 363, 369]]],
+  ]) {
+    const [top, right, bottom, left] = insets
+    const pad = Math.max(10, right)
+    const bar = Math.max(10, top) + 44
+    const panel = { getBoundingClientRect: () => ({ top: h - bottom - 50 }) }
+    const window = {
+      innerWidth: w, innerHeight: h,
+      getComputedStyle: () => ({
+        getPropertyValue: key => ({ top, right, bottom, left })[key.slice(8)] + 'px',
+      }),
+      document: {
+        getElementById: () => panel,
+        querySelector: selector => ({
+          getBoundingClientRect: () => ({
+            width: 44, left: w - pad - (selector.includes('camera') ? 95 : 44), bottom: bar,
+          }),
+        }),
+      },
+    }
+    const layout = createHudLayout(window, session.signal)
+    for (const [slot, [x, y, end, floor]] of seats.entries()) {
+      const height = slot && h > w ? h / 2 : h
+      const width = slot && h < w ? w / 2 : w
+      const toolbar = !slot || slot === (h > w ? 1 : 2)
+      const unit = height / 720
+      for (const hudScale of [80, 100, 125]) {
+        const q = layout(width / unit, slot, !slot, { hudScale, mapScale: 140 })
+        const scale = q.scale * unit
+        assert.ok(Math.abs(q.x * unit - x) < 1e-6 && Math.abs(q.y * unit - y) < 1e-6)
+        assert.ok(Math.abs(x + q.W * scale - end) < 1e-6 && Math.abs(y + q.H * scale - floor) < 1e-6)
+        const clock = toolbar ? width - pad - (slot ? 44 : 95) : end
+        assert.ok(Math.abs(x + (q.edge + 20) * scale - clock) < 1e-6)
+        if (q.overhead && x + (q.mapX + q.mapWidth) * scale > clock) assert.ok(y + q.mapTop * scale > bar)
+        assert.ok(Math.abs(y + (q.bottom + 18) * scale - floor + (slot ? 0 : 50)) < 1e-6)
+      }
+    }
+  }
+  session.abort()
+})
+
+test('HUD geometry stays cached through frames and refreshes on a half turn or preference change', () => {
+  const session = new AbortController()
+  const orientation = new EventTarget(), visualViewport = new EventTarget()
+  let edge = '', reads = 0
+  const window = {
+    innerWidth: 1280, innerHeight: 720,
+    screen: { orientation }, visualViewport,
+    getComputedStyle() {
+      reads++
+      return { getPropertyValue: key => key === edge ? '40px' : '0px' }
+    },
+    document: {
+      querySelector: () => ({ getBoundingClientRect: () => ({ width: 44, left: 1224, bottom: 56 }) }),
+    },
+  }
+  const settings = {}
+  const layout = createHudLayout(window, session.signal)
+  const seat = slot => layout(640, slot, false, settings)
+  const one = seat(1), two = seat(2)
+  assert.deepEqual(two, { ...hudLayout(640, 720, 56, 0, settings, false, 56), x: 0, y: 0 })
+  assert.equal(seat(1), one)
+  assert.equal(seat(2), two)
+  assert.equal(reads, 1)
+  edge = '--inset-left'
+  orientation.dispatchEvent(new Event('change'))
+  assert.equal(seat(1).x, 40)
+  assert.deepEqual(seat(2), two)
+  edge = '--inset-right'
+  visualViewport.dispatchEvent(new Event('resize'))
+  assert.deepEqual(seat(1), one)
+  assert.equal(reads, 3)
+  settings.minimap = false
+  assert.equal(seat(1).mapWidth, 0)
+  settings.hudScale = 80
+  assert.ok(seat(1).scale < one.scale)
+  session.abort()
 })

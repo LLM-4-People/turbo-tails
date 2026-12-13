@@ -105,3 +105,29 @@ test('pixel-centre bounds and wide scanlines match oriented edges through clippi
     }
   }
 })
+
+test('a patch with four depths keeps perspective-correct colors across its diagonal', () => {
+  const span = 32, size = span + 1
+  const screen = target(size, size)
+  const mesh = sculpt(0, 2, [({ patch }) => {
+    // Project a square whose red, green, white and blue corners sit at depths 1, 2, 4 and 8.
+    const colors = [0xff0000, 0x00ff00, 0xffffff, 0x0000ff]
+    patch('body', 'light', (u, v) => colors[u + 2 * v], 1, 1, (u, v) => {
+      const d = 2 ** (u + 2 * v)
+      return [(u - .5) * span * d, (.5 - v) * span * d, 1 - d]
+    })
+  }])
+  screen.draw(mesh, studioFrame(0, 0, 1), [2 / size, 2 / size, 0, 0])
+  const expected = new Uint8ClampedArray(screen.frame.data.length)
+  for (let y = 0; y <= span; y++) for (let x = 0; x <= span; x++) {
+    const red = span - Math.max(x, y), blue = Math.min(x, y) / 8
+    const green = Math.max(0, x - y) / 2, white = Math.max(0, y - x) / 4
+    const weight = red + green + white + blue
+    const k = y * size + x
+    assert.equal(screen.depth[k], weight / span)
+    expected.set([
+      (red + white) * 255 / weight, (green + white) * 255 / weight, (blue + white) * 255 / weight, 255,
+    ], k * 4)
+  }
+  assert.deepEqual(screen.frame.data, expected)
+})

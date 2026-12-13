@@ -1,11 +1,12 @@
 import { sides, tau } from './math.js'
+import { instance } from './instance.js'
 import * as words from './dictionary.js'
 import { decimal, suffix, tr } from './i18n.js'
 import { touchKeys } from './controls.js'
 import { createChaseView } from './orbit.js'
 import { cameraFor, cameraNames, raceView } from './camera.js'
 import { createSoftware } from './software.js'
-import { cueWidth, eventWidth, hudLayout, inventoryHeight, inventoryScale, inventoryWidth } from './hud-layout.js'
+import { createHudLayout, cueWidth, eventWidth, inventoryHeight, inventoryScale, inventoryWidth } from './hud-layout.js'
 import { visualDefaults } from './visual-options.js'
 import { itemTile } from './bonus.js'
 import { bottleIcon } from './bottle.js'
@@ -72,6 +73,11 @@ function label(c, str, x, y, size, color = 'white', align = 'center', stroke = 0
   if (stroke) {
     c.strokeStyle = ink
     c.lineJoin = 'round'
+  }
+  paintText(c, str, x, y, color, stroke, maxWidth)
+}
+function paintText(c, str, x, y, color, stroke, maxWidth) {
+  if (stroke) {
     c.lineWidth = stroke
     if (maxWidth) c.strokeText(str, x, y, maxWidth)
     else c.strokeText(str, x, y)
@@ -180,6 +186,8 @@ function stripe(c, x, y, width, h, color) {
   const d = h * 0.23
   poly(c, color, x + d, y, x + width + d, y, x + width, y + h, x, y + h)
 }
+const plateShades = Symbol('HUD plate gradients')
+const shades = () => []
 function plate(c, x, y, width, h, color = ice) {
   c.save()
   c.translate(x + h * 0.23, y)
@@ -191,7 +199,10 @@ function plate(c, x, y, width, h, color = ice) {
   c.beginPath()
   c.roundRect(0, 0, width, h, 6)
   c.clip()
-  rect(c, gradient(c, 0, h, '#345781f4', '#122949ee', '#08152ff5'), 0, 0, width, h)
+  // Plates share fixed heights. Keep the gradient in local coordinates
+  // so each seat can apply its own translation and HUD scale.
+  const fills = instance(c, plateShades, shades)
+  rect(c, fills[h] ??= gradient(c, 0, h, '#345781f4', '#122949ee', '#08152ff5'), 0, 0, width, h)
   rect(c, '#ffffffb5', 0, 0, width, 1.5)
   rect(c, color, 0, h - 3, width, 3)
   c.restore()
@@ -232,8 +243,8 @@ function enamel(c, text, x, y, size, color = yellow, shade = '#fd8c0c', maxWidth
   const depth = size * 0.052
   const face = gradient(c, y - size * 0.39, size * 0.64, 'white', color, color, shade)
   label(c, text, x, y, size, ink, 'center', size * 0.105, true, maxWidth)
-  label(c, text, x, y + depth, size, shade, 'center', size * 0.115, true, maxWidth)
-  label(c, text, x, y, size, face, 'center', 0, true, maxWidth)
+  paintText(c, text, x, y + depth, shade, size * 0.115, maxWidth)
+  paintText(c, text, x, y, face, 0, maxWidth)
 }
 function pulseAt(t, duration) {
   return t > 0 && t < duration ? Math.sin((Math.PI * t) / duration) : 0
@@ -535,30 +546,32 @@ export function createGraphics({
   // Only one badge per starting slot. A takeover can change a seat from
   // human to computer mid-lap, even when the displayed name stays the same.
   const plates = []
-  function racerPlate(driver) {
-    const key = driverLabel(driver)
+  const plateFont = '800 19px Outfit, sans-serif', plateHeight = 30
+  function racerPlate(driver, key) {
     const prev = plates[driver.id]
     if (prev?.name === driver.name && prev.key === key) return prev
-    const hue = driver.bot ? silver : ice
     // Measure in the same typeface used for painting, including wide names.
     const ctx = surface(1, 1)
-    const font = '800 19px Outfit, sans-serif'
-    ctx.font = font
+    ctx.font = plateFont
     const width = Math.ceil(Math.min(124, ctx.measureText(driver.name).width)) + 59
-    const height = 30
+    return (plates[driver.id] = { key, name: driver.name, width, ctx })
+  }
+  // A crowded pack can spend many frames showing just the badge.
+  // Grow its measuring surface only when a name actually fades in.
+  function paintName({ ctx, name, key, width }, hue) {
     ctx.canvas.width = width * 3
-    ctx.canvas.height = height * 3
+    ctx.canvas.height = plateHeight * 3
     ctx.scale(3, 3)
     ctx.beginPath()
-    ctx.roundRect(1, 1, width - 2, height - 2, 11)
+    ctx.roundRect(1, 1, width - 2, plateHeight - 2, 11)
     ctx.fillStyle = '#061430ee'
     ctx.fill()
     driverBadge(ctx, 23, 15, key, hue)
-    ctx.font = font
+    ctx.font = plateFont
     ctx.textAlign = 'left'
     ctx.fillStyle = 'white'
-    ctx.fillText(driver.name, 47, 15, width - 58)
-    return (plates[driver.id] = { key, name: driver.name, hue, image: ctx.canvas, width, height })
+    ctx.fillText(name, 47, 15, width - 58)
+    return ctx.canvas
   }
 
   // Both renderers submit labels back to front. Give the nearest racer
@@ -572,26 +585,27 @@ export function createGraphics({
       const plate = names[i]
       const { driver, x, y, k, alpha = 1 } = plate
       if (alpha <= 0 || x < 12 || x > width - 12 || y < 40 || y > 642 || k <= 0) continue
-      const tag = racerPlate(driver)
       const scale = Math.max(minScale, Math.min(k / 30, 1.04))
-      const r = (plate.r = tag.height * scale / 2)
-      const half = (tag.width * scale) / 2
+      const r = (plate.r = plateHeight * scale / 2)
       let room = Math.min(x, width - x) - 2
       for (let j = i + 1; j < names.length; j++) {
         const other = names[j]
         if (other.half && Math.abs(y - r - other.y + other.r) < r + other.r + 2)
           room = Math.min(room, Math.abs(x - other.x) - other.half - 3)
       }
-      const compact = (tag.key.length > 2 ? 22 : 18) * scale
+      const key = driverLabel(driver)
+      const compact = (key.length > 2 ? 22 : 18) * scale
       if (room <= compact) continue
+      const hue = driver.bot ? silver : ice
+      const tag = badgesOnly ? null : racerPlate(driver, key)
+      const half = tag ? (tag.width * scale) / 2 : compact
       // As the gap closes, let the badge glide to the center of its
       // shrinking space instead of snapping from one edge to the other.
       const full = badgesOnly ? 0 : clamp((room - half) / 9, 0, 1)
       plate.half = half
-      mark(x - half - 4, y - 2 * r - 6, 2 * half + 8, 2 * r + 10)
       if (full) {
         c.globalAlpha = alpha * full
-        c.drawImage(tag.image, x - half, y - 2 * r - 2, 2 * half, 2 * r)
+        c.drawImage(tag.image ??= paintName(tag, hue), x - half, y - 2 * r - 2, 2 * half, 2 * r)
       }
       if (full < 1) {
         // Keep the small plate aligned with the full badge until its name
@@ -603,9 +617,10 @@ export function createGraphics({
         c.save()
         c.translate(x - travel, y - r - 2)
         c.scale(scale, scale)
-        driverBadge(c, 0, 0, tag.key, tag.hue)
+        driverBadge(c, 0, 0, key, hue)
         c.restore()
       }
+      mark(x - plate.half - 4, y - 2 * r - 6, 2 * plate.half + 8, 2 * r + 10)
     }
     c.restore()
   }
@@ -770,6 +785,7 @@ export function createGraphics({
     }
     c.restore()
   }
+  let boostArc, cruiseArc
   function gaugeDial(c, w, p, speed, color, energy) {
     const begin = Math.PI * 0.77,
       sweep = Math.PI * 1.46
@@ -800,7 +816,9 @@ export function createGraphics({
       begin,
       angle,
       9,
-      gradient(c, -65, 120, p.boost ? 'white' : '#fff041', p.boost ? ice : '#ff9611')
+      p.boost
+        ? boostArc ??= gradient(c, -65, 120, 'white', ice)
+        : cruiseArc ??= gradient(c, -65, 120, '#fff041', '#ff9611')
     )
     if (energy) {
       arc(c, 80, begin, begin + sweep, 6, '#09164f88')
@@ -916,28 +934,7 @@ export function createGraphics({
     prizeDisc(c, p.item, stack ? -126 : -66, stack ? -126 : -65, 54, pulseAt(tick - p.activeSince, 26))
     c.restore()
   }
-  // DOM controls are in CSS pixels. Reserve them only in their own viewport.
-  let margins
-  function insets(touch, lesson) {
-    const panel = touch && document.getElementById('touch')
-    const visible = panel && !panel.hidden
-    const camera = visible && !lesson
-    if (!margins || margins.w !== window.innerWidth || margins.h !== window.innerHeight ||
-        margins.visible !== visible || margins.camera !== camera) {
-      const tools = document.querySelector(camera ? '#tools [data-go=camera]' : '[data-go=pause]').getBoundingClientRect()
-      margins = {
-        w: window.innerWidth,
-        h: window.innerHeight,
-        visible,
-        camera,
-        right: tools.width ? window.innerWidth - tools.left : 0,
-        toolsBottom: tools.bottom,
-        bottom: visible ? window.innerHeight - panel.getBoundingClientRect().top : 0,
-      }
-    }
-    return margins
-  }
-
+  const hudLayout = createHudLayout(window, signal)
   const changes = new WeakMap()
   const pens = { ink, silver, yellow, ice, label, plate, gradient, stripe, oval, glint, raceLabel }
   function hud(c, w, p, width, slot, touch, settings, pad, local, camera, order) {
@@ -962,13 +959,15 @@ export function createGraphics({
     const pulse = pulseAt(tick - prev.pass, 20)
     const since = Math.max(0, tick - prev.line)
     const lapPulse = pulseAt(since, 30)
-    const horizontal = slot && window.innerWidth < window.innerHeight
-    const cssHeight = window.innerHeight / (horizontal ? 2 : 1)
-    const area = insets(touch, w.lesson)
-    const right = !slot || slot === (horizontal ? 1 : 2) ? area.right : 0
-    const layout = hudLayout(width, cssHeight, right, area.bottom, settings, w.lesson, area.toolsBottom)
-    const { scale, W, H, edge, bottom, narrow, overhead, mapX, mapTop, mapWidth, belt } = layout
+    const layout = hudLayout(width, slot, touch, settings, w.lesson)
+    const { x, y, scale, W, H, edge, bottom, narrow, overhead, mapX, mapTop, mapWidth, belt } = layout
     c.save()
+    if (x || y) {
+      c.translate(x, y)
+      // Dirty rectangles use device pixels in the same translated frame.
+      left += x * unit
+      top += y * unit
+    }
     c.scale(scale, scale)
     const header = overhead && tick > 42 ? mapTop + mapWidth / 2 + 42 : narrow ? 150 : 49
     const view = tick < prev.viewUntil && cameraNames[camera]

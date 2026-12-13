@@ -1,6 +1,6 @@
 import { unitRing, vectorAt } from './mesh.js'
 import { smooth } from './math.js'
-import { obstruction, orbitCoverage } from './environment.js'
+import { obstruction, orbitCoverage, visibleModel } from './environment.js'
 
 // A closed, lacquered collar. Radius offset and depth are in metres.
 // The two narrow inlays straddle the nominal target on both faces.
@@ -29,6 +29,12 @@ function hoopCoverage(world, [x, y, z], [a, bank, b], height) {
 
 export function hoop(draw, center, across, height, options) {
   const { world } = options
+  if (world?.orbit) {
+    // Include the luminous collar and the contact bevel on either face.
+    const ring = Math.max(1 + halo[3], 1 + .35 / height)
+    const reach = Math.max(Math.abs(across[0]), Math.abs(across[2])) * ring + .17
+    if (!visibleModel(world, center, reach)) return
+  }
   if (!world?.pilot) return collar(draw, center, across, height, options)
   world.groupCoverage = hoopCoverage(world, center, across, height)
   try {

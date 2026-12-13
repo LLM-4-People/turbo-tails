@@ -11,7 +11,7 @@ import { expansionMaterial } from './expansion.js'
 import { monumentMaterial } from './monuments.js'
 import { lighting, artSampling, clipDepth } from './lighting.js'
 // Positive Z points away from the lens. The sky and road share the same lens.
-export const vertex = `#version 300 es
+const surfaceVertex = pearls => `#version 300 es
 // @glsl
 ${surfaceInputs}
 uniform vec4 lens;
@@ -23,12 +23,19 @@ flat out int material;
 void main(){
   view=point;
   readSurface(material,uv,paint);
-  normal=axis;
+  normal=axis;${pearls ? `
+  // Cool light through the crown, violet towards the edge. Interpolate
+  // the tint under the existing lacquer reflection and specular strip.
+  if(material==-5 && uv.x<0.){
+    float edge=1.+dot(axis,normalize(point));
+    paint.rgb*=vec3(1.14,1.38,1.76)+axis.y*vec3(-.28,.19,-.22)+edge*vec3(.95,.1,.26);
+  }` : ''}
   float z=point.z;
   vec2 screen=vec2(point.x-lens.w*point.y, point.y+lens.w*point.x);
   gl_Position=vec4(screen*lens.xy+vec2(0.,lens.z*z),${clipDepth('z')},z);
 // @endglsl
 }`
+export const vertex = surfaceVertex(false)
 
 // One bit per program that can shade a material. Shared effects allow
 // adjacent geometry to stay in order without switching for each quad.
@@ -61,7 +68,8 @@ export function family(m) {
   return m>=0 ? ground : masks[-m]
 }
 export const panoramaOverlap = .068
-export const materials = [ground,layers,sky,voyage,scenery,objects].map(type => [vertex,program(type)])
+export const materials = [ground,layers,sky,voyage,scenery,objects].map(type =>
+  [type === objects ? surfaceVertex(true) : vertex,program(type)])
 function program(type) {
   // A ground draw mixes pavement, architecture and sprites. Its flat
   // material selects exactly one of these blocks per primitive.
@@ -140,6 +148,26 @@ void main(){
 }
 // @endglsl
 `
+  // Only opaque geometry can request screen-door coverage. Blended
+  // quads carry direct opacity, including the decoded rescue fade.
+  const opaque = code => type === layers ? '' : code
+  const cutoff = 'if(c.a<.008)discard;'
+  const night = 'bool night=circuit==2||course==11;'
+  const radial = `    vec2 v=uv*2.-1.;
+    float r=dot(v,v);
+    if(r>1.) discard;
+    if(m==-4) c.a*=1.-smoothstep(.18,1.,r);
+${type === layers ? `    else if(m==-9) c.a*=sq(1.-sqrt(r));
+    else c.a*=.045+.42*r*r*r+.45*smoothstep(.95,.99,r);` : ''}`
+  const tint = `  if(m==-1) {
+    c.rgb=mix(c.rgb,haze,.057)*(.78+.17*smoothstep(-4.,1.,view.y));
+    c.rgb+=sun*.06*smoothstep(-3.,0.,view.y);
+  }`
+  const shade = `    float lit=sunlight(${opaque('m==-10?view+lightDir*.29:')}view);
+    vec3 shadeTone=night?vec3(.59,.63,.86):circuit==1?vec3(.49,.51,.71):vec3(.55,.68,.85);
+    float strength=${opaque('m>=0||m==-11||m<=-31?1.:')}.57;
+    c.rgb*=mix(vec3(1.),shadeTone,(1.-lit)*strength);
+    if(!night)c.rgb+=lit*sun*.063*smoothstep(.35,.95,c.g);`
   return `${header}
 // @glsl
 ${diveFog}
@@ -430,7 +458,7 @@ vec3 lacquer(vec3 base,int m){
   return gloss*coat+emission;
 }` : ''}
 void main(){
-  vec4 c=coverage(paint);
+  vec4 c=${type === layers ? 'paint' : 'coverage(paint)'};
   int m=material;
   vec2 coursePos=uv;
   float z=view.z;
@@ -441,13 +469,7 @@ ${type === voyage ? `  if (m==-61) {pixel=upperAir(c); return;}
     pixel=c;
     return;
   }` : ''}
-${type & layers ? `  if (m==-60 || m==-62) {pixel=cloudSurface(c,m);return;}
-  if (m==-66 || m==-67) {
-    c=surfLayer(m,c);
-    if(m!=-67)c.rgb=diveLight(c.rgb);
-    pixel=c;
-    return;
-  }` : ''}
+
 ${type === scenery ? `  if (m==-27 || m==-26) { c.rgb=tunnelSurface(m,c.rgb); pixel=c; return; }
   if(m==-47)c.rgb=outcrop(c.rgb);` : ''}
 ${type & ground ? `  if(m==12){c=snowRun(c);
@@ -524,20 +546,11 @@ ${type & ground ? `  if(m==12){c=snowRun(c);
 ${type & objects ? `  if(m==-28 || m==-14 || m==-5 || m==-6){
     c.rgb=lacquer(c.rgb,m);
   }` : ''}
-${type & layers ? `  if(m==-21){
-    c=funnel(uv,c.a);
-  }else if(m==-22){
-    c=ribbon(uv,c);
-  }else if(m==-17 || m==-18){
-    if(m==-17 && dot(2.*uv-1.,2.*uv-1.)>=.95)discard;
-    c=vapor(c,uv,m==-18);
-  }` : ''}
+
 ${type & architecture ? `  ${match}(m<=-41&&m>=-46){c.rgb=formation(m,c.rgb);
   }else if(m<=-31 && m>=-35){c.rgb=landmark(m,c.rgb);
   }` : ''}
-${type & layers ? `  if(m==-19){
-    c.a*=exp(-6.*sq(uv.x-.5))*(1.-smoothstep(.04,1.,uv.y));
-  }` : ''}
+
 ${type & solid ? `  ${match}(m==-10${type & surface?' || m==-2':''}${grid?' || m==-7':''}){
     c*=sprite(${type & surface?'m':'-10'},uv);
     if(c.a<.035) discard;
@@ -562,38 +575,58 @@ ${type & surface ? `    else{
     }` : ''}
   }` : ''}
 
-${type & layers ? `  if(m==-8&&uv.y<0.){
-    float d=sq(uv.x);
-    float rim=1.-smoothstep(.014,.065,d);
-    float glow=smoothstep(.69,.99,abs(dot(normalize(normal),vec3(-.61,.77,-.18))));
-    c.rgb=mix(vec3(.04,.31,.76),c.rgb,rim);
-    c.rgb+=vec3(.62,.35,.14)*glow*(1.-smoothstep(.06,.16,d));
-    c.a*=.041+.61*rim+(.36+.26*glow)*(1.-smoothstep(.06,.26,d));
-  }else` : ''}
-${type & basic ? `  ${match}(m==-4${type & layers ? ' || m==-9 || m==-8' : ''}){
-    vec2 v=uv*2.-1.;
-    float r=dot(v,v);
-    if(r>1.) discard;
-    if(m==-4) c.a*=1.-smoothstep(.18,1.,r);
-${type & layers ? `    if(m==-9) c.a*=sq(1.-sqrt(r));
-    if(m==-8) c.a*=.045+.42*r*r*r+.45*smoothstep(.95,.99,r);` : ''}
+
+${type & solid ? `  ${match}(m==-4){
+${radial}
   }` : ''}
 ${type & surface ? `  ${match}(m==-16) {
     float key=saturate(dot(normalize(normal),lightDir));
     c.rgb*=vec3(.54,.55,.64)+sun*(.65*key+.18)+.26*(tile(0,uv*6.).g-.42);
   }` : ''}
-  if(c.a<.008)discard;
-  bool night=circuit==2||course==11;
-  if(m==-1) {
-    c.rgb=mix(c.rgb,haze,.057)*(.78+.17*smoothstep(-4.,1.,view.y));
-    c.rgb+=sun*.06*smoothstep(-3.,0.,view.y);
-  }
+${type === layers ? `  ${night}
+  // Shadows, glows and shields share the fog and tunnel lighting below,
+  // but skip the particle materials and the shadow-map lookup.
+  if(m==-4 || m==-9 || m==-8){
+    if(m==-8&&uv.y<0.){
+      float d=sq(uv.x);
+      float rim=1.-smoothstep(.014,.065,d);
+      float glow=smoothstep(.69,.99,abs(dot(normalize(normal),vec3(-.61,.77,-.18))));
+      c.rgb=mix(vec3(.04,.31,.76),c.rgb,rim);
+      c.rgb+=vec3(.62,.35,.14)*glow*(1.-smoothstep(.06,.16,d));
+      c.a*=.041+.61*rim+(.36+.26*glow)*(1.-smoothstep(.06,.26,d));
+    }else{
+${radial}
+    }
+    ${cutoff}
+  }else{
+    if(m==-17 || m==-18){
+      if(m==-17 && dot(2.*uv-1.,2.*uv-1.)>=.95)discard;
+      c=vapor(c,uv,m==-18);
+    }else{
+      if (m==-60 || m==-62) {pixel=cloudSurface(c,m);return;}
+      if (m==-66 || m==-67) {
+        c=surfLayer(m,c);
+        if(m!=-67)c.rgb=diveLight(c.rgb);
+        pixel=c;
+        return;
+      }
+      if(m==-21){
+        c=funnel(uv,c.a);
+      }else if(m==-22){
+        c=ribbon(uv,c);
+      }
+      if(m==-19){
+        c.a*=exp(-6.*sq(uv.x-.5))*(1.-smoothstep(.04,1.,uv.y));
+      }
+    }
+    ${cutoff}
+${tint}
+${shade}
+  }` : `  ${cutoff}
+  ${night}
+${tint}
   if(m>=0 || (m!=-4 && m!=-9 && m!=-8)){
-    float lit=sunlight(m==-10?view+lightDir*.29:view);
-    vec3 shadeTone=night?vec3(.59,.63,.86):circuit==1?vec3(.49,.51,.71):vec3(.55,.68,.85);
-    float strength=m>=0||m==-11||m<=-31?1.:.57;
-    c.rgb*=mix(vec3(1.),shadeTone,(1.-lit)*strength);
-    if(!night)c.rgb+=lit*sun*.063*smoothstep(.35,.95,c.g);
+${shade}
   }
   if(course>=6 && (m==-10 || m==-16 || (m<=-31 && m>=-46))){
     if(course==11){
@@ -601,15 +634,15 @@ ${type & surface ? `  ${match}(m==-16) {
       c.rgb*=mix(flora,vec3(.93,.82,1.14),bloom);
       c.rgb+=vec3(.15,.06,.22)*bloom;
     }else c.rgb*=flora;
-  }
-  float mist=1.-exp(-(m==-47?.000013:.000029)*sq(max(0.,z-6.)));
+  }`}
+  float mist=1.-exp(-(${opaque('m==-47?.000013:')}.000029)*sq(max(0.,z-6.)));
   vec3 air=haze+sun*(night?.06:.19)*exp(-7.*sq(view.x/z-lightDir.x));
   c.rgb=mix(c.rgb,air,mist*.93);
   c.rgb=mix(c.rgb,haze,(night?.04:.033)*smoothstep(4.,32.,z));
   ${airWeather}
 ${type & basic ? `  // The shell is already lit by its own guide lights. Shade pavement in
   // road coordinates. This keeps the lamps glued to the vehicle in turns.
-  if(passage.w>0. && m>-31 && m!=-10){
+  if(passage.w>0.${opaque(' && m>-31 && m!=-10')}){
     bool road=${type===ground?'m>=0 || m==-11':'false'};
     float at=road?coursePos.y:passage.z+dot(view.xz,trackForward.xy);
     float roof=roofAt(at);
@@ -633,7 +666,7 @@ ${type & basic ? `  // The shell is already lit by its own guide lights. Shade p
         light+=vec3(.28,.31,.38)*close;
         float flare=smoothstep(.58,.95,max(c.r,c.b));
         if(m==-9||m==-8) light+=.75;
-        if(m==-2||m==-7||m==-5||m==-1)
+        if(${opaque('m==-2||m==-7||m==-5||')}m==-1)
           light+=vec3(.55,.39,.32)*flare;
       }
       c.rgb*=mix(vec3(1.),light,roof);

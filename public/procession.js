@@ -1,13 +1,7 @@
+import { visibleModel } from './environment.js'
 import { mod, sides } from './math.js'
 import { pageant, railOffset, stackTop, wheelRadius } from './pageant.js'
 import { reserved } from './exposure.js'
-
-// Reject a whole moving model only when its full extent and its shadow
-// have left the view. The model itself never rotates to face the viewer.
-function visible(world, point, size) {
-  const far = point[2] + size
-  return far > .27 && Math.abs(point[0]) < far * (world.sideLimit ?? Infinity) + size + 6
-}
 
 // Sample the travel vector in the same curved, banked coordinates as
 // the deck. A ship can keep a level keel while a train follows the grade.
@@ -21,7 +15,7 @@ function heading(from, to, pitch) {
 const compact = (world, point, size) => world.compact || point[2] > size * 14
 
 export function travel(quad, world, kind, point, ahead, size, t, pitch, roll = 0, alpha = 1) {
-  if (!visible(world, point, size)) return
+  if (!visibleModel(world, point, size)) return
   const frame = heading(point, ahead, pitch)
   pageant(quad, kind, point, size, frame.yaw, frame.pitch, roll, t, alpha, compact(world, point, size))
 }
@@ -48,7 +42,7 @@ export function skyParade(quad, world, w, turn, t, alpha) {
     const y = height - 14.6 * i - amplitude * Math.sin(beat)
     const pos = [radius * Math.sin(angle), y - world.eye, world.radius + radius * Math.cos(angle)]
     const size = id === 0 ? 23 : id === 1 ? 20 : 10 + 3.65 * i
-    if (!visible(world, pos, size)) continue
+    if (!visibleModel(world, pos, size)) continue
     const yaw = id ? Math.atan2(drift, radius) - angle + (speed < 0 ? Math.PI : 0) : view + .26 * Math.sin(t * .009)
     const pitch = id ? Math.atan2(-amplitude * frequency * Math.cos(beat),
       Math.abs(speed) * Math.hypot(radius, drift) / 634) : .03 * Math.sin(beat)
@@ -62,7 +56,7 @@ export const halfGauge = railOffset * engineLength
 // Run the crank by distance, and release smoke from the actual stack
 // even on the rising desert shelf or while crossing the wooden bridge.
 export function locomotive(draw, world, position, ahead, distance, t, behind = position) {
-  if (!visible(world, position, engineLength)) return
+  if (!visibleModel(world, position, engineLength)) return
   const { yaw, pitch } = heading(behind, ahead)
   pageant(draw.quad, 3, position, engineLength, yaw, pitch, 0, distance / (engineLength * wheelRadius), 1,
     compact(world, position, engineLength))

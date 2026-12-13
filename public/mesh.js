@@ -26,6 +26,26 @@ export function vectorAt(vectors, index) {
   return vectors[index] ??= [0, 0, 0]
 }
 
+// Only light, weather and spray face the camera. Both renderers copy
+// these four points before the next effect can reuse them.
+function particleCorner(p, x, y, z) {
+  p[0] = x
+  p[1] = y
+  p[2] = z
+}
+
+export function particlePlane(points, pos, width, height, angle) {
+  const x = pos[0], y = pos[1], z = pos[2]
+  const s = Math.sin(angle), c = Math.cos(angle)
+  const w = width * .5, h = height * .5
+  const wx = w * c, wy = w * s, dx = h * s, dy = h * c
+  const left = x - wx, right = x + wx, low = y - wy, high = y + wy
+  particleCorner(points[0], left - dx, low + dy, z)
+  particleCorner(points[1], right - dx, high + dy, z)
+  particleCorner(points[2], right + dx, high - dy, z)
+  particleCorner(points[3], left + dx, low - dy, z)
+}
+
 // Cross the two diagonals for an area-weighted normal. Passing the
 // components to the consumer avoids allocating a vector per drawn face.
 export function faceAxis(a, b, u, v, apply, extra) {

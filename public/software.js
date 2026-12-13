@@ -9,7 +9,7 @@ import { terrainKind, clamp } from './track.js'
 import { bodyFrame, joints, seatFrame } from './joints.js'
 import { resizeCanvas } from './programs.js'
 import { covered } from './raster.js'
-import { faceAxis } from './mesh.js'
+import { faceAxis, particlePlane } from './mesh.js'
 import { skyParade } from './procession.js'
 
 const { size: atlasSize, roadsideX, iconRow, roadside } = atlasLayout
@@ -603,17 +603,9 @@ function softwareScene(buffer, w, p, viewport, horizon, world, art, t, air, came
     }
     for (let j = 2; j < n; j++) triangle(points[0], points[j - 1], points[j])
   }
-  function billboard([x, y, z], w, h, uv, color, f, m = -2, angle = 0) {
-    if (z < near) return
-    const s = Math.sin(angle),
-      co = Math.cos(angle)
-    for (let j = 0; j < 4; j++) {
-      const u = (j === 0 || j === 3 ? -0.5 : 0.5) * w,
-        v = (j < 2 ? 0.5 : -0.5) * h
-      bill[j][0] = x + u * co - v * s
-      bill[j][1] = y + u * s + v * co
-      bill[j][2] = z
-    }
+  function billboard(pos, w, h, uv, color, f, m, angle = 0) {
+    if (pos[2] < near) return
+    particlePlane(bill, pos, w, h, angle)
     quad(bill[0], bill[1], bill[2], bill[3], color, m, uv, f)
   }
   function driver(body, r, time, pose) {

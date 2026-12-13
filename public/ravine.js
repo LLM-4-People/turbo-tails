@@ -1,6 +1,6 @@
 import { sceneryModel } from './scenery-model.js'
 import { rampHeight, rampLength } from './gaps.js'
-import { outerShore, shorelinePoint } from './environment.js'
+import { bankLevel, bankLip, outerShore, shorelinePoint } from './environment.js'
 import { mod, sides, smooth, tau } from './math.js'
 import { travel } from './procession.js'
 import { boulder } from './pickups.js'
@@ -111,15 +111,17 @@ function ramp(draw, world, z, t, gap) {
       const u = world.layout.width(d, s)
       const v = u + section.taper
       const drop = (1 + (d - gap.start) / rampLength) ** 2
+      const crest = world.layout.height(d, s, u)
+      const lip = bankLip(u, section.taper, (crest - bankLevel(world.layout, d)) * (1 - drop))
       const point = (x) => {
         const q =
           x <= u
-            ? at(d, s * x, world.layout.height(d, s, x))
+            ? at(d, s * x, x === u ? crest : world.layout.height(d, s, x))
             : shorelinePoint(at, world.sea, section, d, s * x)
         q[1] += (at(d, s * x, -18)[1] - q[1]) * drop
         return q
       }
-      return [9, u, v, outerShore].map((x) => [x * s, point(x)])
+      return [9, u, v, outerShore].map((x) => [(x === u ? lip : x) * s, point(x)])
     }
     const a = shore(z),
       b = shore(z + 3)

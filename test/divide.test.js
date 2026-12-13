@@ -200,10 +200,17 @@ test('the girder, valley floor and rising bank meet closed abutments on both rou
   const world = { layout: environment(track, seed), sea: -5, bankLimit: 10, sideLimit: Infinity, at }
   const sample = z => forkSurvey(track, seed, f, z, world.bankLimit)
   const spans = []
+  let slopes = 0
   const draw = {
     atlas, billboard() {},
-    quad(a, b, c, d) {
+    quad(a, b, c, d, color, m, uv) {
       if (a[2] === b[2] && a[2] === c[2] && a[2] === d[2]) spans.push([a, b, c, d])
+      if (m !== world.layout.edge.verge || Math.abs(a[1] - b[1]) < 10) return
+      for (const [left, right, u, v] of [[a, b, uv[0], uv[2]], [d, c, uv[4], uv[5]]]) {
+        const length = Math.hypot(left[0] - right[0], left[1] - right[1])
+        assert.ok(close(Math.abs(u - v), length), 'The bridge approach lost its vertical texture scale')
+        slopes++
+      }
     },
   }
   function sealed(z, row, edge) {
@@ -236,6 +243,7 @@ test('the girder, valley floor and rising bank meet closed abutments on both rou
   }
   assert.equal(tips, 2)
   assert.equal(joined, 4)
+  assert.ok(slopes >= 8)
 })
 
 function projectRoute(w, pose) {

@@ -25,6 +25,70 @@ export function cueWidth({ W, belt, narrow }, k, y) {
   return W - 2 * (24 + k * inventoryWidth(narrow))
 }
 
+// DOM controls are measured in CSS pixels. Keep the layout for both
+// seats while the viewport, controls and HUD preferences are stable.
+export function createHudLayout(window, signal) {
+  const { document } = window
+  let area
+  // A half turn can move the cutout to the other side at the same size.
+  const invalidate = () => { area = undefined }
+  const orientation = window.screen?.orientation
+  if (orientation?.addEventListener) orientation.addEventListener('change', invalidate, { signal })
+  else window.addEventListener?.('orientationchange', invalidate, { signal })
+  window.visualViewport?.addEventListener('resize', invalidate, { signal })
+  return (width, slot, touch, settings, lesson) => {
+    const panel = touch && document.getElementById('touch')
+    const visible = panel && !panel.hidden
+    const { hudScale, mapScale, minimap } = settings
+    const { innerWidth: w, innerHeight: h } = window
+    if (!area || area.w !== w || area.h !== h || area.width !== width ||
+        area.visible !== visible || area.lesson !== !!lesson || area.hudScale !== hudScale ||
+        area.mapScale !== mapScale || area.minimap !== minimap) {
+      const camera = visible && !lesson
+      const tools = document.querySelector(camera ? '#tools [data-go=camera]' : '[data-go=pause]').getBoundingClientRect()
+      const style = window.getComputedStyle(document.documentElement)
+      const inset = edge => parseFloat(style.getPropertyValue('--inset-' + edge)) || 0
+      area = {
+        w, h, width, visible, lesson: !!lesson, hudScale, mapScale, minimap, seats: [],
+        left: inset('left'),
+        right: inset('right'),
+        top: inset('top'),
+        bottom: inset('bottom'),
+        toolsWidth: tools.width ? w - tools.left : 0,
+        toolsBottom: tools.bottom,
+        pedals: visible ? h - panel.getBoundingClientRect().top : 0,
+      }
+    }
+    return area.seats[slot] ??= seatHud(slot, area)
+  }
+}
+
+// Slot 0 fills the screen. Slots 1 and 2 touch different outer edges.
+// Apply the inset to the HUD alone so the 3D view still fills the glass.
+function seatHud(slot, area) {
+  const stacked = slot && area.w < area.h
+  const sideBySide = slot && !stacked
+  const height = stacked ? area.h / 2 : area.h
+  const left = sideBySide && slot === 2 ? 0 : area.left
+  const right = sideBySide && slot === 1 ? 0 : area.right
+  const top = stacked && slot === 2 ? 0 : area.top
+  const bottom = stacked && slot === 1 ? 0 : area.bottom
+  const tools = !slot || slot === (stacked ? 1 : 2)
+  const unit = 720 / height
+  const usable = height - top - bottom
+  const ratio = usable / height
+  const layout = hudLayout(
+    (area.width - (left + right) * unit) / ratio, usable,
+    tools ? Math.max(0, area.toolsWidth - right) : 0,
+    Math.max(0, area.pedals - bottom), area, area.lesson,
+    tools ? Math.max(0, area.toolsBottom - top) : 0
+  )
+  layout.x = left * unit
+  layout.y = top * unit
+  layout.scale *= ratio
+  return layout
+}
+
 // Measure the controls in CSS pixels and lay out the HUD in the same
 // 720-unit view used by both renderers. Each seat owns its own safe area.
 export function hudLayout(width, cssHeight, right, controls, settings, lesson = false, toolsBottom = 0) {

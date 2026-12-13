@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { glacier, sky, junction } from '../public/branches.js'
+import { glacier, sky, junction, water } from '../public/branches.js'
 import { cameraFor, chaseFrame, projector, rigs } from '../public/camera.js'
 import { environment, labelVisibility, objectVisibility, viewBounds, visibility } from '../public/environment.js'
 import { createGame } from '../public/game.js'
+import { rampLength } from '../public/gaps.js'
 import { createVehicle } from '../public/vehicle.js'
-import { drawActors, surroundings } from '../public/gpu.js'
+import { drawActors, sceneCoverage, surroundings } from '../public/gpu.js'
 import { sight, visibleObjects } from '../public/track.js'
 
 const rear = Math.PI, side = rear / 2
@@ -151,6 +152,44 @@ test('a rear view sees the takeoff cliff, the valley turns with the lens and sno
   }
 })
 
+test('terrain grain follows sloping banks across both mouths of every terrain change', () => {
+  const w = createGame(3, { circuit: 9, laps: 3 }, [{}])
+  const { track } = w, p = w.players[0], layout = environment(track, w.seed)
+  const sections = [track.forks[1], ...[water, glacier].map(kind => track.voyages.find(f => f.kind === kind))]
+  const joints = [track.gaps[0].start - rampLength, ...sections.flatMap(f => [f.start, f.end])]
+  for (const z of joints) for (const compact of [false, true]) {
+    const world = {
+      start: z - 3, end: z + 3, layout, sea: compact ? -9 : -3, sideLimit: Infinity, compact,
+      frame: d => ({ z: d - z + 8, x: 0, y: 0, c: 1, s: 0 }),
+      at: (d, x, y = 0) => [x, y, d],
+    }
+    const edge = []
+    const draw = {
+      simple: true, atlas, billboard() {}, material() { return 0 },
+      corners: Array.from({ length: 4 }, () => [0, 0, 0]),
+      distance(gap, limit) { return limit === undefined },
+      quad(a, b, c, d, color, m, uv) {
+        if (m !== layout.edge.verge && m !== layout.edge.beach) return
+        if (uv[1] === z) edge.push([a[0], uv[0]], [b[0], uv[2]])
+        if (uv[3] === z) edge.push([d[0], uv[4]], [c[0], uv[5]])
+      },
+    }
+    p.d = z
+    surroundings(draw, world, w, p, 0, 0, null)
+    for (const side of [-1, 1]) {
+      const width = layout.width(z, side), span = layout.edge.taper
+      const drop = layout.height(z, side, width) - layout.edge.shelf + track.height[z]
+      const lip = edge.filter(([x]) => Math.abs(x - side * width) < 1e-6)
+      assert.ok(lip.length >= 4)
+      for (const [, u] of lip) {
+        const verge = (side * u - 9) / (width - 9)
+        const beach = (width + span - side * u) / Math.hypot(span, drop)
+        assert.ok(Math.abs(verge - Math.max(beach, Math.SQRT1_2)) < 1e-6)
+      }
+    }
+  }
+})
+
 test('both shoulders share their profile, lighting and fixed anchors through detail changes', () => {
   const w = createGame(12345, { circuit: 5, laps: 3 }, [{}])
   const [p] = w.players, start = 156
@@ -196,4 +235,39 @@ test('both shoulders share their profile, lighting and fixed anchors through det
     }
     assert.equal(previous.post, 0)
   }
+})
+
+test('a broadside strip skips work without losing a face inside the shadow margin', () => {
+  const w = createGame(145, { circuit: 3 }, [{}])
+  const [p] = w.players
+  const layout = environment(w.track, w.seed)
+  // Both calls use the same sideways projection. Switching the orbit
+  // flag off leaves the reference clip to the individual faces.
+  function view(orbit) {
+    const world = {
+      orbit, compact: false, start: -120, end: 81, layout, sea: -2,
+      radius: 10, eye: 3, plane: [-3, 0, 0], sin: 1, sideLimit: .42,
+      frame: d => ({ x: 58 - d, z: 10 }),
+      at: (d, x, y = 0) => [58 - d, y, 10 + x],
+    }
+    const visible = []
+    let faces = 0
+    const draw = {
+      simple: true, atlas, billboard() {}, material() { return 0 },
+      corners: Array.from({ length: 4 }, () => [0, 0, 0]),
+      distance(gap, limit) { return limit === undefined },
+      quad(a, b, c, d, color, material, uv) {
+        faces++
+        if (sceneCoverage(world, a, b, c, d, material))
+          visible.push([a.slice(), b.slice(), c.slice(), d.slice(), color, material, uv?.slice()])
+      },
+    }
+    surroundings(draw, world, w, p, 0, 0, null)
+    return { faces, visible }
+  }
+  const full = view(false), clipped = view(true)
+  assert.ok(clipped.visible.length)
+  assert.equal(clipped.visible.length, full.visible.length)
+  assert.deepEqual(clipped.visible, full.visible)
+  assert.ok(clipped.faces < full.faces / 2)
 })
