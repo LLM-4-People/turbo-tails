@@ -7,6 +7,7 @@ import { serialize } from 'node:v8'
 import { brotliCompressSync, gzipSync } from 'node:zlib'
 import { exportSite } from '../scripts/export-site.js'
 import { homePage, metaFields } from '../scripts/preview.js'
+import { checkPreviewText } from './page-session.js'
 
 const template = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8')
   .replace('<body>', '<body><p><b>{{multiplayer}}</b> {{homePageDescription}}</p>')
@@ -35,16 +36,14 @@ test('a static export reuses client bytes and scopes local play to the authored 
     assert.deepEqual(readFileSync(join(directory, name)), name === 'main.js' ? game : data)
   assert.deepEqual(readdirSync(directory).sort(), ['art', 'index.html', 'main.js', 'style.css'])
   const page = readFileSync(join(directory, 'index.html'), 'utf8')
-  assert.ok(page.includes('<html lang="fr" data-local-play>'))
+  assert.ok(page.includes('<html data-local-play lang="en">'))
   assert.ok(page.includes(homePage('<p><b>{{multiplayer}}</b> {{homePageDescription}}</p>')))
   assert.ok(page.split('data-go="multi"')[1].split('</button>')[0].includes(homePage('<b>{{splitScreen}}</b>')))
   assert.ok(page.includes('src="main.js?v=abc"'))
   assert.ok(page.includes('rel="canonical" href="' + base + '"'))
-  const fields = metaFields(page)
+  const fields = checkPreviewText(page, 'en', true)
   assert.equal(fields['og:url'], base)
   for (const key of ['og:image', 'twitter:image']) assert.equal(fields[key], base + 'art/social.jpg')
-  for (const key of ['description', 'og:description', 'twitter:description'])
-    assert.equal(fields[key], homePage('{{demoPageDescription}}'))
 })
 
 test('export from disk normalizes the base directory and never overwrites a previous site', (t) => {

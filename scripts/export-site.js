@@ -13,7 +13,7 @@ function siteBase(origin) {
 }
 
 // Update only the authored slots in the packed page. Reuse the template
-// renderer for French copy and escaping before adding the social tags.
+// renderer for copy and escaping before adding the social tags.
 function localPage(html) {
   function replace(before, after, button) {
     const slot = homePage(before)
@@ -23,7 +23,7 @@ function localPage(html) {
       throw Error('Missing local play slot ' + before)
     html = html.slice(0, index) + homePage(after) + html.slice(index + slot.length)
   }
-  replace('<html lang="fr">', '<html lang="fr" data-local-play>')
+  replace('<html ', '<html data-local-play ')
   replace('<meta name="description" content="{{homePageDescription}}"',
     '<meta name="description" content="{{demoPageDescription}}"')
   replace('<b>{{multiplayer}}</b>', '<b>{{splitScreen}}</b>', 'multi')

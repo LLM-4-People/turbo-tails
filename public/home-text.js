@@ -1,6 +1,6 @@
 import * as words from './dictionary.js'
 import { language, tr } from './i18n.js'
-import { languages } from './locale.js'
+import { languages, socialLocales } from './locale.js'
 
 export function fullscreenText(document) {
   const label = document.fullscreenElement ? tr(words.exitFullscreen) : tr(words.fullscreen)
@@ -13,7 +13,7 @@ export function homeText(document, localPlay) {
   const picker = $('#language')
   picker.querySelector('span').textContent = lang.toUpperCase()
   picker.setAttribute('aria-label', tr(words.languageName, languages[lang]))
-  $('meta[property="og:locale"]').content = { fr: 'fr_CA', en: 'en_CA', es: 'es_ES' }[lang]
+  $('meta[property="og:locale"]').content = socialLocales[lang]
 
   // The server expands the description and image caption into social cards.
   const description = localPlay ? tr(words.demoPageDescription) : tr(words.homePageDescription)

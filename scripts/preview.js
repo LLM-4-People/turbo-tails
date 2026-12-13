@@ -1,10 +1,13 @@
 import * as words from '../public/dictionary.js'
+import { defaultLanguage, languages, socialLocales } from '../public/locale.js'
 
-// The initial page and social crawlers use the source column. Both the
-// source server and the packed game render the same authored template.
+// Crawlers see the browser fallback language. Players see their own
+// selection once the chosen pack has loaded and the menu is revealed.
+const column = Object.keys(languages).indexOf(defaultLanguage)
 export function homePage(html) {
+  html = html.replace('<html>', '<html lang="' + defaultLanguage + '">')
   return html.replace(/\{\{(\w+)\}\}/g, (_, key) => {
-    const text = Array.isArray(words[key]) ? words[key][0] : words[key]
+    const text = Array.isArray(words[key]) ? words[key][column] : words[key]
     if (!text) throw Error('Unknown home message ' + key)
     return text.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;')
   })
@@ -36,6 +39,7 @@ export function previewPage(html) {
     'image:alt': fields['og:image:alt'],
   }
   const tags = [
+    ['property', 'og:locale', socialLocales[defaultLanguage]],
     ['property', 'og:site_name', title],
     ['property', 'og:title', title],
     ['property', 'og:description', card.description],

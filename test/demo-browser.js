@@ -6,7 +6,7 @@ import { packClient } from '../scripts/delivery.js'
 import { exportSite } from '../scripts/export-site.js'
 import { lessonSplitHint, splitScreen } from '../public/dictionary.js'
 import { languages } from '../public/locale.js'
-import { waitForLanguage } from './page-session.js'
+import { checkPreviewText, waitForLanguage } from './page-session.js'
 
 // Serve only exported files. A root-relative request must never be rescued
 // by the online game running at the same loopback address.
@@ -40,11 +40,13 @@ export async function demoBrowser(browser, url, client) {
     const back = () => modal.locator('header [data-go=back]').click()
     await page.goto(site + '?salon=ABCDE')
     await waitForLanguage(page)
+    checkPreviewText(await page.locator('head').innerHTML(), 'en', true)
     assert.equal(await modal.isVisible(), false)
     assert.equal(await label(), splitScreen[columns.indexOf('en')])
     await page.locator('#language').click()
     await modal.locator('[data-go=language-es]').click()
     await modal.waitFor({ state: 'hidden' })
+    checkPreviewText(await page.locator('head').innerHTML(), 'es', true)
     assert.equal(await label(), splitScreen[es])
     await split.click()
     assert.equal(await modal.getAttribute('data-screen'), 'setup')
