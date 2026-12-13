@@ -17,7 +17,7 @@ function pairingNote(model, system) {
   return model ? tr(words.padPcCableHint) : tr(words.padPcRumbleHint)
 }
 
-export function createPairing({ window, controls }) {
+export function createPairing({ window, controls, localPlay }) {
   const { document, navigator } = window
   const { connected, haptics: { canRumble } } = controls
 
@@ -90,6 +90,9 @@ export function createPairing({ window, controls }) {
       )
     }
     const unavailable = connectionIssue()
+    const stick = tr(words.inputLeftStick).toLowerCase()
+    const split = tr(words.splitScreen)
+    const splitPath = localPlay ? split : tr(words.multiplayer) + ' → ' + split
     const content = `
       <div class="pair-content">
         <div class="pair-demo">
@@ -101,8 +104,7 @@ export function createPairing({ window, controls }) {
         <ol>${details}${step(
           3,
           tr(words.padReturnToGame),
-          tr(words.padRegisterPlayers,
-            '<strong>', '</strong>', '<b>', '</b>')
+          tr(words.padRegisterPlayers, strong(stick), '<b>' + splitPath + '</b>')
         )}</ol>
       </div>
       ${unavailable ? '<p class="pair-offline">' + unavailable + '</p>' : ''}

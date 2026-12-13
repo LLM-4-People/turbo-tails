@@ -5,7 +5,7 @@ import { brotliCompress, brotliCompressSync, constants, gunzipSync, gzip, gzipSy
 import { promisify } from 'node:util'
 import { hash, randomBytes } from 'node:crypto'
 import { isEntry, runtimeLimits, webOrigin } from './runtime.js'
-import { homePage, previewPage } from './preview.js'
+import { homePage, previewPage, previewLinks } from './preview.js'
 
 // Keep executable text and line numbers intact in stack traces. Skip any
 // file where a comment-looking line could contain a literal or block data.
@@ -135,10 +135,7 @@ const gzipOptions = (limits) => ({ level: limits.gzipLevel, chunkSize })
 function previews(template, limits) {
   const cache = new Map()
   async function render(origin) {
-    // The plain file retains usable relative links. Only preview metadata
-    // becomes absolute, never scripts, game resources or room query strings.
-    const links = /(<(?:meta [^>]+ content|link rel="canonical" href)=")\.\//g
-    const raw = Buffer.from(template.replace(links, '$1' + origin + '/'))
+    const raw = previewLinks(template, origin + '/')
     const [br, gzip] = await Promise.all([
       encodeBr(raw, brotliOptions(types.html, raw, limits.brotliQuality)),
       encodeGzip(raw, gzipOptions(limits)),
@@ -263,19 +260,30 @@ export function packClient(client) {
   return serialize(assets.map(({ name, identity, pair }) => [name, pair ?? identity.data]))
 }
 
+// Both the server and static exporter consume the same verified archive.
+// Only the server needs the original compressed pair for HTTP negotiation.
+export function* clientFiles(bytes) {
+  for (const [name, data] of deserialize(bytes)) {
+    if (Buffer.isBuffer(data)) {
+      yield [name, data]
+      continue
+    }
+    // Each verified member stores its original byte length in the gzip
+    // trailer. One spare byte lets zlib finish in the same output buffer.
+    const size = data.gzip.readUInt32LE(data.gzip.length - 4)
+    const raw = gunzipSync(data.gzip, { chunkSize: Math.max(constants.Z_MIN_CHUNK, size + 1) })
+    yield [name, raw, data]
+  }
+}
+
 function unpackClient(limits) {
   const bytes = readFileSync(new URL(clientArchive, import.meta.url))
   if (hash('sha256', bytes) !== import.meta.clientHash)
     throw Error('Client archive does not match this server build')
   const defaults = runtimeLimits()
-  return deserialize(bytes).map(([name, data]) => {
-    if (Buffer.isBuffer(data)) return asset(name, data)
-    // Each verified member stores its original byte length in the gzip
-    // trailer. One spare byte lets zlib finish in the same output buffer.
-    const size = data.gzip.readUInt32LE(data.gzip.length - 4)
-    const raw = gunzipSync(data.gzip, { chunkSize: Math.max(constants.Z_MIN_CHUNK, size + 1) })
+  return Array.from(clientFiles(bytes), ([name, raw, data]) => {
     const item = asset(name, raw)
-    item.pair = variants(
+    if (data) item.pair = variants(
       item.type, raw, limits,
       limits.brotliQuality === defaults.brotliQuality ? data.br : undefined,
       limits.gzipLevel === defaults.gzipLevel ? data.gzip : undefined

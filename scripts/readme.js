@@ -40,7 +40,11 @@ export function readme(root) {
   const game = readFileSync(join(root, 'public/index.html'), 'utf8')
   const hero = posix.join('public', metaFields(game)['og:image'])
   const repo = project.repository.url.replace(/^git\+/, '').replace(/\.git$/, '')
-  const image = 'ghcr.io' + new URL(repo).pathname.toLowerCase()
+  const [, owner, slug] = new URL(repo).pathname.split('/')
+  const demo = `https://${owner.toLowerCase()}.github.io/${slug}/`
+  const download = `${repo}/releases/latest/download/${project.name}.zip`
+  const image = `ghcr.io/${owner}/${slug}`.toLowerCase()
+  const en = Object.keys(languages).indexOf('en')
   const ci = repo + '/actions/workflows/ci.yml'
   const entry = posix.normalize(project.imports['#release'])
   const archive = posix.join(posix.dirname(entry), clientArchive)
@@ -57,20 +61,20 @@ export function readme(root) {
   }).join('\n')
 
   return `<h1 align="center">
-  <a href="#play"><img src="${hero}" width="100%" alt="${messages.nameGame}"></a>
+  <a href="${demo}"><img src="${hero}" width="100%" alt="Play ${messages.nameGame}"></a>
 </h1>
 
+<h2 align="center"><a href="${demo}">Play now in your browser</a></h2>
+
 <p align="center">
-  <strong>3D kart racing in your browser</strong><br>
-  Solo · Two-player split screen · Up to ${maxRacers} online<br>
+  3D kart racing · Solo or two-player split screen · No installation<br>
   ${Object.values(languages).join(' · ')}
 </p>
 
 <p align="center">
-  <a href="#play"><strong>Play</strong></a> ·
-  <a href="${repo}/releases/latest/download/${project.name}.zip">Download</a> ·
   <a href="#controls">Controls</a> ·
-  <a href="#host-a-race">Host a race</a> ·
+  <a href="#host-a-race">Host up to ${maxRacers} players</a> ·
+  <a href="${download}">Server ZIP</a> ·
   <a href="${repo}/releases">Releases</a> ·
   <a href="CREDITS.md">Credits</a>
 </p>
@@ -87,7 +91,27 @@ ${shots}
 
 ## Play
 
-**[Download the game](${repo}/releases/latest/download/${project.name}.zip)** · Node.js \`${project.engines.node}\`
+**[Open the demo](${demo})** and choose **${messages.quickRace[en]}** for a solo race against bots.
+
+For two players on one device, choose **${messages.splitScreen[en]}** on the title screen. Share a keyboard or connect two controllers and press a button on each.
+
+**${messages.tutorial[en]}** waits for you to complete each move. In **${messages.garage[en]}**, pick your driver and kart for the next race.
+
+Use the **globe** on the title screen or **${messages.settings[en]} → ${messages.general[en]} → ${messages.language[en]}** to switch languages. Your browser remembers the choice. Select **${messages.automatic[en]}** to follow your browser’s language again.
+
+## Controls
+
+| Action | QWERTY P1 / P2 | PlayStation / Xbox |
+| --- | --- | --- |
+${controls()}
+
+**In the air and underwater, drift to climb and brake to descend.** Remap either player's controls in **${messages.settings[en]}**. On mobile, use touch controls for solo races or connect a gamepad.
+
+## Host a race
+
+Online rooms require the full server. Start it with the ZIP, Docker or the source code below. You can vote on a circuit or run a cup. Bots fill open spots on a grid of ${minRacers}–${maxRacers} karts.
+
+**[Download the server ZIP](${download})** · Node.js \`${project.engines.node}\`
 
 Extract both files into the same folder. Open a terminal there and run \`node ${posix.basename(entry)}\`. The ZIP includes all game assets and server dependencies.
 
@@ -108,21 +132,9 @@ npm ci
 npm start
 \`\`\`
 
-Open **[localhost:${port}](http://localhost:${port})**. Choose **Quick race** or try the **Tutorial**, which waits for you to complete each move.
+Open **[localhost:${port}](http://localhost:${port})** and create a room in **${messages.multiplayer[en]}**. Share the server address and ${codeSize}-character room code with friends. Each player can choose a language on their own device.
 
-The game follows your browser’s language preferences. Use the **globe** on the title screen or **Settings → General → Language** to switch at any time. **Automatic** follows the browser again. Your choice is saved on this device and other racers can each use a different language.
-
-## Controls
-
-| Action | QWERTY P1 / P2 | PlayStation / Xbox |
-| --- | --- | --- |
-${controls()}
-
-**In the air and underwater, drift to climb and brake to descend.** Remap either player's controls in **Settings**. On mobile, use touch or a gamepad. For split screen, press a button on each controller and choose **Multiplayer → Split screen**.
-
-## Host a race
-
-Create a room in **Multiplayer** and share the server address and ${codeSize}-character code. Vote on a circuit or run a cup. Bots fill open spots on a grid of ${minRacers}–${maxRacers} karts.
+For local play on the full server, choose **${messages.multiplayer[en]} → ${messages.splitScreen[en]}**.
 
 - **LAN** · Use the host's network address and port. \`HOST\` and \`PORT\` default to \`${host}:${port}\`.
 - **Internet** · Set \`SITE_ORIGIN\` to the public HTTPS origin. Forward the original host header and WebSocket upgrades on \`${racePath}\` through your proxy, or supply \`TLS_KEY\` and \`TLS_CERT\` file paths for direct HTTPS.
@@ -137,7 +149,7 @@ Create a room in **Multiplayer** and share the server address and ${codeSize}-ch
 - **Build** with \`npm run build\`. Keep \`${entry}\` and \`${archive}\` together and start the bundle with \`node ${entry}\`.
 - **Update docs** through the [README](scripts/readme.js) and [credits](scripts/credits.js) producers. [Register](scripts/docs.js) new Markdown files, run \`npm run docs\` and verify with \`npm run docs:check\`. Recreate the screenshots with \`npm run gallery\`.
 
-Open a pull request against \`main\` and request an independent review. After checks pass on \`main\`, the [release workflow](.github/workflows/release.yml) publishes the tested game ZIP and a container for Linux on amd64 and arm64. The same build is available by version, commit and \`latest\`.
+Open a pull request against \`main\` and request an independent review. After checks pass on \`main\`, CI deploys the demo to GitHub Pages. The [release workflow](.github/workflows/release.yml) publishes the tested game ZIP and a container for Linux on amd64 and arm64. The same build is available by version, commit and \`latest\`.
 
 The first version is \`v${project.version}\`. After that, a breaking change (\`!\` or \`BREAKING CHANGE:\`) bumps the major version, \`feat:\` bumps the minor, and other changes bump the patch.
 

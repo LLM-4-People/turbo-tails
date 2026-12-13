@@ -34,3 +34,6 @@ chmod +x "$CHROME_BIN"
 
 npm run verify
 npm run build
+if [[ -n ${PAGES_URL:-} ]]; then
+  npm run export:site -- "$PAGES_URL"
+fi

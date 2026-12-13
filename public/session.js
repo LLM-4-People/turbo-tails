@@ -164,7 +164,8 @@ export function createSession(window, locale) {
     canvas = $('#race'),
     touch = $('#touch'),
     touchCamera = $('#tools [data-go=camera]')
-  homeText(document)
+  const localPlay = document.documentElement.hasAttribute('data-local-play')
+  homeText(document, localPlay)
   const padHints = $('#padHints')
   const toast = $('#notice')
   showHints(padHints, 'home')
@@ -181,7 +182,7 @@ export function createSession(window, locale) {
   const controls = createControls({ window, signal, settings })
   const { bind, read, reset, connected, cameraKeys, keyboardLegend, keyboardOrbit, padLegend } = controls
   const { testRumble, stopRumble, driveRumble } = controls.haptics
-  const { pairing, showPairing, connectionIssue } = createPairing({ window, controls })
+  const { pairing, showPairing, connectionIssue } = createPairing({ window, controls, localPlay })
   const { controllerTest, showPads } = createPadcheck({ window, controls, connectionIssue })
   const audio = createAudio({ window, signal })
   const { prepareAudio, unlock, audioState, cue, mix, menuMix, mixReplay, mixPodium, silence } = audio
@@ -206,7 +207,7 @@ export function createSession(window, locale) {
     dialogSeq = 0
   let socket,
     myId,
-    code = roomCode(new URLSearchParams(location.search).get('salon')),
+    code = localPlay ? '' : roomCode(new URLSearchParams(location.search).get('salon')),
     publicRoom = false,
     panel = 'controls',
     remove,
@@ -529,7 +530,7 @@ export function createSession(window, locale) {
       )
     )
   }
-  const tutorial = () => lessonMenu({dialog,action,button,stack})
+  const tutorial = () => lessonMenu({ dialog, action, button, stack, localPlay })
   let testReturn, testParent
   function padReturn(next) {
     if (session.screen === next) return
@@ -621,7 +622,7 @@ export function createSession(window, locale) {
       return notice(tr(words.localeLoadError))
     }
     if (signal.aborted || stored === undefined) return
-    homeText(document)
+    homeText(document, localPlay)
     soundIcon()
     touchText()
     if (manual) leaveLanguages()
@@ -642,8 +643,9 @@ export function createSession(window, locale) {
     followLanguage()
   })
 
-  const screens = roomScreens({ icon, button, action, avatar, course, details })
+  const screens = !localPlay && roomScreens({ icon, button, action, avatar, course, details })
   function multiplayer() {
+    if (localPlay) return closeDialog()
     dialog('multi', tr(words.multiplayer), screens.multi(!!code), true)
     const entry = $('#code')
     entry.value = code
@@ -1594,7 +1596,9 @@ export function createSession(window, locale) {
   }
   function dispatch(go) {
     if (!go) return
+    if (localPlay && go === 'multi') go = 'split'
     const [act, key, dir] = go.split('-')
+    if (localPlay && ['rooms', 'host', 'join'].includes(act)) return
     if (!['sound', 'listen', 'preview'].includes(act)) cue((act==='pick'||act==='cycle') && catalogs[key] ? key : 'tap')
     if (act === 'rules') {
       if (key) return editor.press(key, dir)

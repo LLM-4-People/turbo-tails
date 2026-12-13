@@ -18,6 +18,14 @@ import { clientArchive, linkedClient, prepareFiles } from '../scripts/delivery.j
 import { loopbackHost } from '../scripts/local-server.js'
 import { isEntry, runtimeLimits, tuningFrom } from '../scripts/runtime.js'
 
+test('the build toolchain and the distroless server use the release Node major', () => {
+  const major = readFileSync(new URL('../.nvmrc', import.meta.url), 'utf8').trim()
+  const docker = readFileSync(new URL('../Dockerfile', import.meta.url), 'utf8')
+  assert.match(major, /^\d+$/)
+  assert.equal(docker.match(/^FROM .*\bnode:(\d+)\./m)?.[1], major)
+  assert.equal(docker.match(/^FROM .*\/nodejs(\d+)-/m)?.[1], major)
+})
+
 const origin = 'https://play.example'
 async function launch(cwd, args, settings, check) {
   const child = spawn(process.execPath, args, {
@@ -68,11 +76,14 @@ test('standalone host serves the same bytes, validators and lobby from a read-on
   await buildHost(client, new URL('server.mjs', dist))
   const files = readdirSync(dist).sort()
   assert.deepEqual(files, [clientArchive, 'server.mjs'].sort())
+  // Some Node versions gate listening on loopback as well as file access.
+  const permissions = ['--permission', '--allow-fs-read=.']
+  if (process.allowedNodeEnvironmentFlags.has('--allow-net')) permissions.push('--allow-net')
   for (const settings of [undefined, { GZIP_LEVEL: '0', BROTLI_QUALITY: '1', ASSET_MAX_AGE_SECONDS: '60' }]) {
     const limits = runtimeLimits(tuningFrom(settings ?? {}))
     const cache = settings && new URL('../variants', dist)
     const expected = prepareFiles(undefined, cache, client, limits)
-    await launch(dist, ['--permission', '--allow-fs-read=.', 'server.mjs'], settings, async (url) => {
+    await launch(dist, [...permissions, 'server.mjs'], settings, async (url) => {
       for (const [path, asset] of expected) {
         const variants = typeof asset === 'function' ? await asset(origin) : asset
         for (const variant of variants) await compare(url + path, variant)

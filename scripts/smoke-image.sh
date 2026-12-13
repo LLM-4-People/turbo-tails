@@ -22,11 +22,11 @@ address=$(docker port "$container" 3000/tcp)
 curl --noproxy '*' --fail --silent --show-error --max-time 5 "http://$address/" | grep -F 'src="main.js?v='
 
 # Keep integrity checks outside the shipped runtime.
-docker exec --interactive "$container" /nodejs/bin/node --input-type=module - <<'NODE'
+docker exec --interactive "$container" /nodejs/bin/node --input-type=module - "$(<.nvmrc)" <<'NODE'
 import assert from 'node:assert/strict'
 import { readdirSync, existsSync } from 'node:fs'
 assert.notEqual(process.getuid(), 0)
-assert.match(process.version, /^v24\./)
+assert.equal(process.versions.node.split('.')[0], process.argv[2])
 assert.deepEqual(readdirSync('/app').sort(), ['client.bin', 'server.mjs'])
 assert.ok(!existsSync('/nodejs/bin/npm'))
 console.log('Runtime', process.version, process.arch, 'uid', process.getuid())

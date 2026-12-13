@@ -1,18 +1,18 @@
 <h1 align="center">
-  <a href="#play"><img src="public/art/social.jpg" width="100%" alt="Turbo Tails"></a>
+  <a href="https://llm-4-people.github.io/turbo-tails/"><img src="public/art/social.jpg" width="100%" alt="Play Turbo Tails"></a>
 </h1>
 
+<h2 align="center"><a href="https://llm-4-people.github.io/turbo-tails/">Play now in your browser</a></h2>
+
 <p align="center">
-  <strong>3D kart racing in your browser</strong><br>
-  Solo · Two-player split screen · Up to 12 online<br>
+  3D kart racing · Solo or two-player split screen · No installation<br>
   Français · English · Español
 </p>
 
 <p align="center">
-  <a href="#play"><strong>Play</strong></a> ·
-  <a href="https://github.com/LLM-4-People/turbo-tails/releases/latest/download/turbo-tails.zip">Download</a> ·
   <a href="#controls">Controls</a> ·
-  <a href="#host-a-race">Host a race</a> ·
+  <a href="#host-a-race">Host up to 12 players</a> ·
+  <a href="https://github.com/LLM-4-People/turbo-tails/releases/latest/download/turbo-tails.zip">Server ZIP</a> ·
   <a href="https://github.com/LLM-4-People/turbo-tails/releases">Releases</a> ·
   <a href="CREDITS.md">Credits</a>
 </p>
@@ -30,7 +30,33 @@
 
 ## Play
 
-**[Download the game](https://github.com/LLM-4-People/turbo-tails/releases/latest/download/turbo-tails.zip)** · Node.js `>=22.14`
+**[Open the demo](https://llm-4-people.github.io/turbo-tails/)** and choose **Quick race** for a solo race against bots.
+
+For two players on one device, choose **Split screen** on the title screen. Share a keyboard or connect two controllers and press a button on each.
+
+**Tutorial** waits for you to complete each move. In **Garage**, pick your driver and kart for the next race.
+
+Use the **globe** on the title screen or **Settings → General → Language** to switch languages. Your browser remembers the choice. Select **Automatic** to follow your browser’s language again.
+
+## Controls
+
+| Action | QWERTY P1 / P2 | PlayStation / Xbox |
+| --- | --- | --- |
+| Steer | ← → / A D | Left stick |
+| Accelerate | ↑ / W | R2 / RT |
+| Brake | ↓ / S | L2 / LT |
+| Drift | Right Shift / Left Shift | R1 / RB |
+| Use item | Enter / Space | Square / X |
+| Camera | C / V | R3 / RS |
+| Pause | P / O | Options / Menu |
+
+**In the air and underwater, drift to climb and brake to descend.** Remap either player's controls in **Settings**. On mobile, use touch controls for solo races or connect a gamepad.
+
+## Host a race
+
+Online rooms require the full server. Start it with the ZIP, Docker or the source code below. You can vote on a circuit or run a cup. Bots fill open spots on a grid of 4–12 karts.
+
+**[Download the server ZIP](https://github.com/LLM-4-People/turbo-tails/releases/latest/download/turbo-tails.zip)** · Node.js `>=22.14`
 
 Extract both files into the same folder. Open a terminal there and run `node server.mjs`. The ZIP includes all game assets and server dependencies.
 
@@ -51,27 +77,9 @@ npm ci
 npm start
 ```
 
-Open **[localhost:3000](http://localhost:3000)**. Choose **Quick race** or try the **Tutorial**, which waits for you to complete each move.
+Open **[localhost:3000](http://localhost:3000)** and create a room in **Multiplayer**. Share the server address and 5-character room code with friends. Each player can choose a language on their own device.
 
-The game follows your browser’s language preferences. Use the **globe** on the title screen or **Settings → General → Language** to switch at any time. **Automatic** follows the browser again. Your choice is saved on this device and other racers can each use a different language.
-
-## Controls
-
-| Action | QWERTY P1 / P2 | PlayStation / Xbox |
-| --- | --- | --- |
-| Steer | ← → / A D | Left stick |
-| Accelerate | ↑ / W | R2 / RT |
-| Brake | ↓ / S | L2 / LT |
-| Drift | Right Shift / Left Shift | R1 / RB |
-| Use item | Enter / Space | Square / X |
-| Camera | C / V | R3 / RS |
-| Pause | P / O | Options / Menu |
-
-**In the air and underwater, drift to climb and brake to descend.** Remap either player's controls in **Settings**. On mobile, use touch or a gamepad. For split screen, press a button on each controller and choose **Multiplayer → Split screen**.
-
-## Host a race
-
-Create a room in **Multiplayer** and share the server address and 5-character code. Vote on a circuit or run a cup. Bots fill open spots on a grid of 4–12 karts.
+For local play on the full server, choose **Multiplayer → Split screen**.
 
 - **LAN** · Use the host's network address and port. `HOST` and `PORT` default to `0.0.0.0:3000`.
 - **Internet** · Set `SITE_ORIGIN` to the public HTTPS origin. Forward the original host header and WebSocket upgrades on `/race` through your proxy, or supply `TLS_KEY` and `TLS_CERT` file paths for direct HTTPS.
@@ -86,7 +94,7 @@ Create a room in **Multiplayer** and share the server address and 5-character co
 - **Build** with `npm run build`. Keep `dist/server.mjs` and `dist/client.bin` together and start the bundle with `node dist/server.mjs`.
 - **Update docs** through the [README](scripts/readme.js) and [credits](scripts/credits.js) producers. [Register](scripts/docs.js) new Markdown files, run `npm run docs` and verify with `npm run docs:check`. Recreate the screenshots with `npm run gallery`.
 
-Open a pull request against `main` and request an independent review. After checks pass on `main`, the [release workflow](.github/workflows/release.yml) publishes the tested game ZIP and a container for Linux on amd64 and arm64. The same build is available by version, commit and `latest`.
+Open a pull request against `main` and request an independent review. After checks pass on `main`, CI deploys the demo to GitHub Pages. The [release workflow](.github/workflows/release.yml) publishes the tested game ZIP and a container for Linux on amd64 and arm64. The same build is available by version, commit and `latest`.
 
 The first version is `v1.0.0`. After that, a breaking change (`!` or `BREAKING CHANGE:`) bumps the major version, `feat:` bumps the minor, and other changes bump the patch.
 
