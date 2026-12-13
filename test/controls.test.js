@@ -215,6 +215,25 @@ function menuControls(t, canvas) {
   return { ...session, ps, xbox, state, frame, devices, lifecycle }
 }
 
+test('a parked controller does not claim keyboard driving in the race report', t => {
+  const { controls, root, ps, frame, state } = menuControls(t)
+  state.screen = 'race'
+  frame()
+  const key = keyboard(root)
+  key('ArrowUp')
+  assert.equal(controls.read(0, false, frame()).gas, 1)
+  assert.equal(controls.padDriving, false)
+  key('ArrowUp', {}, 'keyup')
+  ps.buttons[7].value = .81
+  assert.equal(controls.read(0, false, frame()).gas, .81)
+  ps.buttons[7].value = 0
+  controls.read(0, false, frame())
+  assert.equal(controls.padDriving, true)
+  key('ArrowLeft')
+  controls.read(0, false, frame())
+  assert.equal(controls.padDriving, false)
+})
+
 test('camera keys respect seats, menu focus, shortcuts and key repeat', (t) => {
   const { state, root, controls: { read, padActions } } = menuControls(t)
   const key = (code, flags) => root.dispatchEvent(Object.assign(new Event('keydown'), { code }, flags))

@@ -141,6 +141,7 @@ export function createControls({ window, signal, settings }) {
   let transformPads, nextReplacement = -1
   let lastCount = 0, primarySlot = 0, suspended = 0
   let hasTouch = !!navigator.maxTouchPoints
+  let padDriving = false
   let touchDriving = hasTouch && !!window.matchMedia?.('(pointer: coarse)').matches
   let pedalTap = false
   let capture, localPlayers
@@ -869,7 +870,10 @@ export function createControls({ window, signal, settings }) {
     }
     const p = connected(slot, devices, split)
     const seat = mapping.get(p?.index)
-    const input = padActions(p, slot, seat, held('left'), held('right'))
+    const left = held('left'), right = held('right')
+    const input = padActions(p, slot, seat, left, right)
+    // A connected but idle controller should not mask keyboard driving.
+    const padAction = p && (input.gas || input.brake || input.drift || input.use || (input.steer && !left && !right))
     // Keep a deferred drift tap with the pad that supplied it. A replacement
     // can occupy the same seat before the next simulation step.
     const tap = pressed(driftPress, 'drift') || driftPress.has(slot)
@@ -896,6 +900,8 @@ export function createControls({ window, signal, settings }) {
     if (key || (!slot && touchUse) || held('use')) input.use = true
     // Only a new input added after this read can be an assisted press.
     if (input.use) heldUse[slot] = true
+    if (!slot && (!p || input.gas || input.brake || input.steer || input.drift || input.use))
+      padDriving = !!padAction
     return input
   }
 
@@ -1001,6 +1007,7 @@ export function createControls({ window, signal, settings }) {
     ...bindings, haptics, bind, read, reset, queueItem, consumeItems, browserPads, connected, connection, lastPadIssue,
     get hasTouch() { return hasTouch },
     get touchDriving() { return touchDriving },
+    get padDriving() { return padDriving },
     get unavailable() { return unavailable },
     driverWaiting,
     trigger, padActions, profileSlot, capturePad, startCapture, keyboardLegend, keyboardOrbit, padLegend, readOrbit,

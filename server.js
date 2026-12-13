@@ -20,7 +20,7 @@ import { createStateEncoder, raceProtocol, textProtocol } from './public/wire.js
 import { catchUpSeconds, closeCode, racePath, reconnectMs } from './public/network.js'
 import { decodeInput } from './public/command.js'
 import { serve } from './scripts/delivery.js'
-import { checkTls, isEntry, runtimeLimits, serverOptions, urlHost, webOrigin } from './scripts/runtime.js'
+import { checkTls, isEntry, requestOrigin, runtimeLimits, serverOptions, urlHost, webOrigin } from './scripts/runtime.js'
 
 function configuredOrigin(name, value) {
   if (!value) return
@@ -82,7 +82,7 @@ function invitation(req, server, override, maxLinks) {
   return [...candidates]
 }
 
-export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, seedSource = newSeed, ...options } = {}) {
+export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiveReport, seedSource = newSeed, ...options } = {}) {
   checkTls(key, cert)
   const limits = runtimeLimits(options)
   const { slotsPerTick, messageBurst, maxRooms } = limits
@@ -90,7 +90,7 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, seedSo
   const invite = configuredOrigin('INVITE_ORIGIN', inviteOrigin)
   const site = configuredOrigin('SITE_ORIGIN', siteOrigin)
   const override = (invite ?? site)?.origin
-  const handler = serve(client, site?.origin ?? publicInvite(invite), limits)
+  const handler = serve(client, site?.origin ?? publicInvite(invite), limits, receiveReport)
   // Load only the listener we use. An ESM namespace for node:http also
   // initializes Node's WebSocket client alongside our bundled ws server.
   const builtin = process.getBuiltinModule
@@ -102,19 +102,7 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, seedSo
     server,
     path: racePath,
     maxPayload: limits.maxPayloadBytes,
-    verifyClient: ({ origin, req }) => {
-      if (!origin) return true
-      try {
-        const url = new URL(origin)
-        return (
-          ['http:', 'https:'].includes(url.protocol) &&
-          url.origin === origin &&
-          url.host === req.headers.host
-        )
-      } catch {
-        return false
-      }
-    },
+    verifyClient: ({ origin, req }) => !origin || !!requestOrigin(req, origin),
   })
   // Lobby messages, race starts and final standings always use JSON.
   function send(s, message) {

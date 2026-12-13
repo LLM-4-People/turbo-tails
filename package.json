@@ -25,6 +25,7 @@
     "test": "node --test test/*.test.js && npm run verify:code",
     "verify": "npm test && npm run docs:check && npm run assets:check -- all && npm run test:compiled && npm run test:browser && npm run test:road && npm run test:audio",
     "test:compiled": "node test/compiled.test-browser.js",
+    "insights": "node scripts/insights.js",
     "measure:client": "node scripts/measure-client.js",
     "test:browser": "node test/browser.js",
     "test:4k": "node test/browser.js --4k",

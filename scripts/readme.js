@@ -6,6 +6,7 @@ import { cupLimit } from '../public/cup.js'
 import * as messages from '../public/dictionary.js'
 import { languages } from '../public/locale.js'
 import { racePath } from '../public/network.js'
+import { reportBytes, reportHistory, reportPath } from '../public/race-report.js'
 import { codeSize } from '../public/paddock.js'
 import { circuits, items, kartSpecs, maxLaps, maxRacers, minRacers, pilotSpecs } from '../public/track.js'
 import { clientArchive } from './delivery.js'
@@ -118,10 +119,10 @@ Extract both files into the same folder. Open a terminal there and run \`node ${
 **Docker** · [GitHub Container Registry](${repo}/pkgs/container/${project.name})
 
 \`\`\`sh
-docker run --rm -p ${port}:${port} ${image}:latest
+docker run --rm --name ${project.name} -p ${port}:${port} ${image}:latest
 \`\`\`
 
-For a private image, [sign in to the registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry) first. You can also build the image locally with \`docker build -t ${image}:latest .\` from the source directory.
+Build the same image locally with \`docker build -t ${image}:latest .\` from the source directory.
 
 **From source** · Node.js \`${project.engines.node}\` and npm
 
@@ -139,6 +140,23 @@ For local play on the full server, choose **${messages.multiplayer[en]} → ${me
 - **LAN** · Use the host's network address and port. \`HOST\` and \`PORT\` default to \`${host}:${port}\`.
 - **Internet** · Set \`SITE_ORIGIN\` to the public HTTPS origin. Forward the original host header and WebSocket upgrades on \`${racePath}\` through your proxy, or supply \`TLS_KEY\` and \`TLS_CERT\` file paths for direct HTTPS.
 - **Rooms** · Each server keeps its rooms in memory. \`MAX_ROOMS\` defaults to ${runtimeLimits().maxRooms}. Use \`INVITE_ORIGIN\` to override local invite links. See [all settings](scripts/runtime.js).
+
+## Race reports
+
+Open **${messages.settings[en]} → ${messages.general[en]} → ${messages.reportsTitle[en]}**. The game keeps the latest ${reportHistory} attempts in this browser by default. Download them as NDJSON, clear the history or switch recording off. The public demo stays local. On a game server, **${messages.reportsShare[en]}** asks before sending future reports. Changing the setting affects this browser across tabs. Turning sharing off also covers a race in progress. Clearing local history does not delete server logs.
+
+Each report covers the first local driver. It records race settings, language, screen orientation, renderer, input type, finish or exit, progress, timing, gameplay counters and interruptions. It excludes names, room codes, account and device identifiers, raw input, sensor readings, route traces and error messages. A network request still exposes its source address to the host. Review proxy logs separately and set an appropriate retention period.
+
+**For hosts** · Each accepted upload to \`${reportPath}\` produces one JSON line on standard output. The request body is limited to ${reportBytes} bytes. The server allows ${runtimeLimits().clientReportsPerMinute} submissions per minute by default. Set \`CLIENT_REPORTS_PER_MINUTE=0\` to disable collection and hide the sharing option. See [server settings](scripts/runtime.js) for concurrency and timeout limits. Keep raw logs private.
+
+From a source checkout, turn a player export or captured server output into a standalone dashboard. Unrelated log lines are ignored.
+
+\`\`\`sh
+npm run --silent insights -- Turbo-Tails-races.ndjson > race-report.html
+docker logs ${project.name} | npm run --silent insights > race-report.html
+\`\`\`
+
+The second command uses a container named \`${project.name}\`. Open the HTML file locally. Compare similar samples by build, circuit, car, driver, display and input. A report represents a single player's attempt. Several players can report the same race, so counts cannot identify unique players. Online action estimates use confirmed snapshots and may combine events occurring between updates. Frame timing excludes countdowns, background intervals and network holds. The build label comes from the loaded client in local exports and the receiving server in server logs.
 
 ## Contribute
 

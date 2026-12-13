@@ -9,6 +9,9 @@ import { predictRace } from '../public/prediction.js'
 import { dizzyTicks, heldSteer, wobbleSteer } from '../public/fizz.js'
 import { createInterpolation } from '../public/interpolation.js'
 import { cameraRoll } from '../public/replay.js'
+import { raceMeter } from '../public/race-meter.js'
+import { newReport } from '../public/race-report.js'
+import { itemRoad } from './item-fixture.js'
 
 const gas = { gas: 1 }
 function straight(forks = false) {
@@ -78,8 +81,14 @@ function orderedLink(server, race, delay) {
   let held = {}
   return (n, input) => {
     if (n % 2 === 0) outgoing.push({ due: n + delay(n), seq: race.sent(input), input })
-    while (outgoing[0]?.due <= n) held = outgoing.shift()
+    while (outgoing[0]?.due <= n) {
+      // The host preserves a one-shot press coalesced with its release.
+      const pressed = held.input?.use
+      held = outgoing.shift()
+      if (pressed) held.input = { ...held.input, use: true }
+    }
     step(server, [held.input, gas])
+    if (held.input?.use) held.input = { ...held.input, use: false }
     if (server.tick % 4 === 0)
       incoming.push({ due: n + delay(n), packet: { ...snapshot(server), ack: [held.seq] } })
     let received = 0
@@ -91,6 +100,37 @@ function orderedLink(server, race, delay) {
     return received
   }
 }
+
+test('a delayed item press coinciding with a refill is reported once across corrections', () => {
+  const server = itemRoad(), client = itemRoad()
+  for (const w of [server, client]) {
+    Object.assign(w.players[0], { x: 0, d: 100, v: 43 })
+    Object.assign(w.players[1], { x: .8, d: 200, v: 43 })
+    for (let d = 120; d < 1000; d += 30) w.track.objects.push({ type: 'box', d, x: 0, reward: 1 })
+  }
+  const report = Object.assign(newReport(), { mode: 'online' })
+  const meter = raceMeter(report, client)
+  const race = predictRace(client, 0, cameraRoll(client, [0]), undefined, meter.confirm)
+  const rand = fromSeed(401)
+  const transfer = orderedLink(server, race, () => 2 + Math.floor(rand() * 6) + (rand() > .9 ? 7 : 0))
+  let pickups = 0
+  for (let n = 0; n < 550; n++) {
+    const input = { gas: 1, brake: n % 75 > 53, use: n > 0 && n < 480 && n % 68 === 0 }
+    transfer(n, input)
+    if (server.players[0].pickup === server.tick) pickups++
+    race.advance(input)
+    meter.sample(n * 1000 / hz, client, input)
+  }
+  // The seventh press empties a slot just as prediction reaches a box.
+  // On the server the full stack overflows first, then the press arrives.
+  assert.ok(race.receive({ ...snapshot(server), done: true }))
+  meter.finish(client)
+  assert.equal(report.uses, 7)
+  assert.equal(report.boosts, 7)
+  assert.equal(report.pickups, pickups)
+  assert.equal(report.frames, 549)
+  assert.equal(report.brakes, 7)
+})
 
 test('ordered jittery packets keep the camera moving and steering responsive', () => {
   const server = straight(),
@@ -618,7 +658,9 @@ test('a frozen room resumes on the same tick with no old inputs, offsets or dupl
     client = straight()
   for (const w of [server, client])
     Object.assign(w.players[0], { v: 1, item: 1, reserve: 2, spare: 3 })
-  const race = predictRace(client, 0, cameraRoll(client, [0]))
+  const confirmed = []
+  const race = predictRace(client, 0, cameraRoll(client, [0]), undefined,
+    (w, rebase) => confirmed.push([w.tick, w.players[0].item, rebase]))
   const press = { ...gas, use: true }
   const first = race.sent(press)
   for (let n = 0; n < hz; n++) {
@@ -633,6 +675,7 @@ test('a frozen room resumes on the same tick with no old inputs, offsets or dupl
   race.sync({ ...frozen, tick: frozen.tick - 1 }, true)
   assert.equal(race.stalled(), true)
   race.sync(frozen, true)
+  assert.deepEqual(confirmed, [[frozen.tick, 1, true]])
   assert.equal(race.stalled(), false)
   assert.deepEqual(snapshot(race.display()), snapshot(server))
   race.advance(gas)

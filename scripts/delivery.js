@@ -6,6 +6,8 @@ import { promisify } from 'node:util'
 import { hash, randomBytes } from 'node:crypto'
 import { isEntry, runtimeLimits, webOrigin } from './runtime.js'
 import { homePage, previewPage, previewLinks } from './preview.js'
+import { reportPath } from '../public/race-report.js'
+import { clientReports } from './reports.js'
 
 // Keep executable text and line numbers intact in stack traces. Skip any
 // file where a comment-looking line could contain a literal or block data.
@@ -298,7 +300,8 @@ export function prepareFiles(base, file, client, limits = runtimeLimits()) {
   const assets = import.meta.clientHash ? unpackClient(limits) : collect(client, limits, base, file)
   for (const { name, type, identity, pair } of assets) {
     if (name === 'index.html') {
-      const template = previewPage(identity.data.toString())
+      const page = previewPage(identity.data.toString())
+      const template = limits.clientReportsPerMinute ? page : page.replace('<html ', '<html data-no-reports ')
       files.set('/index.html', previews(template, limits))
       continue
     }
@@ -342,7 +345,7 @@ function negotiate(file, weight) {
   }
   return best
 }
-export function serve(client, siteOrigin, limits = runtimeLimits()) {
+export function serve(client, siteOrigin, limits = runtimeLimits(), receiveReport) {
   const encodings = new Map()
   const immutable = lifetime(limits)
   function prepare() {
@@ -354,10 +357,13 @@ export function serve(client, siteOrigin, limits = runtimeLimits()) {
   // Production builds are ready before listening. Socket-only fixtures
   // never need the unbundled source graph.
   let files = import.meta.clientHash || client ? prepare() : undefined
+  const main = files?.get('/main.js')?.at(-1)
+  const report = clientReports(limits, siteOrigin, main ? fingerprint(main) : 'development', receiveReport)
   return async (req, res) => {
-    files ??= prepare()
     const query = req.url.indexOf('?')
     const path = query < 0 ? req.url : req.url.slice(0, query)
+    if (path === reportPath) return report(req, res)
+    files ??= prepare()
     let file = files.get(path)
     if (!file || (req.method !== 'GET' && req.method !== 'HEAD')) return res.writeHead(404).end()
     // A previous build or a direct URL must continue to revalidate.
