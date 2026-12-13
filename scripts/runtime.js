@@ -1,6 +1,6 @@
 import { readFileSync, realpathSync } from 'node:fs'
 import { codeSize, roomSymbols } from '../public/paddock.js'
-import { gridSize, hz, minRacers, maxRacers } from '../public/track.js'
+import { circuits, gridSize, hz, minRacers, maxRacers } from '../public/track.js'
 import { predictionTicks, stalledInputMs } from '../public/network.js'
 
 // Older Node releases lack import.meta.main. Their argv keeps the launch
@@ -120,6 +120,18 @@ export function serverOptions(env) {
 
 export const memorySampleMs = 250
 
+// Browser benchmarks share their race defaults. The server capacity test
+// keeps its random seed unless the caller explicitly supplies one.
+export const raceRanges = {
+  circuit: [5, 0, circuits.length - 1],
+  racers: [gridSize, minRacers, maxRacers],
+  seed: [12345, 0, 0xffffffff],
+}
+
+export function benchmarkInteger(name, value, [fallback, min, max] = raceRanges[name]) {
+  return integer(name, value === undefined ? fallback : value, min, max)
+}
+
 export function capacityOptions(argv) {
   const args = []
   let seed, release
@@ -130,13 +142,13 @@ export function capacityOptions(argv) {
     } else if (typeof arg !== 'string' || !arg.startsWith('--seed=')) args.push(arg)
     else {
       if (seed !== undefined) throw Error('Only one --seed is allowed')
-      seed = integer('seed', arg.slice(7), 0, 0xffffffff)
+      seed = benchmarkInteger('seed', arg.slice(7))
     }
   }
   const compact = args.at(-1) !== '--json'
   if (!compact) args.pop()
   if (args.length > 5) throw Error('Expected rooms, seats, sample seconds, warmup seconds and racers')
-  const racers = integer('racers', args[4] ?? gridSize, minRacers, maxRacers)
+  const racers = benchmarkInteger('racers', args[4])
   const seats = integer('seats', args[1] ?? 2, 1, racers)
   const rooms = integer('rooms', args[0] ?? 4)
   const seconds = integer('seconds', args[2] ?? 15, 2)

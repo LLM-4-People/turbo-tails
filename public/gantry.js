@@ -1,7 +1,7 @@
 import { archFloor, guardRail } from './environment.js'
 import { instance } from './instance.js'
 import { mod, sides } from './math.js'
-import { unitRing } from './mesh.js'
+import { unitRing, vectorAt } from './mesh.js'
 import { hz } from './chassis.js'
 import { daylight } from './vista.js'
 
@@ -235,7 +235,7 @@ export function gantry(quad, at, { track, tick }, z, t, depth, compact = false, 
   const grid = z === 0
   for (let i = 0; i < vertices.length; i++) {
     const { x, y, d, raised } = vertices[i]
-    vectors[i] = at(z + d, x, grid ? y : raised, vectors[i])
+    vectors[i] = at(z + d, x, grid ? y : raised, vectorAt(vectors, i))
   }
   const start = grid && tick < hz * 2
   const lamps = start ? 4 + Math.floor(tick / hz) : 3

@@ -4,7 +4,7 @@ import * as words from './dictionary.js'
 import { decimal, suffix, tr } from './i18n.js'
 import { touchKeys } from './controls.js'
 import { createChaseView } from './orbit.js'
-import { cameraFor, cameraNames, raceView } from './camera.js'
+import { cameraFor, cameraNames, createRaceView } from './camera.js'
 import { createSoftware } from './software.js'
 import { createHudLayout, cueWidth, eventWidth, inventoryHeight, inventoryScale, inventoryWidth } from './hud-layout.js'
 import { visualDefaults } from './visual-options.js'
@@ -376,7 +376,7 @@ export function createGraphics({
   const { connected, raceLabel } = controls
   const { art, decode } = createArtwork(window, signal)
   const roadVisor = createRoadVisor()
-  let softwareScene, history
+  let softwareScene, raceView
 
   function surface(w, h) {
     const canvas = document.createElement('canvas')
@@ -632,7 +632,7 @@ export function createGraphics({
     const route = junction(track, depth)
     const air = skyView(route, depth)
     const cold = glacierSky(track, route, depth)
-    const world = raceView(w, p, camera, width, air, history ??= new WeakMap())
+    const world = (raceView ??= createRaceView())(w, p, camera, width, air)
     const { horizon, yaw, bank } = world
     const wet = diveState(track, depth, world.rear, 0, world.eye)[0]
     world.immersion = camera.immersion = wet
@@ -1346,7 +1346,7 @@ export function createGraphics({
   signal.addEventListener('abort', () => {
     releaseRenderer()
     raceContext = null
-    softwareScene = history = undefined
+    softwareScene = raceView = undefined
     for (const layer of cache.values()) layer.width = 0
     cache.clear()
     plates.length = pending.length = 0

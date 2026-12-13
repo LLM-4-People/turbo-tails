@@ -179,6 +179,28 @@ test('paint, highlights and relief stay fixed to the model as the camera passes 
   }
 })
 
+test('a second camera cannot overwrite the previous terrain samples through a model foot', () => {
+  const tile = models()[12]
+  const quad = () => {}
+  const samples = []
+  const floor = (dx, dz) => {
+    const p = [dx, 1, dz + 5]
+    samples.push(p)
+    return p
+  }
+  sceneryModel(quad, [0, 1, 5], null, 4, 4, tile, 0xffffff, 1, 0, .3, undefined, floor)
+  assert.ok(samples.length >= 3)
+  // Fork sills use the contact offset. The camera can reclaim these
+  // coordinates after the section, before the next draw on the same mesh.
+  for (const p of samples) {
+    close(p[1], 1 - .016)
+    p[1] = 17
+  }
+  const expected = structuredClone(samples)
+  sceneryModel(quad, [2, 0, 7], null, 4, 4, tile)
+  assert.deepEqual(samples, expected)
+})
+
 test('roots straddling the shoreline follow the slope while the canopy sways', () => {
   const tile = models()[12]
   const world = {

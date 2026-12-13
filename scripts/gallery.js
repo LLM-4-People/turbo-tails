@@ -9,7 +9,7 @@ async function capture({ circuit, seed, skin, car, racers, tick }) {
   const { createGame, idle, step } = await import('/game.js')
   const { createAssist } = await import('/assists.js')
   const { circuits } = await import('/track.js')
-  const { definitions } = await import('/visual-options.js')
+  const { nativeDefinition } = await import('/visual-options.js')
   const { graphics, studio, settings } = game()
   const world = createGame(seed, { circuit, racers, power: 2, level: 2 }, [{ skin, car }], true)
   const player = world.players[0]
@@ -43,7 +43,7 @@ async function capture({ circuit, seed, skin, car, racers, tick }) {
   frame.width = overlay.width
   frame.height = overlay.height
   const ctx = frame.getContext('2d', { alpha: false })
-  const definition = definitions.findIndex(mode => !mode.floor)
+  const definition = nativeDefinition()
   graphics.render(world, [player.id], { ...settings, definition, nameplates: 0, hudScale: 90 }, false)
   // Copy both layers in the same task, before WebGL presents its back buffer.
   const scene = document.querySelector('#world')

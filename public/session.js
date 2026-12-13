@@ -155,7 +155,7 @@ function avatar(p) {
 }
 
 // A session owns all live services and the event listeners on its page.
-export function createSession(window, locale) {
+export function createSession(window, locale, seedSource = newSeed) {
   const { document, navigator, location, performance, WebSocket, ArrayBuffer } = window
   const lifetime = new window.AbortController()
   const { signal } = lifetime
@@ -229,7 +229,7 @@ export function createSession(window, locale) {
     last = 0,
     sent = 0
   let cup
-  let setupSeed = newSeed()
+  let setupSeed = seedSource()
   let focusByPad = false,
     toastTimer
   let film, clips = [], playback
@@ -1269,7 +1269,7 @@ export function createSession(window, locale) {
     touch.start()
     cup = series
     prepareCup(cup, session.world)
-    if (slot === undefined && !config.practice) setupSeed = newSeed()
+    if (slot === undefined && !config.practice) setupSeed = seedSource()
     if (config.practice) coach(session.world, controls)
     inputs.length = 0
     lastDrift = false

@@ -102,6 +102,19 @@ docker logs turbo-tails | npm run --silent insights > race-report.html
 
 The second command uses a container named `turbo-tails`. Open the HTML file locally. Compare similar samples by build, circuit, car, driver, display and input. A report represents a single player's attempt. Several players can report the same race, so counts cannot identify unique players. Online action estimates use confirmed snapshots and may combine events occurring between updates. Frame timing excludes countdowns, background intervals and network holds. The build label comes from the loaded client in local exports and the receiving server in server logs.
 
+## Check 4K performance
+
+Run `npm run --silent test:4k` from a source checkout on a machine with hardware-accelerated Chrome. On Linux, set `CHROME_BIN` to the browser executable. The test locks native resolution and drives every circuit solo and in split screen. Each JSON sample includes the actual grid, simulation ticks, frame times and shadow passes. A sample misses the target if it averages below 59 fps or loses native 3840 × 2160 rendering or full shadows.
+
+For shorter comparisons, repeat the same race seed, grid size and sample duration on both builds. These commands cover Forêt Astrale and Palais de Givre, then Baie Azur and Canyon Solaire. Circuit numbers start at zero.
+
+```sh
+npm run --silent test:4k -- --seed=5 --racers=12 --ms=10500 5 9
+npm run --silent test:4k -- --seed=25 --racers=12 --ms=10500 0 1
+```
+
+Samples longer than 30 seconds use 5 laps so the race can stay active for the full minute. Lap count affects where weather and alternate routes appear. Compare runs with the same seed and lap count. Frame times also depend on the machine, browser and other running applications.
+
 ## Contribute
 
 [![CI](https://github.com/LLM-4-People/turbo-tails/actions/workflows/ci.yml/badge.svg)](https://github.com/LLM-4-People/turbo-tails/actions/workflows/ci.yml) · [Workflow](.github/workflows/ci.yml)

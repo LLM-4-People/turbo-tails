@@ -1,3 +1,4 @@
+import { vectorAt } from './mesh.js'
 import { channel, cutBridge, cutEdge, cutEdgeDepth, depth, express, routeLength, scenic } from './branches.js'
 import { archFloor, bankLength, bankLevel, bankScale, environment, guardRail, outerShore, projectedStrip } from './environment.js'
 import { emblem } from './pickups.js'
@@ -522,7 +523,7 @@ function gateway(draw, { at }, f, t) {
     const pt = (x, y, z, out) => at(f.start + z, s * x, y + gateLift, out)
     for (let i = 0; i < forkFrame.vertices.length; i++) {
       const { x, y, z } = forkFrame.vertices[i]
-      vectors[i] = pt(x, y, z, vectors[i])
+      vectors[i] = pt(x, y, z, vectorAt(vectors, i))
     }
     for (const { a, b, c, d, color } of forkFrame.faces) {
       const m = color === null ? -1 : -34
@@ -823,7 +824,7 @@ function plant(draw, world, id, arm, p, q, j, t, index, large, sample, armIndex,
     return points[k] ??= projectPoint(world, sample(z + 3 * step, world.bankLimit).arms[armIndex].v[j + side])
   }
   let left, right, across
-  const floor = (d, a) => {
+  const floor = (d, a, out = [0, 0, 0]) => {
     const r = clamp((a - 10) / span, 0, 1)
     const end = clamp(z + 3 * Math.ceil((d - z) / 3), fork.start + 3, fork.end)
     const step = (end - z) / 3
@@ -835,7 +836,8 @@ function plant(draw, world, id, arm, p, q, j, t, index, large, sample, armIndex,
     const corner = across ? edge(step - 1, 1) : edge(step, 0)
     const c = Math.min(r, s), k = Math.abs(r - s)
     const mixAxis = i => left[i] * (1 - c - k) + corner[i] * k + right[i] * c
-    return [mixAxis(0), mixAxis(1), mixAxis(2)]
+    for (let i = 0; i < 3; i++) out[i] = mixAxis(i)
+    return out
   }
   const base = floor(z, x)
   if (base[2] < -1 || Math.abs(base[0]) > base[2] * world.sideLimit + h) return
@@ -856,8 +858,8 @@ function plant(draw, world, id, arm, p, q, j, t, index, large, sample, armIndex,
   // Straight edges of a foundation have consecutive corners at equal
   // depth. Reuse the diagonal already sampled for those corners.
   let previous, row, side, seams
-  const foot = (d, a) => {
-    const point = floor(d, a)
+  const foot = (d, a, _, out) => {
+    const point = floor(d, a, out)
     if (d === row && d !== z && side !== across) (seams ??= []).push(previous, point, left, right)
     previous = point
     row = d

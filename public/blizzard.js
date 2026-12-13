@@ -5,7 +5,7 @@ import { fillSymbol, passages, routeColor } from './route-map.js'
 import { rooted } from './landscape.js'
 import { mix, mod, sides, smooth, tau } from './math.js'
 import { shoreline, zoneAt } from './track.js'
-import { spar } from './mesh.js'
+import { spar, vectorAt } from './mesh.js'
 import { orb } from './pageant.js'
 import { instanceBy } from './instance.js'
 
@@ -319,7 +319,7 @@ function sculpture(row) {
 function outcrop({ quad, billboard, vectors = [] }, world, row, alpha) {
   const { points, faces, lights } = row.sculpture ??= sculpture(row)
   for (const { index, x, y, z } of points)
-    vectors[index] = world.at(row.d + z, row.q.center + x, row.q.y + y, vectors[index])
+    vectors[index] = world.at(row.d + z, row.q.center + x, row.q.y + y, vectorAt(vectors, index))
   for (const [a, b, c, d, color, m, uv, light] of faces)
     quad(vectors[a.index], vectors[b.index], vectors[c.index], vectors[d.index], color, m, uv, alpha, light)
   for (const tip of lights) billboard(vectors[tip.index], 3, 3, undefined, row.palette[2], alpha * .54, -9)
@@ -404,7 +404,7 @@ export function glacierSection(draw, world, w, p, z, f, t) {
   const fade = visibility(delta, world.compact ? 95 : 136, world)
   if (a.landmark && draw.atlas?.wilds) {
     const { x, height, index, ground } = a.landmark
-    const at = (d, u, y) => world.at(d, a.q.center + u, y)
+    const at = (d, u, y, out) => world.at(d, a.q.center + u, y, out)
     rooted(draw.quad, at, { height: () => ground }, z, x, height, height,
       draw.atlas.wilds[index], .403, index ? 0 : .02 * sin(.052 * t + a.phase), 0, world)
   } else if (a.bridge || (feature(a) && fade > .02 && (!world.compact || i % 4 < 2))) {

@@ -5,12 +5,12 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { parseArgs } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
-import { circuits, gridSize, minRacers, maxRacers, hz, maxLaps } from '../public/track.js'
-import { definitions } from '../public/visual-options.js'
-import { profileKey } from '../public/profile-storage.js'
+import { circuits, hz, maxLaps } from '../public/track.js'
+import { nativeDefinition } from '../public/visual-options.js'
 import { shadowEdge } from '../public/lighting.js'
 import { buildClient } from './client.js'
-import { launchProfile } from './browser-session.js'
+import { launchProfile, prepareProfile } from './browser-session.js'
+import { raceRanges } from './runtime.js'
 import { localServer } from './local-server.js'
 import { footprint, graphics, telemetry, transfers } from './client-metrics.js'
 import { linuxMeter } from './linux-meter.js'
@@ -29,8 +29,7 @@ const views = {
 
 function configuration() {
   const ranges = {
-    circuit: [5, 0, circuits.length - 1], racers: [gridSize, minRacers, maxRacers],
-    seed: [12345, 0, 0xffffffff], seconds: [30, 2, 90], idle: [5, 1, 60], warmup: [5, 1, 30],
+    ...raceRanges, seconds: [30, 2, 90], idle: [5, 1, 60], warmup: [5, 1, 30],
   }
   const options = Object.fromEntries(Object.keys(ranges).map(key => [key, { type: 'string' }]))
   options.native = { type: 'boolean', default: false }
@@ -62,11 +61,8 @@ async function run(profile, context, server, url, options) {
   }
   // Keep all pixels and full shading in fixed-resolution comparisons,
   // including when an overloaded device would normally resize mid-race.
-  if (options.native) settings.settings.definition = definitions.findIndex(mode => mode.floor === 0)
-  await page.addInitScript(({ key, settings }) => {
-    if (location.protocol === 'http:' && !localStorage.getItem(key))
-      localStorage.setItem(key, JSON.stringify(settings))
-  }, { key: profileKey, settings })
+  if (options.native) settings.settings.definition = nativeDefinition()
+  await prepareProfile(page, settings)
   const meter = await clientMeter(pid)
   const result = {
     options, circuit: circuits[options.circuit], browser: browser.version(), node: process.version,

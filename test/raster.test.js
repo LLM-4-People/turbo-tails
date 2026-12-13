@@ -131,3 +131,37 @@ test('a patch with four depths keeps perspective-correct colors across its diago
   }
   assert.deepEqual(screen.frame.data, expected)
 })
+
+test('a hidden row end preserves gaps and depth ties at the tolerance edge', () => {
+  const size = 33, screen = target(size, size)
+  const mesh = sculpt(0, 2, [({ patch }) => {
+    // The near edge ends one Float32 step below pixel (32, 31).
+    // Its tiny negative weight on the far corner is inside the edge tolerance.
+    patch('body', 'light', 0x5cabf0, 1, 1, (u, v) =>
+      v ? [-32, -32, -1] : u ? [16, -15 - 2 ** -19, 0] : [-16, 16, 0])
+  }])
+  const edge = 31 * size + 32
+  const holes = [11 * size + 8, 30 * size + 29, 31 * size + 16]
+  screen.depth.fill(2)
+  screen.depth[edge] = 1
+  for (const k of holes) screen.depth[k] = 0
+  screen.draw(mesh, studioFrame(0, 0, 1), [2 / size, 2 / size, 0, 0])
+  const expected = new Uint8ClampedArray(screen.frame.data.length)
+  for (const k of [edge, ...holes]) expected.set([92, 171, 240, 255], k * 4)
+  assert.deepEqual(screen.frame.data, expected)
+  // The winning unrounded depth at the edge writes color but rounds back to one.
+  assert.equal(screen.depth[edge], 1)
+})
+
+test('a covered prefix retains the original interpolation rounding at a lone visible pixel', () => {
+  const size = 21, screen = target(size, size)
+  const mesh = sculpt(0, 2, [({ patch }) => {
+    patch('body', 'light', u => u ? 0xff0000 : 0, 1, 1, (u, v) => [20 * u - 10, 10 - 20 * v, 0])
+  }])
+  screen.depth.fill(2)
+  screen.depth[10] = 0
+  screen.draw(mesh, studioFrame(0, 0, 1), [2 / size, 2 / size, 0, 0])
+  // Adding 1/20 ten times leaves red just below 127.5. Restarting here would give 128.
+  assert.equal(screen.frame.data[4 * 10], 127)
+  assert.equal(screen.depth[10], 1)
+})
