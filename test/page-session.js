@@ -4,13 +4,16 @@ export const waitForLanguage = page => page.locator('html[data-language]').waitF
 
 // Replace only the entry point on a test page. Exercise the same factory as
 // a normal launch without rewriting application code or bundling test hooks.
-export function observeSession(page) {
+export async function observeSession(page, seed) {
+  if (seed !== undefined) await page.addInitScript(value => {
+    window.testSeedSource = () => value
+  }, seed)
   return page.route('**/main.js', (route) => route.fulfill({
     contentType: 'text/javascript',
     body: `import { createSession } from './session.js'
       import { prepareLanguage } from './languages.js'
       const locale = await prepareLanguage(window)
-      const session = createSession(window, locale)
+      const session = createSession(window, locale, window.testSeedSource)
       window.game = () => session`,
   }))
 }

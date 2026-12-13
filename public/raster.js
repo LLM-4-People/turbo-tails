@@ -229,12 +229,23 @@ function paint(p, q, width, pixels, depth, coverage, cols, rows, tail, offset = 
       const ra = p[a + 3], ga = p[a + 4], ba = p[a + 5]
       const rb = p[b + 3], gb = p[b + 4], bb = p[b + 5]
       const rc = p[c + 3], gc = p[c + 4], bc = p[c + 5]
+      // The closest vertex bounds the whole triangle. Include the same
+      // margin as the strip test for accepted samples just outside an edge.
+      const nearest = Math.max(za, zb, zc) * depthAllowance
       const wide = x1 - x0 >= wideSpan
       for (let row = y0; row <= y1; row++) {
+        let k = (row * width + x0) >>> 0
+        let end = (row * width + x1) >>> 0
+        // Trim only the right edge. Barycentric sums still start at x0,
+        // keeping the original rounding at every surviving sample.
+        if (depth[end] >= nearest) {
+          do {
+            end--
+          } while (end >= k && depth[end] >= nearest)
+          if (end < k) continue
+        }
         let u = (x0 - x) * du - ((row - y) * cx) / det
         let v = (x0 - x) * dv + ((row - y) * bx) / det
-        let k = (row * width + x0) >>> 0
-        const end = (row * width + x1) >>> 0
         // Walk to the first covered sample without interpolating depth.
         // Keep repeated additions so shared edges round exactly as before.
         if (wide) {

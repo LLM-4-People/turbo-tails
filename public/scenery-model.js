@@ -553,7 +553,13 @@ export function sceneryModel(quad, root, frame, width, height, tile, color = 0xf
     if (floor && !dy) {
       const base = floor(dx, dz, q)
       base[1] -= .016
-      points[i] = base
+      // Fork sills need the same contact offset. A surface can also
+      // return a borrowed camera point, which the model must never retain.
+      if (base !== q) {
+        q[0] = base[0]
+        q[1] = base[1]
+        q[2] = base[2]
+      }
     } else {
       q[0] = x + c*dx + s*dz
       q[1] = y + dy

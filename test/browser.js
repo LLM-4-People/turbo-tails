@@ -11,14 +11,15 @@ import { sessionBrowser } from './session-browser.js'
 import { loadingBrowser } from './loading-browser.js'
 import { selectionBrowser } from './selection-browser.js'
 import { raceRulesBrowser } from './race-rules-browser.js'
-import { shadowEdge } from '../public/lighting.js'
-import { countViews, measureFrames, uhdView } from '../scripts/frame-meter.js'
-import { browserSession } from '../scripts/browser-session.js'
+import { nativeDefinition } from '../public/visual-options.js'
+import { uhdBrowser, uhdOptions } from './uhd-browser.js'
+import { uhdView } from '../scripts/frame-meter.js'
+import { browserSession, prepareProfile } from '../scripts/browser-session.js'
 import { cars, circuits, hz, pilots } from '../public/track.js'
 import { bankThreshold } from './bank-threshold.js'
 import { checkStyles } from './styles-browser.js'
 
-const uhd = process.argv.includes('--4k')
+const uhd = uhdOptions(process.argv.slice(2))
 const { browser, server, url, close } = await browserSession()
 const errors = []
 let stylesChecked = false
@@ -47,8 +48,9 @@ async function openPage({ mobile = false, canvasOnly = false, deviceScaleFactor 
   p.on('response', (r) => {
     if (r.status() >= 400) errors.push(r.url())
   })
-  await observeSession(p)
-  if (!uhd) await p.addInitScript(observeGlyphs, glyphs)
+  await observeSession(p, uhd?.seed)
+  if (uhd) await prepareProfile(p, { options: { racers: uhd.racers }, settings: { definition: nativeDefinition() } })
+  else await p.addInitScript(observeGlyphs, glyphs)
   if (meter) await p.addInitScript((bankThreshold) => {
     const connect = AudioNode.prototype.connect
     window.levels = []
@@ -885,39 +887,6 @@ async function graphics() {
   await fallback.close()
   console.log('Weather, routes, recovery, tunnels, replay, split views and Canvas fallback passed')
 }
-// Opt in on a hardware-accelerated machine. Count presented game views
-// rather than callbacks from an idle tab or a paused simulation.
-async function checkUHD() {
-  const p = await page()
-  const viewCount = await p.evaluateHandle(countViews)
-  const first = process.argv.indexOf('--4k') + 1
-  const choices =
-    process.argv.length > first ? process.argv.slice(first).map(Number) : [...circuits.keys()]
-  for (const circuit of choices)
-    for (const seats of [1, 2]) {
-      assert.ok(circuits[circuit])
-      if (seats === 2) await go(p, 'multi')
-      await go(p, seats === 2 ? 'split' : 'quick')
-      await go(p, 'pick-power-2')
-      await go(p, 'browse-circuit')
-      await go(p, 'pick-circuit-' + circuit)
-      await go(p, 'launch')
-      await go(p, 'race')
-      await wait(p,'race')
-      await p.keyboard.down('ArrowUp')
-      if (seats === 2) await p.keyboard.down('w')
-      await p.waitForFunction(() => game().world.tick >= 60)
-      const stats = await p.evaluate(measureFrames, { seats, ms: 6500, viewCount })
-      console.log(circuits[circuit], seats, 'seats at 3840x2160', stats)
-      assert.equal(stats.shadowViews[shadowEdge], stats.frames * seats, 'Compact shading at UHD')
-      assert.ok(stats.fps >= 59, 'Below the 60 Hz target')
-      await p.keyboard.up('ArrowUp')
-      if (seats === 2) await p.keyboard.up('w')
-      await p.keyboard.press('Escape')
-      await go(p, 'quit')
-    }
-  await p.close()
-}
 async function setupChecks() {
   await sessionBrowser({ page, go })
   await loadingBrowser({page,go,wait})
@@ -931,7 +900,7 @@ async function settingsChecks() {
   await bindingBrowser(api)
 }
 try {
-  if (uhd) await checkUHD()
+  if (uhd) await uhdBrowser({ page, go, wait, errors }, uhd)
   else if (process.argv.includes('--reports')) await reportsBrowser({ page, go, wait })
   else if (process.argv.includes('--tilt')) await tiltBrowser({ page, go, wait })
   else if (process.argv.includes('--setup')) await setupChecks()

@@ -2,6 +2,7 @@
 // Installed Chrome on Windows exercises the same input and GPU stack as
 // players. CI can point to a pinned Chromium build for exact asset checks.
 import { chromium } from 'playwright'
+import { profileKey } from '../public/profile-storage.js'
 import { localServer } from './local-server.js'
 
 function browserOptions({ args = [], ...options } = {}) {
@@ -58,6 +59,14 @@ async function guard(context) {
     await context.close()
     throw error
   }
+}
+
+// Initialize only an empty profile, preserving changes across navigations.
+export function prepareProfile(page, settings) {
+  return page.addInitScript(({ key, settings }) => {
+    if (location.protocol === 'http:' && !localStorage.getItem(key))
+      localStorage.setItem(key, JSON.stringify(settings))
+  }, { key: profileKey, settings })
 }
 
 export async function launchProfile(profile, options) {

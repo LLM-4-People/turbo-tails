@@ -1,6 +1,6 @@
 import { definitions, visualDefaults } from './visual-options.js'
 import { surfaceBatch, surfaceBuffer, fallScale, ink, rgb, stride } from './stream.js'
-import { raceView } from './camera.js'
+import { createRaceView } from './camera.js'
 import { routed } from './channels.js'
 import { daylight, vista } from './vista.js'
 import { bottle, flight } from './toss.js'
@@ -407,7 +407,7 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
     coverage(alpha, falling) { coverage = falling ? alpha * fallScale : alpha },
     fade(alpha) { opacity *= alpha },
   }
-  const history = new WeakMap()
+  const raceView = createRaceView()
   const crop = {}
   function drawView(w, p, viewport, camera, compact, rect) {
     const { id, circuit: course = id } = w.track
@@ -416,7 +416,7 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
     const route = junction(w.track, p.d)
     const cold = glacierSky(w.track, route, p.d)
     const ascent = skyView(route, p.d)
-    const world = raceView(w, p, camera, viewport, ascent, history)
+    const world = raceView(w, p, camera, viewport, ascent)
     const { lens, skyline, horizon, bank } = world
     const wet = diveState(w.track, p.d, world.rear, 0, world.eye)
     world.immersion=camera.immersion=wet[0]

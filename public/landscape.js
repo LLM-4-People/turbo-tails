@@ -76,11 +76,11 @@ export function rooted(quad, at, layout, z, x, width, height, uv, pivot, sway = 
   }
   // Forks supply their own interpolator over the exact deck triangles.
   // Their cross-section can run right to left, opposite to the road frame.
-  const point = (d, u) => at(d, u, layout.height(d, side, Math.abs(u)) + base)
+  const point = (d, u, out) => at(d, u, layout.height(d, side, Math.abs(u)) + base, out)
   const root = point(z, x), right = point(z, x + 1)
   const frame = world?.frame?.(z) ?? { c: 1, s: 0 }
   const reverse = (right[0] - root[0]) * frame.c < (right[2] - root[2]) * frame.s ? -1 : 1
-  const floor = (dx, dz) => point(z + dz, x + reverse * dx)
+  const floor = (dx, dz, out) => point(z + dz, x + reverse * dx, out)
   sceneryModel(quad, root, frame, width * reverse, height, uv, 0xffffff, 1, sway * reverse,
     pivot, world?.sideLimit, floor)
 }

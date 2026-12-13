@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { glacier, sky, junction, water } from '../public/branches.js'
-import { cameraFor, chaseFrame, projector, rigs } from '../public/camera.js'
+import { glacierSection } from '../public/blizzard.js'
+import { roadFork } from '../public/divide.js'
+import { gantry } from '../public/gantry.js'
+import { cameraFor, chaseFrame, createRaceView, projector, raceView, rigs } from '../public/camera.js'
 import { environment, labelVisibility, objectVisibility, viewBounds, visibility } from '../public/environment.js'
 import { createGame } from '../public/game.js'
 import { rampLength } from '../public/gaps.js'
@@ -11,6 +14,41 @@ import { sight, visibleObjects } from '../public/track.js'
 
 const rear = Math.PI, side = rear / 2
 const orientation = yaw => ({ orbit: true, rear: 9, cos: Math.cos(yaw), sin: Math.sin(yaw) })
+
+test('each renderer can reuse a finished seat without changing a single projected coordinate', () => {
+  const w = createGame(333, { circuit: 8, laps: 3 }, [{}, {}])
+  const render = createRaceView(), independent = createRaceView(), history = new WeakMap()
+  let first, point, held, saved
+  for (const [i, x] of [0, side, rear, 0].entries()) {
+    const p = w.players[i % 2]
+    Object.assign(p, { d: 251.125 + i * 17, v: 33 + i * 9, lateral: i - 1 })
+    w.tick++
+    const camera = cameraFor(w.track, p)
+    if (x) camera.chase = { mix: rigs[0], x, y: .1, field: 1 }
+    const expected = raceView(w, p, camera, 640, 0, history)
+    const view = render(w, p, camera, 640, 0)
+    const origin = view.frame(-Infinity)
+    const v = view.at(p.d, 2, 1)
+    if (!i) {
+      first = origin
+      point = v
+      const other = independent(w, p, camera, 640, 0)
+      held = [other.frame(-Infinity), other.at(p.d, 2, 1)]
+      saved = structuredClone(held)
+    }
+    assert.equal(origin, first)
+    assert.equal(v, point)
+    assert.deepEqual(v, expected.at(p.d, 2, 1))
+    assert.notEqual(view.at(p.d, 2, 1), v)
+    for (const d of [-Infinity, p.d, p.d + .25, Infinity]) {
+      assert.deepEqual(view.frame(d), expected.frame(d))
+      const out = []
+      assert.equal(view.vergeAt(d, 14, .3, out, 22), out)
+      assert.deepEqual(out, expected.vergeAt(d, 14, .3, undefined, 22))
+    }
+    assert.deepEqual(held, saved)
+  }
+})
 
 test('turning the camera transfers sight between directions without drawing two full tracks', () => {
   const d = -7.9
@@ -62,6 +100,32 @@ test('a rear look includes live rows behind the kart while forward planning and 
 // target. Both a split view and a second lap reuse the same course caches.
 const tiles = Array(9).fill([0, 0, .09, .12])
 const atlas = { foliage: tiles, props: tiles, places: tiles, wilds: tiles }
+test('reusable scenery meshes never retain the seat’s borrowed camera points', () => {
+  const w = createGame(333, { circuit: 8, laps: 3 }, [{}])
+  const [p] = w.players
+  const fork = w.track.forks[0]
+  const ice = w.track.voyages.find(f => f.kind === glacier)
+  const render = createRaceView()
+  for (const feature of [null, fork, ice]) {
+    p.d = feature?.start ?? 0
+    const world = render(w, p, cameraFor(w.track, p), 640, 0)
+    world.layout = environment(w.track, w.seed)
+    world.sideLimit = 1
+    const { at } = world, borrowed = new Set()
+    world.at = (d, x, y, out) => {
+      const point = at(d, x, y, out)
+      if (!out) borrowed.add(point)
+      return point
+    }
+    const draw = { atlas, quad() {}, billboard() {}, vectors: [] }
+    if (!feature) gantry(draw.quad, world.at, w, 0, 0, 0, false, draw.vectors)
+    else if (feature === fork) roadFork(draw, world, w, p, fork.start, fork, 0)
+    else for (let d = ice.start; d < ice.start + 60; d += 3) glacierSection(draw, world, w, p, d, ice, 0)
+    assert.ok(draw.vectors.length)
+    assert.ok(draw.vectors.every(v => !borrowed.has(v)))
+  }
+})
+
 function scene(w, yaw, simple = false) {
   const [p] = w.players
   const camera = cameraFor(w.track, p)

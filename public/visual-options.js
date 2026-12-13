@@ -11,6 +11,12 @@ export const definitions = [
   { label: words.prefsNativeResolution, floor: 0 },
 ]
 
+// Benchmarks and gallery shots keep the requested resolution for the
+// entire scene, including the first frames after a new course loads.
+export function nativeDefinition() {
+  return definitions.findIndex(mode => mode.floor === 0)
+}
+
 export const visualOptions = [
   {
     section: 'camera', key: 'fov', label: words.prefsFieldOfView,

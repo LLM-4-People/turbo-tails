@@ -13,6 +13,7 @@ import { swayRoll } from './fizz.js'
 import { conditions } from './weather.js'
 import { visualDefaults } from './visual-options.js'
 import { instance } from './instance.js'
+import { vectorAt } from './mesh.js'
 
 const lateral = (p, line) => p.x * roadHalfWidth * (line?.scale ?? 1) * recoveryPan(p)
 // Grade each corner by its location. A wider split needs a longer radius
@@ -76,9 +77,18 @@ const neutral = { mix: rigs[0], field: 1 }
 export const cameraNames = labels(rigs.map(rig => rig[0]))
 export const cameraIndex = (i) => (Number.isInteger(i) && i >= 0 && i < rigs.length ? i : 0)
 
+// Each renderer consumes a complete seat before starting the next one.
+// Share its temporary coordinates between views, but keep standalone
+// projections independent and chase history keyed by driver.
+export function createRaceView() {
+  const history = new WeakMap()
+  const pool = { points: [], vectors: [] }
+  return (w, p, camera, viewport, ascent) => raceView(w, p, camera, viewport, ascent, history, pool)
+}
+
 // Both renderers follow the same lens and pose, even before the first
 // orbit input. A flyover, replay or garage shot has its own clock.
-export function raceView(w, p, camera, viewport, ascent, history) {
+export function raceView(w, p, camera, viewport, ascent, history, pool) {
   const { exhibit, replay, flyover, chase } = camera
   const speed = chaseMotion(p, flyover || replay || exhibit ? null : history, w.tick)
   const view = stabilizeChase(speed, chase?.movement)
@@ -86,7 +96,7 @@ export function raceView(w, p, camera, viewport, ascent, history) {
   const rise = flyover || replay ? 0 : ascent
   const skyline = exhibit?.horizon ?? replay?.horizon ?? flyover?.horizon ?? raceHorizon(camera, rise)
   const rig = chaseFrame(chase, viewport, focal, trailing(focal, view.pace), skyline, 294 + 30 * view.pace, camera)
-  const world = projector(w, p, camera, rig?.lens ?? focal, viewport, rise, view, rig)
+  const world = projector(w, p, camera, rig?.lens ?? focal, viewport, rise, view, rig, pool)
   world.skyline = skyline
   world.horizon = rig?.horizon ?? skyline
   world.bank = world.bend * view.roll * world.cos + swayRoll * (camera.sway ?? 0)
@@ -233,7 +243,7 @@ export function chaseFrame(view, width, focal, boom, skyline, ground, camera) {
 // Accumulate bends in both directions from the kart, then transform each
 // road cross-section into camera space once. All renderers, props and
 // vehicles sample the same banked ribbon, including behind the start line.
-export function projector(w, p, camera, lens, viewport, rise, view, rig) {
+export function projector(w, p, camera, lens, viewport, rise, view, rig, pool) {
   view ??= stabilizeChase(chaseMotion(p), camera.chase?.movement)
   const { track } = w
   const { heightAt, pitch, line } = camera
@@ -244,7 +254,10 @@ export function projector(w, p, camera, lens, viewport, rise, view, rig) {
   const bounds = viewBounds(p.d, rig, rear)
   const metre = Math.floor(p.d)
   const first = orbit ? bounds.start - 25 : metre - 14
-  const points = new Array(orbit ? bounds.end + 27 - first : sight + 40)
+  const count = orbit ? bounds.end + 27 - first : sight + 40
+  const points = pool?.points ?? []
+  const vectors = pool?.vectors
+  let cursor = 0
   const pan = view.pan * (1 - weight)
   const height = camera.exhibit?.eye ?? camera.replay?.eye ?? rig?.eye ?? radius * (294 + view.pace * 30) / lens
   // Follow a deliberate dive through its full depth so the near rim
@@ -273,10 +286,10 @@ export function projector(w, p, camera, lens, viewport, rise, view, rig) {
     // Long courses can show two forks at once. Keep each shoulder
     // aligned to its own deck, advancing only at the next boundary.
     let fork, boundary = origin
-    for (let i = origin - first; i >= 0 && i < points.length; i += direction) {
+    for (let i = origin - first; i >= 0 && i < count; i += direction) {
       const d = first + i
       if (d === boundary) {
-        fork = sectionAt(track.forks, track.length, d, backwards ? 0 : points.length - 1 - i, backwards ? i : 0)
+        fork = sectionAt(track.forks, track.length, d, backwards ? 0 : count - 1 - i, backwards ? i : 0)
         if (fork) boundary = backwards ? Math.ceil(fork.start) - 1 : Math.ceil(fork.end)
       }
       const delta = d - p.d
@@ -292,22 +305,21 @@ export function projector(w, p, camera, lens, viewport, rise, view, rig) {
       const v = z + origin - p.d
       const extra = line?.extra?.(d) ?? 0
       const depthAt = v + extra
-      points[i] = {
-        x: orbit ? u * cos - depthAt * sin + bias : u,
-        y: heightAt(d) - base - pitchOffset(pitch * direction, gap) - eye + shift,
-        z: orbit ? u * sin + depthAt * cos + radius : v + rear + extra,
-        spread,
-        s: Math.sin(angle - yaw),
-        c: Math.cos(angle - yaw),
-        slope: curvature * banking,
-      }
+      const q = points[i] ??= {}
+      q.x = orbit ? u * cos - depthAt * sin + bias : u
+      q.y = heightAt(d) - base - pitchOffset(pitch * direction, gap) - eye + shift
+      q.z = orbit ? u * sin + depthAt * cos + radius : v + rear + extra
+      q.spread = spread
+      q.s = Math.sin(angle - yaw)
+      q.c = Math.cos(angle - yaw)
+      q.slope = curvature * banking
       x += direction * Math.sin(a)
       z += direction * Math.cos(a)
       angle = clamp(angle + k, -1.29, 1.29)
     }
   }
   function frame(d, out) {
-    const t = clamp(d - first, 0, points.length - 2)
+    const t = clamp(d - first, 0, count - 2)
     const i = Math.floor(t),
       a = points[i],
       b = points[i + 1],
@@ -331,19 +343,29 @@ export function projector(w, p, camera, lens, viewport, rise, view, rig) {
     out[2] = q.z + x * sin - arm * (q.s + sin)
     return out
   }
+  // A cross section usually projects several consecutive points at
+  // the same distance. Keep fractional interpolation private to at().
   const scratch = {}
+  let previous, current
+  function sample(d) {
+    if (d !== previous) {
+      current = frame(d, scratch)
+      previous = d
+    }
+    return current
+  }
   function point(q, x, y, out, banked) {
     const arm = x + (banked - x) * q.spread
     out[1] = q.y + y - banked * q.slope
     return offset(q, x, arm, out)
   }
-  function at(d, x, y = 0, out = [0, 0, 0]) {
-    return point(frame(d, scratch), x, y, out, clamp(x, -bankLimit, bankLimit))
+  function at(d, x, y = 0, out = vectorAt(vectors, cursor++)) {
+    return point(sample(d), x, y, out, clamp(x, -bankLimit, bankLimit))
   }
   // The verge spans one face from the rail to the shoreline. Interpolate
   // the bank between those ends. A divided road has its own cross section.
-  function vergeAt(d, x, y, out = [0, 0, 0], width) {
-    const q = frame(d, scratch)
+  function vergeAt(d, x, y, out = vectorAt(vectors, cursor++), width) {
+    const q = sample(d)
     const inner = Math.sign(x) * vergeStart
     const banked = !q.spread && Math.abs(x) > vergeStart && width > bankLimit
       ? inner + (x - inner) * (bankLimit - vergeStart) / (width - vergeStart)
