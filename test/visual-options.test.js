@@ -5,7 +5,7 @@ import { cameraFor, cameraNames, chaseFrame, raceHorizon } from '../public/camer
 import { chaseMotion, stabilizeChase } from '../public/channels.js'
 import { archFloor, labelVisibility } from '../public/environment.js'
 import { createGame } from '../public/game.js'
-import { hudLayout, inventoryScale } from '../public/hud-layout.js'
+import { cueWidth, eventWidth, hudLayout, inventoryScale } from '../public/hud-layout.js'
 import { hz } from '../public/track.js'
 import { visualDefaults } from '../public/visual-options.js'
 
@@ -122,14 +122,35 @@ test('the map, lap panel and inventory share available space across aspect ratio
   }
 })
 
+test('split names clear the event description and clock across the wide layout boundary', () => {
+  for (const width of [480, 960, 1280, 1920]) for (const right of [0, 70]) {
+    for (const hudScale of [80, 85, 100, 125]) {
+      const q = hudLayout(width * 720 / 1080, 1080, right, 0, { hudScale })
+      assert.ok(q.nameEnd > 200 && q.nameEnd <= q.edge - 182)
+      if (q.narrow || q.overhead) assert.equal(q.nameEnd, q.edge - 182)
+      else {
+        assert.ok(q.nameEnd + 10 <= (q.W - eventWidth) / 2)
+        assert.ok((q.W + eventWidth) / 2 + 10 < q.edge - 170)
+      }
+    }
+  }
+})
+
 test('the active bonus clears the clock, two-way signs and pickup banner on small seats', () => {
   for (const [width, height, right, touch] of [
     [320, 280, 102, 59], [420, 360, 102, 61], [568, 320, 102, 60], [800, 600, 56, 0], [600, 480, 96, 65], [512, 440, 52, 0],
-    [390, 342, 0, 0], [390, 844, 100, 70], [960, 1080, 70, 0], [1280, 720, 56, 0],
+    [390, 342, 0, 0], [390, 844, 100, 70], [960, 1080, 70, 0], [1280, 720, 56, 0], [915 / 2, 412, 0, 0],
   ]) for (const hudScale of [80, 100, 125]) for (const mapScale of [60, 100, 140]) {
     const q = hudLayout(width * 720 / height, height, right, touch, { hudScale, mapScale })
     const header = q.overhead ? q.mapTop + q.mapWidth / 2 + 42 : q.narrow ? 150 : 49
     const k = inventoryScale(q.W, q.belt, header, q.narrow)
+    const y = header + 91
+    assert.equal(cueWidth(q, 0, y), undefined)
+    const max = cueWidth(q, k, y)
+    if (y + 26 > q.belt - k * (q.narrow ? 190 : 158)) {
+      assert.ok(max > 150)
+      assert.ok((q.W + max) / 2 + 8 <= q.W - 16 - (q.narrow ? 197 : 334) * k + 1e-6)
+    } else assert.equal(max, undefined)
     assert.ok(k > .6 && k <= 1)
     assert.ok(q.belt - k * (q.narrow ? 190 : 158) >= 116 - 1e-6)
     if (!q.narrow) {

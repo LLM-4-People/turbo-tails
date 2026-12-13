@@ -1,29 +1,73 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cutBridge, cutEdgeDepth, express, glacier, rescueTicks, routeLength, scenic, sky, water } from '../public/branches.js'
+import { cutBridge, cutEdgeDepth, express, glacier, jet, jetLift, jetRadius, rescueTicks, routeLength, scenic, sky, water } from '../public/branches.js'
 import { createBindings, remap } from '../public/bindings.js'
+import { weatherFollowGold, weatherRespawnTimer } from '../public/dictionary.js'
+import { decimal, tr, useLanguage } from '../public/i18n.js'
+import { languages } from '../public/locale.js'
 import { frozenLane, snow } from '../public/glacier.js'
 import { createGame, speedLimit } from '../public/game.js'
 import { passages, routeChoices, routeColor } from '../public/route-map.js'
 import { routeCard } from '../public/signs.js'
 import { mapContext } from './map-context.js'
-import { circuits, maxLaps, powerScale } from '../public/track.js'
+import { circuits, hz, maxLaps, powerScale } from '../public/track.js'
 
 // Record the text and position actually painted for this seat. Other
 // drivers, controller type and animation do not own the lane selection.
 function readSign(w, p, { raceLabel } = createBindings()) {
-  const c = mapContext()
   const noop = () => {}
-  return ({ touch = false, slot, pad, stripe = noop } = {}) => {
+  return ({ touch = false, slot, pad, c = mapContext(), stripe = noop, oval = noop } = {}) => {
     const labels = []
     const pens = {
-      raceLabel, plate: noop, stripe, oval: noop, gradient: noop, ink: 'ink',
-      label(_, text, x, y, size, color) { labels.push({ text, x, color }) },
+      raceLabel, plate: noop, stripe, oval, gradient: noop, ink: 'ink',
+      label(_, text, x, y, size, color, align = 'center', stroke, display, maxWidth) {
+        labels.push({ text, x, color, align, maxWidth })
+      },
     }
     routeCard(c, w, p, 49, 720, 1280, touch, pens, slot, pad)
     return labels
   }
 }
+
+test('flight and respawn text clear the badge, steering chevron and gauge in every language', (t) => {
+  globalThis.document = { documentElement: {} }
+  t.after(() => { delete globalThis.document })
+  const w = createGame(385, { circuit: 0, laps: 3 }, [{}])
+  const p = w.players[0]
+  const read = readSign(w, p)
+  const f = w.track.voyages.find((v) => v.kind === sky)
+  p.d = (f.start + f.end) / 2
+  p.route = sky
+  p.altitude = jetLift(f, p.d, w.tick)
+  function check(expected, steering = false) {
+    const c = mapContext()
+    let origin, arrow, gauge, badge = -Infinity
+    c.translate = (x) => { origin = x }
+    c.rotate = () => { arrow = origin }
+    const [{ text, x, align, maxWidth: width }] = read({
+      c,
+      oval(_, color, x, y, r) { badge = Math.max(badge, origin + x + r) },
+      stripe(_, start) { gauge = start },
+    })
+    assert.equal(text, expected)
+    assert.ok(width > 0, `Unbounded meter label: ${text}`)
+    const left = align === 'left' ? x : x - width / 2
+    assert.ok(badge < left && left + width < gauge, `Badge or gauge overlaps ${text}`)
+    // Allow a full rotation of the scaled pointer.
+    if (steering) assert.ok(left + width < arrow - 15 && arrow + 15 < gauge, `Chevron crowds ${text} or gauge`)
+    else assert.equal(arrow, undefined)
+  }
+  for (const code of Object.keys(languages)) {
+    useLanguage(document, code)
+    p.rescue = 0
+    p.x = jet(f, p.d, w.tick)
+    check(tr(weatherFollowGold))
+    p.x += 2 * jetRadius
+    check(tr(weatherFollowGold), true)
+    p.rescue = rescueTicks
+    check(tr(weatherRespawnTimer, decimal(rescueTicks / hz)))
+  }
+})
 
 test('the glacier uses each seat’s real controls and keeps altitude commands exclusive to wings and fins', () => {
   const w = createGame(385, { circuit: 0, laps: 3 }, [{}])

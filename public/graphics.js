@@ -5,7 +5,7 @@ import { touchKeys } from './controls.js'
 import { createChaseView } from './orbit.js'
 import { cameraFor, cameraNames, chaseFrame, deckSpread, projectedBend, projector, raceHorizon } from './camera.js'
 import { shadeFace, createSoftware } from './software.js'
-import { hudLayout, inventoryScale } from './hud-layout.js'
+import { cueWidth, eventWidth, hudLayout, inventoryHeight, inventoryScale, inventoryWidth } from './hud-layout.js'
 import { visualDefaults } from './visual-options.js'
 import { cliff, crown, dashLength, dashSpacing, forkStructures, forkSurvey, laneMark } from './divide.js'
 import { bottle, flight } from './toss.js'
@@ -459,12 +459,12 @@ function glint(c, x, y, r) {
     y - 2
   )
 }
-function enamel(c, text, x, y, size, color = yellow, shade = '#fd8c0c') {
+function enamel(c, text, x, y, size, color = yellow, shade = '#fd8c0c', maxWidth) {
   const depth = size * 0.052
   const face = gradient(c, y - size * 0.39, size * 0.64, 'white', color, color, shade)
-  label(c, text, x, y, size, ink, 'center', size * 0.105)
-  label(c, text, x, y + depth, size, shade, 'center', size * 0.115)
-  label(c, text, x, y, size, face)
+  label(c, text, x, y, size, ink, 'center', size * 0.105, true, maxWidth)
+  label(c, text, x, y + depth, size, shade, 'center', size * 0.115, true, maxWidth)
+  label(c, text, x, y, size, face, 'center', 0, true, maxWidth)
 }
 function pulseAt(t, duration) {
   return t > 0 && t < duration ? Math.sin((Math.PI * t) / duration) : 0
@@ -535,7 +535,7 @@ function eventCard(c, next, tick, y) {
   const remaining = (warning ? next.start : next.end) - tick
   const fraction = remaining / (warning ? 120 : next.end - next.start)
   const color = warning ? ice : yellow
-  const width = name.length * 12 + 94
+  const width = Math.min(eventWidth, name.length * 12 + 94)
   c.save()
   const zoom = 1 - 0.18 * Math.max(0, 1 - (tick - next.start + 120) / 10) ** 2
   c.translate(0, y)
@@ -546,7 +546,7 @@ function eventCard(c, next, tick, y) {
   label(c, name, -28, 0, 22, 'white', 'center', 0, false, width - 72)
   label(c, tr(words.seconds, Math.ceil(remaining / hz)), width / 2 - 27, -1, 21, ink)
   const detail = tick < next.start + 150
-  if (detail) label(c, info, 0, 46, 20, 'white', 'center', 5, false)
+  if (detail) label(c, info, 0, 46, 20, 'white', 'center', 5, false, eventWidth)
   c.restore()
   return detail ? 91 : 59
 }
@@ -1879,7 +1879,7 @@ export function createGraphics({
     })
     c.drawImage(face, x - r, y - r, 2 * r, 2 * r)
   }
-  function position(c, w, p, slot, rank, lap, edge, pulse, lapPulse, local, camera) {
+  function position(c, w, p, slot, rank, lap, { edge, nameEnd }, pulse, lapPulse, local, camera) {
     const count = w.players.length
     // Reserve room throughout the field so position changes never move
     // the denominator or let a two-digit rank touch the portrait.
@@ -1895,7 +1895,7 @@ export function createGraphics({
     label(c, suffix(rank), 159 + extra, 42, 21, yellow)
     label(c, '/ ' + count, 176 + extra, 63, 19)
     if (slot) {
-      label(c, p.name, 92, 98, 20, 'white', 'left', 5, false, (edge - 182) / fit - 92)
+      label(c, p.name, 92, 98, 20, 'white', 'left', 5, false, nameEnd / fit - 92)
     }
     c.restore()
     // Reuse the lap panel briefly, keeping the road and finish clock clear.
@@ -2074,7 +2074,7 @@ export function createGraphics({
     c.translate(x, y)
     const pulse = pulseAt(tick - p.pickup, 26)
     const ready = bonusReady(p)
-    const h = stack ? 190 : 158
+    const h = inventoryHeight(stack)
     c.scale(k, k)
     mark(x - (stack ? 204 : 348), y - h - 4, stack ? 212 : 356, h + 12)
     if (p.reserve) {
@@ -2088,7 +2088,7 @@ export function createGraphics({
     const left = stack ? -96 : -218
     const prompt = stack ? -22 : -29
     const tone = ready ? yellow : silver
-    plate(c, stack ? -197 : -334, stack ? -67 : -89, stack ? 181 : 264, stack ? 63 : 85, tone)
+    plate(c, -inventoryWidth(stack), stack ? -67 : -89, stack ? 181 : 264, stack ? 63 : 85, tone)
     label(c, items[p.item], left, stack ? -50 : -65, stack ? 24 : 30, 'white', 'center', 0, true, stack ? 160 : 184)
     if (ready) {
       const span = stack ? 84 : 94
@@ -2155,24 +2155,26 @@ export function createGraphics({
     const cssHeight = window.innerHeight / (horizontal ? 2 : 1)
     const area = insets(touch, w.lesson)
     const right = !slot || slot === (horizontal ? 1 : 2) ? area.right : 0
-    const { scale, W, H, edge, bottom, narrow, overhead, mapX, mapTop, mapWidth, belt } =
-      hudLayout(width, cssHeight, right, area.bottom, settings, w.lesson, area.toolsBottom)
+    const layout = hudLayout(width, cssHeight, right, area.bottom, settings, w.lesson, area.toolsBottom)
+    const { scale, W, H, edge, bottom, narrow, overhead, mapX, mapTop, mapWidth, belt } = layout
     c.save()
     c.scale(scale, scale)
     const header = overhead && tick > 42 ? mapTop + mapWidth / 2 + 42 : narrow ? 150 : 49
     const view = tick < prev.viewUntil && cameraNames[camera]
     unit *= scale
     if (!w.lesson) {
-      // Split-screen player names can extend to the clock.
+      // Split-screen names share a row with the clock and event hints.
       mark(0, 0, slot ? W : 256, slot ? 144 : 116)
       if (!slot) mark(edge - 214, 0, 226, 122)
-      position(c, w, p, slot, rank, lap, edge, pulse, lapPulse, local, view)
+      position(c, w, p, slot, rank, lap, layout, pulse, lapPulse, local, view)
     }
+    let itemScale = 0
     if (!p.finish) {
       gauge(c, w, p, bottom, speedometer)
       if (p.item) {
         const key = touch ? tr(words.item).toUpperCase() : controls.itemLabel(seat, pad)
-        inventory(c, p, tick, W - 16, belt, key, narrow, inventoryScale(W, belt, header, narrow))
+        itemScale = inventoryScale(W, belt, header, narrow)
+        inventory(c, p, tick, W - 16, belt, key, narrow, itemScale)
       }
     }
 
@@ -2258,6 +2260,7 @@ export function createGraphics({
       const picked = tick - p.pickup
       if (offset) mark(0, header - 62, W, offset + 118)
       const y = Math.max(header + (offset || 27), H * 0.22)
+      const span = cueWidth(layout, itemScale, y)
       let cue = true
       const stunt=trickCue(p)
       const incoming = incomingBottle(w, p)
@@ -2282,20 +2285,20 @@ export function createGraphics({
         c.globalAlpha = clamp((40 - age) / 8, 0, 1)
         const lift = y - age * 0.25
         if (p.fx === 'sky' || p.fx === 'drift' || p.fx === 'overflow')
-          enamel(c, message.toUpperCase(), 0, lift, 36, '#62ffdf', '#0bc1ad')
-        else label(c, message, 0, lift, 31, yellow, 'center', 6)
+          enamel(c, message.toUpperCase(), 0, lift, 36, '#62ffdf', '#0bc1ad', span)
+        else label(c, message, 0, lift, 31, yellow, 'center', 6, true, span)
       } else if (
         track.rings?.some((o) => o.index === 0 && o.d > p.d && o.d - p.d < Math.max(47, p.v * 1.6))
       ) {
-        label(c, tr(words.hudAimForRings), 0, y, 26, yellow, 'center', 5)
+        label(c, tr(words.hudAimForRings), 0, y, 26, yellow, 'center', 5, true, span)
       } else if (route !== null && event && !p.rescue) {
         const warning = tick < next.start
         const remaining = (warning ? next.start : next.end) - tick
         const text = tr(words.hudEventCountdown, eventText(next)[0], Math.ceil(remaining / hz))
-        label(c, text, 0, y, 20, warning ? ice : yellow, 'center', 5, false)
+        label(c, text, 0, y, 20, warning ? ice : yellow, 'center', 5, false, span)
       } else if (!p.route && p.terrain === 0 && age > 40 && age < 100) {
         const key = touch ? touchKeys.drift : raceLabel(seat, 'drift', pad, !!slot)
-        label(c, tr(words.hudSurfKey, key), 0, y, 23, ice, 'center', 4, false)
+        label(c, tr(words.hudSurfKey, key), 0, y, 23, ice, 'center', 4, false, span)
       } else cue = false
       if (cue) mark(0, y - 54, W, 100)
     }
