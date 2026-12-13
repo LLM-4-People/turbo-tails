@@ -42,8 +42,8 @@ import {
   labelVisibility,
   objectVisibility,
 } from './environment.js'
-import { pipeline, passes, shadowEdge, skyDistance } from './lighting.js'
-import { family, materials, translucentFamily, panoramaOverlap } from './shaders.js'
+import { pipeline, passes, shadowEdge, skyDistance, skyDepthTest } from './lighting.js'
+import { family, materials, translucentFamily, panoramaOverlap, shoreFade } from './shaders.js'
 import {
   mod,
   hoverHeight,
@@ -232,6 +232,37 @@ export function panoramaPanels({ edge: extra, span, offset }, yaw, emit) {
     const a = Math.max(left, start), b = Math.min(right, start + 1)
     if (b > a) emit((a - origin) * span, (b - origin) * span, a - start, b - start, a < start + panoramaOverlap)
   }
+}
+
+// Only advance a contiguous stretch of opaque ground in front of every
+// backdrop triangle. Leave a metre between their submitted depths. Short
+// stretches seldom hide enough sky to pay for another draw.
+export function skyCover({ data, points }, start, count, lens) {
+  const face = 4 * stride, first = start / 6 * face
+  if (start >= count || (data[first + 3] >> 24) < 0) return 0
+  let far = 48
+  for (let i = 2; i < first; i += stride) far = Math.min(far, points[i])
+  if (far < 9) return 0
+  const side = 1 / lens[0], roll = lens[3]
+  let end = start
+  scan: for (let i = first; end < count; i += face, end += 6) {
+    const m = data[i + 3] >> 24
+    // Each quad has a single material and opacity. Exclude cutouts,
+    // snow and signed coverage, even when the visible part looks solid.
+    if ((m !== -1 && m !== -11 && (m < 0 || m >= 12)) || points[i + 6] !== 1) break
+    for (let j = i; j < i + face; j += stride) {
+      const z = points[j + 2]
+      if (!(z < far - 1)) break scan
+      if (m >= 0) {
+        // Visible fragments satisfy |X| <= side*z for rolled X. Bound
+        // both signs of u-X at the vertices. These affine bounds survive
+        // clipping and keep |u| a metre inside the shore fade.
+        const x = points[j] - roll * points[j + 1]
+        if (!(Math.abs(points[j + 4] - x) + side * z <= shoreFade - 1)) break scan
+      }
+    }
+  }
+  return end > start + 64 * 6 ? end : 0
 }
 
 // Stream the camera-relative mesh once per viewport. Indexed quads share
@@ -491,8 +522,10 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
     function drawBatch(start,end,reflections) {
       // The reversed tail uses the layer program in a single run.
       const soft = start === count
-      // One sequence spans the optional solid sky and the rest of
-      // the opaque stream. A render-state change may split a run.
+      // Rewind after the near ground and step over its covered range
+      // when the original sequence reaches it again.
+      if (!start) run = 0
+      if (!soft) while (run < cursor && runs[run + 1] <= start) run += 2
       while (start < end) {
         const slot = soft ? translucentFamily : runs[run]
         const limit = soft ? end : Math.min(runs[run + 1], end)
@@ -541,6 +574,7 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
     }
     paint({
       drawBatch, racers, reflects, castStart, sky: world.yaw ? 0 : 6,
+      cover: world.orbit || rect[2] * rect[3] < coverPixels ? 0 : skyCover(batch, castStart, count, projection),
       count,
       total: count + (6 * tail) / (stride * 4),
       rect,
@@ -564,6 +598,10 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
   const plane=[-1,0,0]
   const count=6
   quad([-1,1,2],[1,1,2],[1,-1,2],[-1,-1,2],white,-1)
+  // Perspective interpolation can make even constant opacity leak the
+  // background. Test a sloped face one Float32 step below the ground
+  // shader's .008 discard threshold in its existing warm-up draw.
+  quad([-1.8,1.8,2.25],[3.375,3.375,4.21875],[4.2,-4.2,5.25],[-2.25,-2.25,2.8125],white,-11,square,.0079999995)
   upload(batch.data, n)
   const neutral=[1,1,1]
   const pilot=[{skin:0,detail:0,bones:joints(studioFrame(0),{skin:0},0,{}),alpha:1}]
@@ -571,7 +609,7 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
   // This driver work can also delay the browser compositor. Give it a
   // separate fence per program so the menu can update in between.
   const stages=surface
-  for (const [i,loc] of stages.entries()) {
+  async function warm(i,loc) {
     const warmDrivers=i===stages.length-1
     if (warmDrivers) await cast.prepareModels()
     const alpha=(1<<i)===translucentFamily
@@ -580,13 +618,20 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
       loc.use()
       gl.uniform4fv(loc('lens'),lens)
       gl.uniform3fv(loc('lightDir'),light)
-      elements(0, count)
+      if (probe && (1 << i) === family(0)) {
+        gl.beginQuery(gl.ANY_SAMPLES_PASSED, probe)
+        try { elements(count, count * 2) }
+        finally { gl.endQuery(gl.ANY_SAMPLES_PASSED) }
+      } else elements(0, count)
       if ((1 << i) === family(-3)) {
         // Warm the opaque sky pipeline as well as the orbit overlap.
         gl.disable(gl.BLEND)
         gl.disable(gl.DEPTH_TEST)
         elements(0, count)
         gl.enable(gl.DEPTH_TEST)
+        skyDepthTest(gl, true)
+        elements(0, count)
+        skyDepthTest(gl, false)
       }
     }
     paint({count,total:count*2,rect,compact:false,reflects:true,id:0,speed:0,lens,light,plane,
@@ -594,8 +639,8 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
         racers:warmDrivers?racers:null})
     const fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0)
     if (!fence) throw Error('WebGL fence unavailable')
-    gl.flush()
     try {
+      gl.flush()
       let status
       do {
         await yieldFrame()
@@ -605,12 +650,25 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
     }finally{gl.deleteSync(fence)}
     progress((i+1)/stages.length)
   }
+  const probe = gl.createQuery?.()
+  let coverPixels = Infinity
+  try {
+    for (const [i,loc] of stages.entries()) await warm(i,loc)
+    // Accept only an explicit zero after the existing fences. Missing,
+    // late or invalid results leave the original draw order in place.
+    if (probe && !gl.isContextLost() && gl.getQueryParameter(probe, gl.QUERY_RESULT_AVAILABLE)) {
+      const hit = gl.getQueryParameter(probe, gl.QUERY_RESULT)
+      if (hit === 0 || hit === false) coverPixels = minPixels
+    }
+  } finally {
+    if (probe) gl.deleteQuery(probe)
+  }
   return {drawView,install,preparePilots:drawPilots.prepare}
 }
 
 // The HUD and both eyes of a split race share one physical pixel grid.
 // At Windows display scaling of 150%, 2560 × 1440 CSS pixels are UHD.
-const maxPixels = 3840 * 2160
+const maxPixels = 3840 * 2160, minPixels = 195000
 export function drawingSize(w, h, ratio = 1, limit = maxPixels) {
   const scale = Math.min(ratio, Math.sqrt(limit / Math.max(1, w * h)))
   const even = (n) => Math.max(2, 2 * Math.round(n * scale * 0.5))
@@ -683,7 +741,7 @@ export function frameBudget() {
           // A software renderer can take seconds per frame. Avoid paying
           // for several more UHD windows before it reaches a usable size.
           const factor = fps < 6 ? Math.max(0.05, fps / 24) : fps < 16 ? 0.47 : 0.77
-          limit = Math.max(195000, Math.round(Math.min(pixels, limit) * factor))
+          limit = Math.max(minPixels, Math.round(Math.min(pixels, limit) * factor))
         } else if (fps > mode.recover && limit < maxPixels) {
           // Clear compact mode when a small display reaches native size.
           const next = Math.round(limit * 1.25)

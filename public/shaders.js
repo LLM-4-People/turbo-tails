@@ -67,7 +67,7 @@ for (const [mask, ...codes] of [
 export function family(m) {
   return m>=0 ? ground : masks[-m]
 }
-export const panoramaOverlap = .068
+export const panoramaOverlap = .068, shoreFade = 56
 export const materials = [ground,layers,sky,voyage,scenery,objects].map(type =>
   [type === objects ? surfaceVertex(true) : vertex,program(type)])
 function program(type) {
@@ -495,7 +495,7 @@ ${type & ground ? `  if(m==12){c=snowRun(c);
       grazing=sq(1.-abs(ray.y));
     }
     c.rgb=floorColor(m,sky,hasPatch,c.rgb);
-    c.a*=1.-smoothstep(56.,86.,x);
+    c.a*=1.-smoothstep(${shoreFade}.,86.,x);
     if (film>0.) {
       vec3 road=c.rgb;
       ${roadWeather}
