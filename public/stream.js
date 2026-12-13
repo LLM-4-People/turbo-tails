@@ -106,7 +106,7 @@ export function surfaceStream(vertices) {
     value[i + 8] = normal[1]
     value[i + 9] = normal[2]
   }
-  return { data, point }
+  return { data, point, points: value }
 }
 
 // Opaque faces grow from the front, blended faces from the back. When

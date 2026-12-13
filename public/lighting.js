@@ -316,6 +316,13 @@ void main(){
 // @endglsl
 }`
 
+// Test behind the near stretch (<47 m, depth <.995) but in front of
+// the sky clear (>.9999). Preserve the original depth for light shafts.
+export function skyDepthTest(gl, covered) {
+  gl.depthRange(0, covered ? .999 : 1)
+  gl.depthMask(!covered)
+}
+
 export const shadowEdge = 1024
 export const passes = [[cast,cutout],[extractScreen,extract],[gradeScreen,grade]]
 export function pipeline(gl, [shadow, bright, output], elements) {
@@ -390,7 +397,7 @@ export function pipeline(gl, [shadow, bright, output], elements) {
   gl.uniform1i(output('scene'), 6)
   gl.uniform1i(output('glow'), 8)
   gl.uniform1i(output('field'),12)
-  return ({ racers, drawBatch, reflects, castStart = 0, sky = 0, count, total, rect, compact, id, speed, lens, light, plane, sunPosition, weather, exposure }) => {
+  return ({ racers, drawBatch, reflects, castStart = 0, sky = 0, cover = 0, count, total, rect, compact, id, speed, lens, light, plane, sunPosition, weather, exposure }) => {
     const [x, y, width, height] = rect
     const size = compact ? shadowEdge / 2 : shadowEdge
     gl.disable(gl.BLEND)
@@ -421,12 +428,19 @@ export function pipeline(gl, [shadow, bright, output], elements) {
     scene(width, height)
     if (sky) {
       gl.clearDepth(1)
-      gl.disable(gl.DEPTH_TEST)
+      if (cover) {
+        gl.enable(gl.BLEND)
+        drawBatch(castStart, cover, reflects)
+        gl.disable(gl.BLEND)
+        skyDepthTest(gl, true)
+      } else gl.disable(gl.DEPTH_TEST)
       drawBatch(0, sky, reflects)
-      gl.enable(gl.DEPTH_TEST)
+      if (cover) skyDepthTest(gl, false)
+      else gl.enable(gl.DEPTH_TEST)
     }
     gl.enable(gl.BLEND)
-    drawBatch(sky, count, reflects)
+    if (cover) drawBatch(sky, castStart, reflects)
+    drawBatch(cover || sky, count, reflects)
     if (racers) {
       // Cutouts discard a sample or write it fully opaque.
       gl.disable(gl.BLEND)

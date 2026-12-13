@@ -9,8 +9,9 @@ import { cameraFor, rigs } from '../public/camera.js'
 import { express, junction, rescueTicks } from '../public/branches.js'
 import { createGame } from '../public/game.js'
 import { circuits, maxRacers } from '../public/track.js'
-import { fallScale, ink, stride } from '../public/stream.js'
-import { family, translucentFamily } from '../public/shaders.js'
+import { skyCover } from '../public/gpu.js'
+import { fallScale, ink, stride, surfaceStream } from '../public/stream.js'
+import { family, materials, shoreFade, translucentFamily } from '../public/shaders.js'
 
 test('camera-facing effects cannot replace scenery or racers with flat artwork', () => {
   // Scan every emitter, including rare weather and items that a particular
@@ -38,14 +39,177 @@ test('camera-facing effects cannot replace scenery or racers with flat artwork',
   assert.ok(emitters > 0)
 })
 
+test('sky cover stops before any cutout, fade, uncertain shoreline or earlier backdrop', () => {
+  const count = 128, stream = surfaceStream(count * 4)
+  const lens = [1, 2, .2, .125]
+  const end = () => skyCover(stream, 12, 6 * count, lens) / 6
+  // Both shores fade outside the view. Test the affine bound where the
+  // rolled frame clips the face, including a single unsafe far corner.
+  function face(index, material, z = 12, alpha = 1, offset = 0) {
+    for (let i = 0; i < 4; i++) {
+      const u = i === 0 || i === 3 ? -86 : 86, y = -4
+      const x = u + lens[3] * y + (i === 3 ? offset : 0)
+      stream.point((index * 4 + i) * stride, [x, y, z], ink(material, 0xffffff), u, 0, alpha, [0, 0, 1])
+    }
+  }
+  face(0, -3, 494)
+  face(1, -47, 90, .5)
+  for (let i = 2; i < count; i++) face(i, i % 12)
+  assert.equal(end(), count)
+  for (let m = -128; m < 128; m++) {
+    face(100, m)
+    const solid = m === -1 || m === -11 || (m >= 0 && m < 12)
+    assert.equal(end(), solid ? count : 100, 'material ' + m)
+  }
+  for (const alpha of [.999, .03, -.71, fallScale, fallScale * .5]) {
+    face(100, 0, 12, alpha)
+    assert.equal(end(), 100)
+  }
+  for (const side of [-1, 1]) {
+    face(100, 3, 12, 1, side * (shoreFade - 13))
+    assert.equal(end(), count)
+    face(100, 3, 12, 1, side * (shoreFade - 12.99))
+    assert.equal(end(), 100)
+  }
+  face(100, 0, 47)
+  assert.equal(end(), 100)
+  face(100, 0, 46)
+  assert.equal(end(), count)
+  face(1, -47, 13)
+  assert.equal(end(), 0)
+  face(1, -47, 90)
+  face(66, 12)
+  assert.equal(end(), 0)
+  face(66, 0)
+  face(67, 12)
+  assert.equal(end(), 67)
+  assert.equal(skyCover(stream, 12, 12, lens), 0)
+})
+
+test('only a completed, stable opacity test enables cover on that context', async t => {
+  const w = createGame(12345, { circuit: 5, racers: 1 }, [{}])
+  const [p] = w.players
+  Object.assign(p, { d: 90, v: 73 })
+  // The final alpha cutoff in the ground program also applies to plain
+  // surfaces. Earlier cutoffs are specific to textured cutouts.
+  const [, alpha] = [...materials[0][1].matchAll(/if\s*\(c\.a\s*<\s*([.\d]+)\)\s*discard;/g)].at(-1)
+  const cutoff = new Int32Array(Float32Array.of(Number(alpha)).buffer)[0]
+  let first, draws
+  for (const mode of ['stable', 'missing', 'late', 'rounded', 'stale', 'lost', 'failed', 'interrupted']) {
+    const query = {}, calls = []
+    let fences = 0, active = false, upload, range, submitted = 0
+    const hooks = {
+      ANY_SAMPLES_PASSED: 7, QUERY_RESULT_AVAILABLE: 8, QUERY_RESULT: 9, WAIT_FAILED: 10,
+      readPixels: () => assert.fail('no pixel readback'),
+      finish: () => assert.fail('no blocking wait'),
+      createQuery: () => mode === 'missing' ? null : query,
+      beginQuery(target, handle) {
+        assert.equal(target, this.ANY_SAMPLES_PASSED)
+        assert.equal(handle, query)
+        assert.equal(fences, 0)
+        active = true
+        calls.push('begin')
+      },
+      bufferSubData(_, offset, data, start, count) {
+        upload = data
+        range = [offset, start, count]
+      },
+      drawElements(_, count, type, offset) {
+        submitted++
+        if (!active) return
+        assert.equal(count, 6)
+        assert.equal(offset, 6 * Uint16Array.BYTES_PER_ELEMENT)
+        assert.deepEqual(range, [0, 0, 8 * stride])
+        for (let i = 4 * stride; i < 8 * stride; i += stride) {
+          assert.equal(upload[i + 3] >> 24, -11)
+          assert.equal(upload[i + 6], cutoff - 1)
+        }
+        assert.notEqual(upload[4 * stride + 2], upload[6 * stride + 2])
+        calls.push('draw')
+        if (mode === 'interrupted') throw Error('draw interrupted')
+      },
+      endQuery(target) {
+        assert.equal(target, this.ANY_SAMPLES_PASSED)
+        active = false
+        calls.push('end')
+      },
+      clientWaitSync(_, flags, timeout) {
+        assert.equal(flags, 0)
+        assert.equal(timeout, 0)
+        assert.ok(!active)
+        return mode === 'failed' ? this.WAIT_FAILED : 1
+      },
+      deleteSync() { fences++ },
+      isContextLost: () => mode === 'lost' && fences === materials.length,
+      getQueryParameter(handle, name) {
+        assert.equal(handle, query)
+        assert.equal(fences, materials.length)
+        if (name === this.QUERY_RESULT_AVAILABLE) {
+          calls.push('ready')
+          return mode !== 'late'
+        }
+        assert.equal(name, this.QUERY_RESULT)
+        calls.push('result')
+        return mode === 'stale' ? null : Number(mode === 'rounded')
+      },
+      deleteQuery(handle) {
+        assert.equal(handle, query)
+        assert.ok(!active)
+        calls.push('delete')
+      },
+    }
+    const start = () => renderTarget(hooks, performance, () => {})
+    const measured = ['begin', 'draw', 'end']
+    if (mode === 'interrupted' || mode === 'failed') {
+      await assert.rejects(start(), mode === 'failed' ? /Lost graphics context/ : /draw interrupted/)
+      assert.equal(fences, Number(mode === 'failed'))
+      assert.deepEqual(calls, [...measured, 'delete'])
+      continue
+    }
+    const { gpu, gl, canvas, dispose } = await start()
+    try {
+      draws ??= submitted
+      assert.equal(submitted, draws, 'the probe uses an existing draw')
+      assert.equal(fences, materials.length)
+      if (mode !== 'lost') measured.push('ready')
+      if (mode !== 'lost' && mode !== 'late') measured.push('result')
+      assert.deepEqual(calls, mode === 'missing' ? [] : [...measured, 'delete'])
+      gl.getQueryParameter = gl.createQuery = () => assert.fail('no race query')
+      function render(width, chase) {
+        canvas.width = width
+        canvas.height = 300
+        let covered = false
+        gl.depthRange = (_, high) => { if (high < 1) covered = true }
+        if (!gpu.frame(width, 300, w.track, 2)) return false
+        gpu.view(0, false, false, w, p, width * 720 / 300, { ...cameraFor(w.track, p), chase })
+        return covered
+      }
+      assert.equal(render(650), mode === 'stable', mode)
+      if (mode === 'stable') {
+        assert.equal(render(648), false)
+        assert.equal(render(650, { mix: rigs[0], field: 1, x: .000001 }), false)
+        assert.equal(render(650, { mix: rigs[0], field: 1, y: .25 }), false)
+        first = render
+        t.after(dispose)
+      }
+    } finally {
+      if (mode !== 'stable' || !first) dispose()
+    }
+  }
+  assert.equal(first(650), true, 'another context cannot change this decision')
+})
+
 test('crowded views on each course submit every surface and racer through the active passes', async t => {
   let now = 0, program = 0
   const { gpu, gl, canvas, dispose } = await renderTarget({
     createProgram: () => 1 << program++,
+    QUERY_RESULT_AVAILABLE: 8, QUERY_RESULT: 9,
+    getQueryParameter(_, name) { return name === this.QUERY_RESULT_AVAILABLE },
   }, { now: () => now })
   t.after(dispose)
   let pass, actor, reflected, faces, vertices, slot, runSlot, choices, blended, orbit, depth, clearDepth = 1
-  const cleared = []
+  const cleared = [], ranges = []
+  let testing = false, writes = true, covered, nearViews = 0
   const quads = Array(4), triangles = Array(3), parts = Array(3)
   Object.assign(gl, {
     BLEND: 0x0be2, DEPTH_TEST: 0x0b71,
@@ -66,7 +230,17 @@ test('crowded views on each course submit every surface and racer through the ac
       if (key === 'reflection') reflected = value
     },
     uniformMatrix4fv(key) { actor = key === 'joints[0]' },
-    depthMask(write) { pass = write ? 0 : 3 },
+    depthRange(near, far) {
+      assert.equal(near, 0)
+      assert.equal(far, testing ? 1 : .999)
+      testing = !testing
+      if (testing) {
+        assert.ok(!covered && !orbit)
+        covered = true
+        nearViews++
+      }
+    },
+    depthMask(write) { writes = write; pass = write || testing ? 0 : 3 },
     bufferSubData(_, offset, data, start, count) {
       assert.equal(faces, 0, 'upload the scene once per seat')
       assert.equal(offset + start, 0)
@@ -81,7 +255,7 @@ test('crowded views on each course submit every surface and racer through the ac
         if (!Number.isFinite(sum)) assert.fail('non-finite surface vertex ' + i / stride)
       }
     },
-    drawElements(_, count) {
+    drawElements(_, count, kind, offset) {
       if (actor) {
         assert.equal(depth, true)
         assert.equal(blended, false)
@@ -89,35 +263,13 @@ test('crowded views on each course submit every surface and racer through the ac
         parts[pass]++
         actor = false
       } else {
-        const sky = !pass && !quads[0] && !orbit
+        const sky = !pass && slot === family(-3) && !orbit
         assert.ok(count > 0)
         assert.equal(blended, pass === 3 || pass === 0 && !sky)
-        assert.equal(depth, !sky)
+        assert.equal(depth, !sky || testing)
+        assert.equal(writes, pass !== 3 && !testing)
         if (sky) assert.equal(count, 6)
-        // Lit draws consume the opaque prefix and the reversed tail
-        // continuously, even if a range spans multiple index pages.
-        if (pass === 0 || pass === 3) {
-          if (pass === 3) assert.equal(slot, translucentFamily)
-          const first = quads[0] + quads[3]
-          for (let i = first; i < first + count / 6; i++) {
-            const material = vertices[i * 4 * stride + 3] >> 24
-            const allowed = family(material)
-            if (!(allowed & slot)) assert.fail('incompatible surface program for ' + material)
-            if (pass === 0) {
-              // A page break can split a draw, but only an incompatible
-              // material can end an opaque run and change its program.
-              if (slot !== runSlot) {
-                if (runSlot) {
-                  assert.equal(runSlot, choices & -choices)
-                  assert.equal(choices & allowed, 0, 'ended a compatible run early')
-                }
-                runSlot = slot
-                choices = -1
-              }
-              choices &= allowed
-            }
-          }
-        }
+        if (pass === 0 || pass === 3) ranges.push({ pass, slot, count, offset })
         quads[pass] += count / 6
       }
     },
@@ -156,8 +308,50 @@ test('crowded views on each course submit every surface and racer through the ac
         const p = players[seat], camera = cameraFor(track, p)
         orbit = Boolean(seat)
         if (seat) camera.chase = { mix: rigs[2], field: 1.2, x: 1.22, y: .1 }
-        cleared.length = 0
+        cleared.length = ranges.length = 0
+        covered = false
         gpu.view(seat, split, horizontal, w, p, width, camera)
+        assert.equal(testing, false)
+        assert.equal(writes, true)
+        if (split) assert.equal(covered, false, 'retain the simple pass on small seats')
+        if (covered) {
+          // Reinsert only the near draw at its original stream position.
+          // Its first face must also be the first shadow caster index.
+          const front = ranges.shift()
+          assert.equal(front.slot, family(0))
+          const start = quads[0] - quads[1]
+          let at = 0, next = 0
+          while (next < start) next += ranges[at++].count / 6
+          assert.equal(next, start)
+          ranges.splice(at, 0, front)
+        }
+        // Every lit face appears exactly once, including the reversed
+        // tail and draws crossing the unsigned-short index page boundary.
+        let first = 0
+        for (const { pass, slot, count, offset } of ranges) {
+          assert.equal(offset, first % (0xffff >> 2) * 6 * Uint16Array.BYTES_PER_ELEMENT)
+          if (pass === 3) assert.equal(slot, translucentFamily)
+          for (let i = first; i < first + count / 6; i++) {
+            const material = vertices[i * 4 * stride + 3] >> 24
+            const allowed = family(material)
+            if (!(allowed & slot)) assert.fail('incompatible surface program for ' + material)
+            if (pass === 0) {
+              // A page break can split a draw, but only an incompatible
+              // material can end an opaque run and change its program.
+              if (slot !== runSlot) {
+                if (runSlot) {
+                  assert.equal(runSlot, choices & -choices)
+                  assert.equal(choices & allowed, 0, 'ended a compatible run early')
+                }
+                runSlot = slot
+                choices = -1
+              }
+              choices &= allowed
+            }
+          }
+          first += count / 6
+        }
+        assert.equal(first, faces)
         // D24 depth matched with EQUAL against the original panorama.
         const scene = cleared.pop()
         assert.equal(Math.round(scene * 0xffffff), orbit ? 0xffffff : 16_776_265)
@@ -175,6 +369,7 @@ test('crowded views on each course submit every surface and racer through the ac
       }
     }
   }
+  assert.ok(nearViews > 0)
 })
 
 test('surfaces keep their packed bytes and alpha order through repeated growth and reuse', async t => {
