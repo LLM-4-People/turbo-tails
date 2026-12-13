@@ -23,12 +23,19 @@ let stylesChecked = false
 server.on('request', (req) => {
   if (req.url.split('?')[0] === '/art/social.jpg') errors.push('Unexpected preview download')
 })
-async function page(mobile = false, canvasOnly=false) {
+const page = (mobile, canvasOnly) => openPage({ mobile, canvasOnly })
+// Keep the real CSS viewport, pointer targets and WebGL renderer. The long
+// input journeys cost a quarter of the native pixels on software WebGL.
+// Graphics, fallback, device and UHD checks use the original page profile.
+const raceScale = 0.5
+const racePage = options => openPage({ ...options, deviceScaleFactor: raceScale })
+async function openPage({ mobile = false, canvasOnly = false, deviceScaleFactor = 1, meter = false }) {
   const p = await frenchPage(browser, {
     isMobile: mobile,
     hasTouch: mobile,
     ...(uhd ? uhdView : {
-      viewport: mobile ? { width: 844, height: 390 } : { width: 960, height: 600 }
+      viewport: mobile ? { width: 844, height: 390 } : { width: 960, height: 600 },
+      deviceScaleFactor,
     }),
   })
   p.on('pageerror', (err) => {
@@ -40,7 +47,7 @@ async function page(mobile = false, canvasOnly=false) {
   })
   await observeSession(p)
   if (!uhd) await p.addInitScript(observeGlyphs, glyphs)
-  await p.addInitScript((bankThreshold) => {
+  if (meter) await p.addInitScript((bankThreshold) => {
     const connect = AudioNode.prototype.connect
     window.levels = []
     const start = AudioBufferSourceNode.prototype.start
@@ -61,6 +68,8 @@ async function page(mobile = false, canvasOnly=false) {
       }
       return connect.apply(this, args)
     }
+  }, bankThreshold)
+  await p.addInitScript(() => {
     window.devices = []
     window.pad = (index) => ({
       index,
@@ -71,7 +80,7 @@ async function page(mobile = false, canvasOnly=false) {
       buttons: Array.from({ length: 17 }, () => ({ value: 0, pressed: false })),
     })
     navigator.getGamepads = () => window.devices
-  }, bankThreshold)
+  })
   p.setDefaultTimeout(10000)
   if (canvasOnly) await p.addInitScript(()=>{
     const get=HTMLCanvasElement.prototype.getContext
@@ -87,11 +96,20 @@ async function page(mobile = false, canvasOnly=false) {
   }
   return p
 }
-const go = (p, act) =>
-  p
-    .locator('[data-go="' + act + '"]:visible')
-    .first()
-    .click()
+async function go(p, act) {
+  const button = p.locator('[data-go="' + act + '"]:visible').first()
+  await button.click()
+  if (/^pick-(level|laps|power)-/.test(act))
+    assert.equal(await button.getAttribute('aria-pressed'), 'true', act)
+}
+async function checkRaceSurface(p) {
+  const { width, height } = p.viewportSize()
+  const state = await p.locator('#world:not([hidden])').evaluate(canvas => {
+    const gl = canvas.getContext('webgl2')
+    return [innerWidth, innerHeight, devicePixelRatio, gl.isContextLost(), gl.getError()]
+  })
+  assert.deepEqual(state, [width, height, raceScale, false, 0])
+}
 // The race countdown follows simulation time. Software WebGL can take
 // several wall-clock seconds to render the first few frames on a CI runner.
 const launchWindow = { timeout: 25000 }
@@ -100,8 +118,11 @@ const wait = (p, screen) => p.waitForFunction((s) => game().screen === s, screen
 const snap = (p) => p.evaluate(() => game().world.players)
 async function setup(p) {
   await go(p, 'quick')
-  const stage = await p.locator('.stage').boundingBox()
-  await p.locator('.stage').click({ position: { x: stage.width / 4, y: stage.height / 2 } })
+  // Cold interaction has a separate gated-asset check. Start this sequence
+  // on the live preview so the first shader draw isn't queued behind a click.
+  const stage = p.locator('.stage:not(.warming)')
+  const box = await stage.boundingBox(launchWindow)
+  await stage.click({ position: { x: box.width / 4, y: box.height / 2 } })
   await go(p, 'cycle-car-next')
   assert.deepEqual(await p.locator('.picker b').allTextContents(), ['Roxy', 'Mirage'])
   await go(p, 'cycle-car-prev')
@@ -213,7 +234,7 @@ async function editCup(p) {
 }
 async function split() {
   await savedRacers()
-  const p = await page(true)
+  const p = await racePage({ mobile: true, meter: true })
   await p.evaluate(() => {
     devices.push(pad(0),null,{...pad(2),id:'Xbox Series'})
     window.gasLabels=new Set()
@@ -268,11 +289,7 @@ async function split() {
   assert.doesNotMatch(await p.innerText('.commands'), /Tactile/)
   await go(p, 'race')
   await wait(p,'race')
-  await p.waitForFunction(() => !!document.querySelector('#world'))
-  assert.equal(
-    await p.evaluate(() => document.querySelector('#world').getContext('webgl2').getError()),
-    0
-  )
+  await checkRaceSurface(p)
   assert.ok((await p.evaluate(() => game().world.tick)) < -3 * hz)
   const skipped = await p.evaluate(() => {
     // Keep the rest of the field clear of these steering and braking checks.
@@ -347,12 +364,13 @@ async function split() {
   )
 }
 async function solo() {
-  const p = await page()
+  const p = await racePage()
   await go(p, 'settings')
   await go(p, 'set-music')
   assert.equal(await p.evaluate(() => game().settings.music), false)
   await go(p, 'back')
   await setup(p)
+  await checkRaceSurface(p)
   await p.keyboard.down('ArrowUp')
   await p.waitForFunction(() => game().world.players[0].v > 20, null, launchWindow)
   const [a] = await snap(p)
@@ -425,8 +443,8 @@ async function solo() {
   )
 }
 async function network() {
-  const host = await page(),
-    join = await page(true)
+  const host = await racePage(),
+    join = await racePage({ mobile: true })
   await go(join, 'language')
   await go(join, 'language-es')
   await wait(join, 'home')
@@ -466,6 +484,7 @@ async function network() {
   await join.mouse.down()
   await join.waitForFunction(() => game().world.tick > 80, null, { timeout: 16000 })
   for (const p of [host, join]) {
+    await checkRaceSurface(p)
     const [a, b] = await snap(p)
     assert.equal(a.name, 'Loup')
     assert.equal(b.name, 'Ours')

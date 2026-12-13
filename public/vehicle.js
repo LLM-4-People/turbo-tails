@@ -693,8 +693,7 @@ function engine(loft, quad, billboard, body, axis, p, t, detail, power) {
 
 // Three overlapping vanes unfold from each wheel fairing. The leading
 // edges bank with the sprung chassis and sweep back with speed.
-function glider(loft, quad, billboard, body, axis, p, rise, t) {
-  const deploy = clamp(rise / 2.7, 0, 1)
+function glider(loft, quad, billboard, body, axis, p, deploy, t) {
   const primary = paint[p.car]
   for (const side of sides) {
     for (let j = 0; j < 3; j++) {
@@ -1203,6 +1202,38 @@ function canopy(quad, body, k, detail, t) {
   }
 }
 
+// Blend a sphere with a rounded box to clear the wheels and spoiler.
+// Sweep the centre back with the wings and lift it with the ski mounts.
+function shield(grid, quad, body, axis, q, grade, span, ski, sweep, steps) {
+  const height = 2.62, width = height + span, depth = 2.92 + .65 * ski
+  const bank = q.slope * q.c - grade * q.s, slope = q.slope * q.s + grade * q.c
+  const circle = rim(steps)
+  // Negative V distinguishes the shield from the cockpit glass. U is
+  // signed incidence and crosses zero at the rim from every bearing.
+  const uv = [0, -1, 0, -1, 0, 0]
+  grid(steps, steps / 2, (corner, i, j) => {
+    const [h, r] = circle[j], [u, v] = circle[i]
+    const x = r * u, z = r * v
+    const X = x * x, H = h * h, Z = z * z
+    const k = Math.sqrt(Math.sqrt(2 / (1 + X * X + H * H + Z * Z)))
+    const [a, b, c] = corner.p = body(width * x * k, 1.52 + .12 * ski + height * h * k, depth * z * k - .3 * sweep)
+    // Transform the surface gradient through the banked road frame.
+    const normal = corner.n = axis(x * (1 + X) / width, h * (1 + H) / height, z * (1 + Z) / depth)
+    normal[0] += bank * normal[1]
+    normal[2] -= slope * normal[1]
+    const [l, m, n] = normal
+    corner.u = (l * a + m * b + n * c) /
+      Math.sqrt((l * l + m * m + n * n) * (a * a + b * b + c * c) + 1e-8)
+  }, (a, b, c, d) => {
+    if (Math.min(a.u, b.u, c.u, d.u) > 0) return
+    uv[0] = a.u
+    uv[2] = b.u
+    uv[4] = d.u
+    uv[5] = c.u
+    quad(a.p, b.p, c.p, d.p, 0x76ffff, -8, uv, .86, a.n, b.n, c.n, d.n)
+  })
+}
+
 export function rescueVisibility(p) {
   if (!p.rescue) return 1
   return smooth((p.rescue - reformTick - 7) / 21) + smooth((reformTick - p.rescue - 1) / 18)
@@ -1590,6 +1621,7 @@ function vehicle(
   const yaw = Math.atan2(q.s, q.c) + turn
   const detail = self && !compact
   const far = !self && q.z > (compact ? 38 : 53)
+  const glide = !far && !deploy && p.glide >= 0 && rise > .09 ? Math.min(1, rise / 2.7) : 0
   const view = far ? 0 : yaw - Math.atan2(origin[0], origin[2])
   const pose = far || skin === undefined ? resting : reaction(p, t, view, racers, track)
   const drive = pose.ride
@@ -1767,7 +1799,7 @@ function vehicle(
         }
       )
     }
-    if (p.glide >= 0 && rise > 0.09 && !deploy) glider(loft, quad, billboard, body, axis, p, rise, t)
+    if (glide) glider(loft, quad, billboard, body, axis, p, glide, t)
     cursor = 0
     engine(loft, quad, billboard, body, axis, p, t, detail, power)
     // The diffuser sweeps into the lower edge of the rear fascia.
@@ -2009,6 +2041,11 @@ function vehicle(
       )
     }
   }
-  if (p.shield) billboard(point(0, 1.51, -1.82), 4.18, 4.18, field, 0x76ffff, 0.83, -8)
+  if (p.shield) {
+    cursor = 0
+    const span = ski ? shift : 2.04 * shift + 1.22 * glide
+    shield(grid, quad, linkage(body, hubPoint, ski), linkage(axis, hubAxis, ski),
+      q, grade, span, ski, wing + dive, self ? 36 : far ? 16 : 20)
+  }
   return rise + (skin===1?3.99:3.46)
 }

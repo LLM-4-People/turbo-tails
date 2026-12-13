@@ -30,6 +30,7 @@ import { waterVisor } from './visor.js'
 import { airVisor } from './slipstream.js'
 import { createRoadVisor } from './grit.js'
 import { renderRuns } from './monuments.js'
+import { gantry } from './gantry.js'
 import { landmarks } from './wildways.js'
 import { diveState } from './submerge.js'
 import { glacierSky, paintGlacier, pennant } from './blizzard.js'
@@ -108,6 +109,27 @@ function oval(c, color, x, y, w, h = w) {
   c.ellipse(x, y, w, h, 0, 0, tau)
   c.fill()
 }
+
+const skiBinding = (side, k, yaw) => side * skiTrack(k) * 96 - 116 * yaw
+
+// Fit the field at the roll pivot, before steering shears the sprite.
+// A leaning pilot sweeps the ear tips outwards. The runners stay on
+// the snow while the chassis rises above them.
+export function rearShield(c, angle, stun, tilt, span, dive, ski, lift) {
+  const turn = Math.abs(angle), swing = 145 * Math.abs(stun)
+  const radius = Math.max(240 + 60 * turn + 48 * Math.abs(tilt),
+    ski && Math.hypot(skiBinding(1, ski, -turn) + 42 * ski, lift + 17 * ski) + 10)
+  c.save()
+  c.scale(Math.max(radius, 148 + span, 160 + 96 * dive) + swing, radius + swing)
+  const glow = c.createRadialGradient(0, 0, 0, 0, 0, 1)
+  glow.addColorStop(0, '#37f9ff12')
+  glow.addColorStop(.8, '#37f9ff35')
+  glow.addColorStop(.96, '#76ffff89')
+  glow.addColorStop(1, '#ceffffee')
+  oval(c, glow, 0, 0, 1)
+  c.restore()
+}
+
 function label(c, str, x, y, size, color = 'white', align = 'center', stroke = 0, display = true, maxWidth) {
   c.textAlign = align
   c.textBaseline = 'middle'
@@ -265,40 +287,65 @@ export function ribbonView(track, p, width, camera, lens, rear, altitude, horizo
 
 // The neutral Canvas view projects a ribbon with parallel cross sections.
 // Queue each visible face at its own depth alongside the sprites and cars.
-function paintLandmarks({ draw, world }, w, p, start, t, put, rear, lift, layout, route) {
-  const eye = p.d - rear
+export function ribbonProps({ draw, world }, put, eye, lift, layout) {
   world.layout = layout
   world.sea = layout.edge.shelf - lift
   const frames = new Map()
   world.frame = d => {
-    if (!frames.has(d)) {
+    let frame = frames.get(d)
+    if (!frame) {
       const [x, y, z] = world.at(d, 0, 0)
-      frames.set(d, { x, y, z, c: 1, s: 0 })
+      frame = { x, y, z, c: 1, s: 0 }
+      frames.set(d, frame)
     }
-    return frames.get(d)
+    return frame
   }
   const side = point => {
     const limit = point[2] * world.sideLimit
-    return point[0] > limit ? 1 : point[0] < -limit ? 2 : 0
+    if (point[0] > limit) return 1
+    if (point[0] < -limit) return 2
+    return point[1] > point[2] * world.top ? 4 : point[1] < point[2] * world.bottom ? 8 : 0
   }
-  // The painted ground has no depth buffer. Clip the buried feet of a
-  // spire at its shoulder so they never cover the rail in front of it.
+  // The painted ground has no depth buffer. Clip the buried feet of
+  // structures at the shoulder so they never cover the foreground rail.
+  const shoulder = .92
   function clip(point) {
-    const d = Math.round(eye + point[2]), f = world.frame(d)
+    const d = point[3] ?? Math.round(eye + point[2]), f = world.frame(d)
     const dx = point[0] - f.x, offset = Math.abs(dx)
     const atSea = layout.edge.seaLevel && offset > layout.width(d, Math.sign(dx))
-    const floor = atSea ? world.sea : f.y + clamp((11.8 - offset)*.43, 0, .92)
+    const floor = atSea ? world.sea : f.y + clamp((11.8 - offset) * .43, 0, shoulder)
     if (point[1] < floor) point[1] = floor
+  }
+  // A split changes projected depth. Keep the actual course distance
+  // for sorting a solid against karts and flying items, and its original
+  // height so the open base behind the barrier remains double-sided.
+  function at(d, x, height, point = []) {
+    const f = world.frame(d)
+    point[0] = f.x + x
+    point[1] = f.y + height
+    point[2] = f.z
+    point[3] = d
+    point[4] = height
+    if (height < shoulder) clip(point)
+    return point
   }
   function quad(a, b, u, v, color, material) {
     if (Math.min(a[2], b[2], u[2], v[2]) <= 1 || (side(a) & side(b) & side(u) & side(v))) return
-    const z = (a[2] + b[2] + u[2] + v[2]) * .25
-    clip(a)
-    clip(b)
-    clip(u)
-    clip(v)
+    let d
+    if (a[3] === undefined) {
+      d = eye + (a[2] + b[2] + u[2] + v[2]) * .25
+      clip(a)
+      clip(b)
+      clip(u)
+      clip(v)
+    } else {
+      if (Math.min(a[4], b[4], u[4], v[4]) >= shoulder &&
+        (u[0] / u[2] - a[0] / a[2]) * (v[1] / v[2] - b[1] / b[2]) >=
+        (u[1] / u[2] - a[1] / a[2]) * (v[0] / v[2] - b[0] / b[2])) return
+      d = (a[3] + b[3] + u[3] + v[3]) * .25
+    }
     if (material < -1) color = shadeFace(a, b, u, v, color)
-    put(eye + z, () => draw.quad(a, b, u, v, color))
+    put(d, () => draw.quad(a, b, u, v, color))
   }
   function billboard(pt, width, height, uv, color, alpha) {
     const z = pt[2]
@@ -306,7 +353,11 @@ function paintLandmarks({ draw, world }, w, p, start, t, put, rear, lift, layout
     put(eye + z, () => draw.billboard(pt, width, height, uv, color, alpha))
   }
   const distance = (gap, limit) => gap < limit
-  renderRuns({ quad, billboard, distance }, world, w, p, start, t, route)
+  function gate(w, z, t, vectors) {
+    const depth = world.frame(z).z
+    if (depth >= 2) gantry(quad, at, w, z, t, depth, true, vectors)
+  }
+  return { quad, billboard, distance, gate, world }
 }
 
 function hint(c, q, turn) {
@@ -952,7 +1003,7 @@ export function createGraphics({
       const q = path[(d - start) / 3] ?? project(clamp(d, start, end))
       return [(q.x - half) / q.s + x, (horizon - q.y) / q.s + y, lens / q.s]
     }
-    const world = { at, compact: true, sideLimit: half / lens }
+    const world = { at, compact: true, sideLimit: half / lens, top: horizon / lens, bottom: (horizon - 720) / lens }
     const x = point => half + point[0] * lens / point[2]
     const y = point => horizon - point[1] * lens / point[2]
     const atlas = { icons: { cone: 'cone', box: 'box' } }
@@ -1055,33 +1106,6 @@ export function createGraphics({
       }
     }
     structures(f, near, far, id)
-  }
-  function arch(c, q, id) {
-    const size = q.s
-    for (const sign of sides) {
-      const x = q.x + sign * size * 9.66
-      rect(
-        c,
-        ['#f5f6ff', '#583924', '#17205e'][id],
-        x - 0.58 * size,
-        q.y - 5 * size,
-        size * 1.16,
-        size * 5
-      )
-      rect(c, ['#eb174a', '#e3a044', ice][id], x - 0.19 * size, q.y - 5 * size, size * 0.38, size * 5)
-    }
-    const y = [0, 0.362, 0.703][id] * art.arches.height
-    c.drawImage(
-      art.arches,
-      0,
-      y,
-      art.arches.width,
-      art.arches.height * [0.355, 0.335, 0.297][id],
-      q.x - 10.9 * size,
-      q.y - size * 8.35,
-      21.8 * size,
-      size * 4.35
-    )
   }
   function prize(c, index, x, y, size, image = art.rewards) {
     const unit = image.width / 3
@@ -1225,7 +1249,7 @@ export function createGraphics({
     const paint = skiPaint[p.car], trim = skiTrim[p.car]
     for (const side of sides) {
       c.save()
-      c.translate(side * skiTrack(k) * 96 - 116 * yaw, 0)
+      c.translate(skiBinding(side, k, yaw), 0)
       c.scale(side * k, k)
       const nose = side * (yaw * 196 + p.steer * 29) - 19
       poly(c, ink, -31, 17, -40, 1, nose - 22, -94, nose - 11, -125,
@@ -1291,7 +1315,8 @@ export function createGraphics({
     const x = q.x + q.s * p.x * roadHalfWidth
     c.save()
     c.translate(x, q.y)
-    const ski = p.route === glacier && p.deploy
+    const deploy = p.deploy ?? 0
+    const ski = p.route === glacier ? deploy : 0
     if (p.rescue) c.globalAlpha *= rescueVisibility(p)
     if (!p.overGap && (!p.rescue || p.rescue < reformTick) && (!p.deploy || ski)) {
     const shadow = c.createRadialGradient(0, 0, 0, 0, 0, size * 0.64)
@@ -1309,36 +1334,35 @@ export function createGraphics({
       c.translate(0,p.rescue>reformTick?525*k*k:-167*(p.rescue/reformTick)**2)
     }
     c.translate(0, -jump * 165)
+    const angle = heading(p), stunt = trickPose(p, tick)
+    const pose = reaction(p, tick, angle, racers, track)
+    const stun = p.stun ? .18 * Math.sin(tick * .6) : 0
+    const wings = p.glide >= 0 || p.route === sky
+    const span = wings ? 128 * (p.deploy ?? clamp(jump * .7, 0, 1)) : 0
+    const dive = p.route === water ? deploy : 0
+    const clearance = 9 * ski, bounce = p.heave * 83, lift = 145 + stunt.rise * 68
     if (ski) {
       c.save()
-      c.translate(0, -9 * ski)
+      c.translate(0, -clearance)
     }
-    c.translate(0, -p.heave * 83)
-    const stunt=trickPose(p,tick)
-    c.translate(0,-145-stunt.rise*68)
+    c.translate(0, -bounce)
+    c.translate(0, -lift)
     c.rotate(-p.roll-stunt.roll)
+    if (p.shield) rearShield(c, angle, stun, pose.tilt, span, dive, ski, lift + bounce + clearance)
     c.translate(0,145)
-    if (p.stun) c.rotate(0.18 * Math.sin(tick * 0.6))
-    const angle = heading(p)
+    if (p.stun) c.rotate(stun)
     c.translate(-78 * angle, 0)
     c.transform(Math.cos(angle), -angle * 0.16, -angle * 0.55, 1, 0, 0)
-    if (p.shield) {
-      oval(c, '#37f9ff40', 0, -145, 229, 231)
-      c.strokeStyle = '#aefcff'
-      c.lineWidth = 6
-      c.stroke()
-    }
-    if (p.route === water && p.deploy) {
+    if (dive) {
       c.save()
-      c.globalAlpha *= p.deploy
+      c.globalAlpha *= dive
       oval(c, '#88eeff49', 0, -185, 135, 161)
       c.strokeStyle = '#b3faffbb'
       c.lineWidth = 5
       c.stroke()
       c.restore()
     }
-    if (p.glide >= 0 || p.route===sky) {
-      const span = 128 * (p.deploy??clamp(jump * 0.7, 0, 1))
+    if (wings) {
       for (const side of sides)
         for (let j = 0; j < 3; j++) {
           const end = side * (128 + span * (1 - 0.18 * j))
@@ -1351,7 +1375,6 @@ export function createGraphics({
     const n=self?216:96
     if(!rearModels.has(n))rearModels.set(n,surface(n,n).canvas)
     const target=rearModels.get(n)
-    const pose=reaction(p,tick,angle,racers,track)
     const detail = self ? 1 : 0
     // Resolve the seat and pilot against the same depth buffer before
     // compositing the rear sprite, including in the centred chase view.
@@ -1384,11 +1407,11 @@ export function createGraphics({
         c.restore()
       }
     }
-    if (p.route === water && p.deploy) {
+    if (dive) {
       for (const side of sides) {
         c.save()
         c.translate(132 * side, -38)
-        c.scale(side * p.deploy, p.deploy)
+        c.scale(side * dive, dive)
         poly(c, ice, 0, -32, 92, -52 - p.climb * 3, 33, 8, 0, 9)
         oval(c, ink, 0, 0, 45, 42)
         oval(c, p.boost ? 'white' : ice, 0, 0, 35, 33)
@@ -1594,6 +1617,9 @@ export function createGraphics({
     if(light.exit)rect(c,'rgba(255,249,230,'+light.exit*.77+')',0,0,width,720)
     return names
   }
+  // Faces are queued until the end of this view. Separate gates in the
+  // same queue need distinct vertices, reused by the next view.
+  const gatePoints = []
   function ribbon(c, w, p, width, camera, lens, rear, altitude, horizon, wet, air, t, reach) {
     const { line, range, flyover, replay } = camera
     const { track, tick } = w, { id, length } = track
@@ -1614,7 +1640,10 @@ export function createGraphics({
     const names = []
     const objects = []
     const put = (d, draw) => { if (d <= depth + reach) objects.push({ d, draw }) }
-    let painter
+    const layout = environment(track, w.seed)
+    let painter, props, gates = 0
+    const geometry = () => painter ??= forkPainter(c, width, horizon, lens, path, project, t)
+    const trackside = () => props ??= ribbonProps(geometry(), put, depth - rear, cameraLift, layout)
     for (let i = path.length - 2; i >= 0; i--) {
       const a = path[i],
         b = path[i + 1],
@@ -1628,8 +1657,7 @@ export function createGraphics({
         continue
       }
       if (fork && !fork.kind) {
-        painter ??= forkPainter(c, width, horizon, lens, path, project, t)
-        forkRoad(c, w, p, fork, a, b, pixels, width, painter.structures)
+        forkRoad(c, w, p, fork, a, b, pixels, width, geometry().structures)
         continue
       }
       if (fork) {
@@ -1760,9 +1788,11 @@ export function createGraphics({
         continue
       }
       const section = mod(z, length)
+      if (gateAt(track, z) && !reserved(track, z, 4)) {
+        trackside().gate(w, z, t, gatePoints[gates] ??= [])
+        gates++
+      }
       if (z < depth - rearSight) continue
-      if (gateAt(track, z))
-        put(z, () => arch(c, a, terrainKind[id]))
       if (section % gateSpacing < standLength && z % 6 === 0) {
         const side = z % 12 === 0 ? -1 : 1
         put(z, () => crowd(c, a, side, t, z / 6))
@@ -1770,11 +1800,10 @@ export function createGraphics({
       if (z % 18 === 0 && Math.abs(curve(track, z)) > 0.47)
         put(z, () => hint(c, a, Math.sign(curve(track, z))))
     }
-    const layout = environment(track, w.seed)
     const land = track.circuit >= 6 && landmarks(track, layout)
     if (land) {
-      painter ??= forkPainter(c, width, horizon, lens, path, project, t)
-      paintLandmarks(painter, w, p, start, t, put, rear, cameraLift, layout, land.route)
+      const draw = trackside()
+      renderRuns(draw, draw.world, w, p, start, t, land.route)
     }
     visibleSites(land || layout, length, depth - 1, depth + reach, (site, d) => {
       if(reserved(track,d,site.radius+2))return
@@ -1822,10 +1851,10 @@ export function createGraphics({
       if (driver.lob && laneVisibility(driver)) {
         const arc = flight(w, driver, (shots ??= [])[driver.id] ??= {})
         if (arc && arc.d >= start) put(arc.d, () => {
-          painter ??= forkPainter(c, width, horizon, lens, path, project, t)
-          painter.draw.vectors = flaskVectors ??= []
+          const { draw, world } = geometry()
+          draw.vectors = flaskVectors ??= []
           c.globalAlpha *= laneVisibility(driver)
-          bottle(painter.draw, painter.world, arc)
+          bottle(draw, world, arc)
         })
       }
       const r = visibleRacer(driver, p, rear, w.tick, replay)

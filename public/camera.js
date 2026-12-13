@@ -3,10 +3,10 @@ import { labels } from './i18n.js'
 import { clamp, mix, mod, sectionAt, smooth } from './math.js'
 import { curve, hoverHeight, roadHalfWidth, sight } from './track.js'
 import { archFloor, guardRail, viewBounds } from './environment.js'
-import { cameraCenter, chaseMotion, linePan, pitchOffset, recoveryPan, riderLine, stabilizeChase } from './channels.js'
+import { cameraCenter, chaseMotion, linePan, medianShift, narrowView, pitchOffset, recoveryPan, riderLine, stabilizeChase } from './channels.js'
 import { bendRadians } from './catalog.js'
 import { depth } from './branches.js'
-import { deckLift } from './gaps.js'
+import { deckLift, rampRise } from './gaps.js'
 import { runnerRadius } from './alpine.js'
 import { elevation } from './exposure.js'
 import { conditions } from './weather.js'
@@ -45,7 +45,7 @@ export function cameraFor(track, p, settings = visualDefaults, seat) {
     // driver, so a late launch or a split screen needs no shared clock.
     opening: seat != null && d < openingDistance
       ? smooth(1 - d / openingDistance) * cameraMotion(settings.view?.[seat]) : 0,
-    heightAt, pitch, turn, line, steer: p.steer, lateral: lateral(p, line), range: conditions(track, d, 0, p.x, p.dazzle).range,
+    heightAt, pitch, turn, line, deck: deckLift(track, d), steer: p.steer, lateral: lateral(p, line), range: conditions(track, d, 0, p.x, p.dazzle).range,
     nameplates: settings.nameplates ?? visualDefaults.nameplates,
     speedEffects: (settings.speedEffects ?? visualDefaults.speedEffects) / 100,
     flashes: settings.flashes ?? visualDefaults.flashes,
@@ -55,7 +55,8 @@ export function cameraFor(track, p, settings = visualDefaults, seat) {
 
 // Stabilize the horizon while preserving the actual grade of the road.
 const pitchShift = camera => camera.pitch * 156 * (camera.chase?.movement ?? 1) * Math.cos(camera.chase?.x || 0)
-export const raceHorizon = (camera, rise) => 249 + pitchShift(camera) - 90 * rise
+const levelHorizon = 249
+export const raceHorizon = (camera, rise) => levelHorizon + pitchShift(camera) - 90 * rise
 
 // Relative lens length and trailing distance, then where the horizon and
 // tyre contact should sit on a 720-unit viewport. Keep the latter independent
@@ -77,6 +78,21 @@ export const trailing = (lens, pace) =>
 // straight-ahead view keeps its original framing, including during a cut
 // between presets. Rotate about the driver once the player takes control.
 export function chaseFrame(view, width, focal, boom, skyline, ground, camera) {
+  const racing = camera && !camera.exhibit && !camera.replay && (!camera.flyover || camera.flyover.grid)
+  const narrow = racing ? narrowView(width) : 0
+  const wing = racing ? camera.line?.wing ?? 0 : 0
+  // Reserve space for the near rim as the road climbs. Let the full
+  // wing allowance take over on the apron without moving the lens.
+  const grade = racing ? Math.max(0, skyline - levelHorizon) : 0
+  // Keep the edge allowance continuous when the kart switches from
+  // the shared road to the local coordinates of a fork.
+  const side = racing ? (camera.lateral || 0) + medianShift(camera.line) : 0
+  const edge = smooth(Math.abs(side) / roadHalfWidth)
+  // Ease into the takeoff with the deck, not the airborne animation.
+  // Undo its quadratic climb before easing through the lip.
+  const ramp = racing && camera.deck ? smooth(Math.sqrt(camera.deck / rampRise)) : 0
+  const uphill = Math.min(88, grade + 18 * smooth(grade / 9) + 14 * edge + 24 * ramp)
+  const framing = mix(uphill, 88, narrow + (1 - narrow) * wing) + 23 * wing * smooth((grade - 24) / 32)
   const opening = camera?.opening ?? 0
   const wobble = camera?.sway ?? 0
   const ski = camera?.line?.ski ?? 0
@@ -84,7 +100,7 @@ export function chaseFrame(view, width, focal, boom, skyline, ground, camera) {
   if (!view) {
     // Below this width a front wheel at full lock can already reach
     // the edge before the first look. Match both sides of recentering.
-    if (!opening && !wobble && (!camera || camera.exhibit || camera.replay || camera.flyover || (!ski && width >= 1.3 * focal))) return
+    if (!framing && !opening && !wobble && (!camera || camera.exhibit || camera.replay || camera.flyover || (!ski && width >= 1.3 * focal))) return
     view = neutral
   }
   const [, zoom, range, tilt, drop] = view.mix
@@ -98,9 +114,21 @@ export function chaseFrame(view, width, focal, boom, skyline, ground, camera) {
   const turn = 2 * Math.abs(yaw) + Math.abs(lift)
   const weight = smooth(turn + Math.abs(dolly))
   const follow = opening * (1 - weight)
-  const base = clamp(boom * near * (1 + .20 * follow), Math.min(5.6, boom), 11.95)
-  const preset = Math.min(focal * zoom / view.field, width * (base - 1) / 4.15)
-  const contact = ground + drop
+  const limit = 11.95
+  let base = clamp(boom * near * (1 + .20 * follow), Math.min(5.6, boom), limit)
+  let fitted = focal
+  if (narrow) {
+    // Frame a glider even on the road. Only the course itself opens
+    // the view for the longer wings, never a pickup or a driver pose.
+    // Pull back first, widening the lens only at the end of the arm.
+    const span = (8.3 + 2.5 * wing) * Math.max(1, zoom)
+    const reach = clamp(1.8 + span * focal / width, 8.2 + 1.4 * wing, limit)
+    base += narrow * Math.max(0, reach - base)
+    fitted += narrow * Math.min(0, width * (limit - 1.8) / span - focal)
+  }
+  const preset = Math.min(fitted * zoom / view.field, width * (base - 1) / 4.15)
+  // Leave room below the axle for the near rim on a steep ascent.
+  const contact = ground + drop - framing
   const clearance = Math.max(archFloor - 0.96, (ground * boom) / focal)
   let height = clamp((contact - tilt) / (preset / base), 2.93, clearance)
   // Look over the nearest helmet while staying below the gantry. Reserve
@@ -157,7 +185,7 @@ export function chaseFrame(view, width, focal, boom, skyline, ground, camera) {
       horizon = row
     }
   }
-  if (!follow && view === neutral && !ski && !orbit && rear === base && preset === focal) return
+  if (!framing && !follow && view === neutral && !ski && !orbit && rear === base && preset === focal) return
   // Pitch by the same amount as the crane descends to keep the local
   // axle on its mark through the last shot and the first starting light.
   if (camera?.flyover?.grid) horizon = skyline + (horizon - skyline + pitchShift(camera)) * camera.flyover.land
@@ -172,7 +200,7 @@ export function projector(w, p, camera, lens, viewport, rise, view, rig) {
   const { track } = w
   const { heightAt, pitch, line } = camera
   const { yaw = 0, sin = 0, cos = 1, orbit = false, weight = 0 } = rig ?? {}
-  const base = heightAt(p.d) + (line?.y ?? 0) + deckLift(track, p.d)
+  const base = heightAt(p.d) + (line?.y ?? 0) + (camera.deck ?? deckLift(track, p.d))
   const radius = camera.exhibit?.rear ?? camera.replay?.rear ?? rig?.rear ?? trailing(lens, view.pace)
   const rear = radius * cos
   const bounds = viewBounds(p.d, rig, rear)
