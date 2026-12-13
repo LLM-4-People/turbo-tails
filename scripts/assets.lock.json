@@ -1,0 +1,41 @@
+{
+  "original": {
+    "arches.avif": "783541a420b2584d24045269f64b27a67d1baa0fdef1b53a5bae135e767ae2c6",
+    "fleet.avif": "cef636838683070426da6f0abc99268aa3c9b9ff7e72d16defa5300793393770",
+    "garage.avif": "c7a210f4765823b5f092d04e8176484bf082166c6fa26ed211f8bddae483f1d2",
+    "garden.avif": "dcf6d7dd109bb87187706bed9e4f3eeb340a6b32ab90837d5c8ee650a6bb7033",
+    "grid.avif": "ad09aa44334bb739c468cd61e06bed24301b85e88a7a3d2ced33be3fb4baa80c",
+    "grid2.avif": "147a518fa2aba44530c8220e092fc298606dd7eabbb0819e4ceca325b68d063e",
+    "horizon.avif": "fa18f13a695c1601294ff9a8a85d6af97417d818a6185c9fc5d92703d026de69",
+    "life.avif": "a6f0995d76ba58809f7133e297727b90072f61ca6fad462cda0fb4d637612d7f",
+    "logo.avif": "ad1bc3a35405ff409521db96c4e877bc1eb68186587e3ecd9fa3470e2b427cf2",
+    "mark.svg": "30e6ee3db3266616dcb97154f0341cadd3697eea94dcbe3fad0471ef67746f0f",
+    "places.avif": "23097722cd7ed613c0bf40f311be11e2c03b2aeb19bee32981b7daeba98a3f62",
+    "powers.avif": "ff1fb13d8c673885c0f913f078f859395c14e1e4cb818aeca7963a06462364db",
+    "props.avif": "258a6ea09598c130ab7a8cd3bae7cdd8cb2ade575aa73b17b604215a2530cfe0",
+    "rewards.avif": "125765181127524511b331d4315583536e140c09d460124e86241d27f72add1b",
+    "splash.avif": "4894d2c656cd2bcfd42d65ba3ea010e0b4f8f56f7bc104fb0e10bc72e88c7f25",
+    "surfaces.avif": "d5f27e2839c97fa94d0538d438aa4d3fad0818ddb8b4d68b944a834d98cfada2",
+    "tempest.avif": "84c88eace330dbc25c108c4ab0ff588086946327bb4feaff9fce85d0ed3a490d",
+    "vistas.avif": "00380ad3a2785ad59b2d9903fd7764e66b3ee26380d41755069af57007d637e7",
+    "wilds.avif": "8c21a62a0060bb881d585abcad0c94ec1475234c4e02d93604d0f64e0771d336"
+  },
+  "masters": {
+    "cast.avif": "a1f7f0cdb9027019eb19b9db612aa9756055ff768080a0eee815a655b1b6bf72",
+    "crew.avif": "cc1cdde221d09a642eba4589d3e6152b05078aa248bad5bf62da82f4b0280e3d"
+  },
+  "bank": {
+    "combo.mp3": "0504ed3b5d266552aee527aa553b1667b4c041197c4fb9655a5eefaa9f584b23"
+  },
+  "engine": {
+    "engine.mp3": "a1aeaecfcd106406a7393b40b42d3e3f437f68d52c2564c483bc089708b71b50"
+  },
+  "rally": {
+    "rally.avif": "ecd36b9bb486c55051ed04c1829d4576f024610f11293db51af818ca612a29d2"
+  },
+  "brand": {
+    "apple-touch-icon.png": "1f17641da477bdbaf0e18a7da9d5c36c91a127fe7fa1b9bdf39bcd34d89a0113",
+    "favicon.ico": "b6371627aaf07f1b74feb3d47299ff465c24500f4571b2ab98a4c98596fc7f27",
+    "social.jpg": "74c0f97472132b2f2fc9a7266cae4692df32055a01399b9059af01374041caaa"
+  }
+}

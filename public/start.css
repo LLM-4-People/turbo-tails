@@ -1,0 +1,464 @@
+/* Use the full height of the painted scene, including the wing and
+   the contact patch on the road. Only the strip behind the title
+   extends on ultrawide screens. */
+#home {
+  --h: 100dvh;
+  --anchor: 36%;
+  --u: min(1vw, 1.76dvh);
+  --art: url(art/splash.avif);
+  background: #1c77da;
+}
+#scene {
+  inset: 0 auto auto var(--anchor);
+  translate: calc(-1 * var(--anchor));
+  height: var(--h);
+  width: calc(var(--h) * 1672 / 940);
+  background:
+    linear-gradient(22deg, #00194480, transparent 36%),
+    var(--art) center / cover;
+  pointer-events: none;
+}
+#home::after {
+  content: '';
+  background: linear-gradient(0deg, #0014327d, transparent 13%);
+  z-index: 0;
+}
+#home .start {
+  position: absolute;
+  top: 45.5%;
+  left: max(calc(3.7 * var(--u)), env(safe-area-inset-left));
+  width: calc(41 * var(--u));
+  transform: translateY(-50%);
+  z-index: 1;
+}
+#home h1 {
+  margin: 0 -1% 6%;
+  filter: drop-shadow(0 0.66vmin 1.1vmin #09235559);
+  animation: crest-in 0.52s var(--curve) backwards;
+}
+#home h1 img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+#home nav {
+  display: grid;
+  width: 77%;
+  margin-left: 7%;
+  gap: 0.51em;
+  font-size: calc(2.19 * var(--u));
+}
+/* Only skew the enamel, keeping labels and icons sharp at odd scales. */
+#home .bar {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: 1.87em 1fr auto;
+  height: max(40px, 2.58em);
+  padding: 0 0.8em 0 0.32em;
+  text-align: left;
+  outline: none;
+  transition-property: transform;
+  box-shadow: none;
+  border-radius: 1.25em 0.71em 0.71em 1.25em;
+  animation: race-in 0.45s var(--curve) 0.08s backwards;
+}
+#home .bar:first-child {
+  translate: 0.5em;
+}
+#home .bar:last-child {
+  translate: -0.5em;
+}
+#home .bar::before,
+#home .bar::after {
+  content: '';
+  transform: skewX(-10deg);
+  border-radius: inherit;
+  z-index: -1;
+}
+#home .bar::before {
+  border: 0.065em solid var(--rim-color, #adefff9c);
+  background: var(
+    --enamel,
+    linear-gradient(180deg, #579bfd2b, transparent 42%),
+    linear-gradient(122deg, #1752a9ee, #082356f2 78%)
+  );
+  box-shadow: var(
+    --bevel,
+    inset 0 0.07em #ffffff45,
+    inset 0 -0.1em #0c3278,
+    0 0.1em #041940,
+    0 0.24em 0.57em #05103464
+  );
+}
+#home .bar::after {
+  background: repeating-conic-gradient(currentColor 0 25%, transparent 0 50%) right center/.84em 0.84em;
+  mask-image: linear-gradient(90deg, transparent 55%, black);
+  opacity: 0.085;
+}
+#home .bar b {
+  font: var(--bold);
+  text-transform: uppercase;
+  letter-spacing: 0.004em;
+  word-spacing: 0.055em;
+  text-shadow: 0 0.055em var(--shadow, #00132c58);
+}
+#home .bar .icon:first-child {
+  color: var(--tint, #b3f5ff);
+  border-radius: 50%;
+  width: 1.85em;
+  height: 1.85em;
+  padding: 0.28em;
+  background: linear-gradient(165deg, #061c45eb, #112b61df);
+  box-shadow:
+    inset 0 0.07em 0.16em #06193373,
+    0 0.055em #caf2ff9c;
+}
+#home .bar .icon:last-child {
+  width: 0.89em;
+}
+#home nav:not(:has(.bar:is(:hover, .pad, :focus-visible))) .main,
+#home nav:not(:has(.pad, :focus-visible)) .bar:hover,
+#home .bar:is(.pad, :focus-visible) {
+  color: var(--ink);
+  --shadow: #fff6adc4;
+  --tint: var(--sun);
+  --rim-color: #fff5aa;
+  --enamel:
+    radial-gradient(ellipse at 32% -45%, #fffcccb0 0 29%, transparent 70%),
+    linear-gradient(178deg, #ffec67, #ffda1e 48%, #ffbc16);
+  --bevel:
+    inset 0 0.062em #fffcd4, inset 0 -0.1em #ff9908, 0 0.115em #db6205, 0 0.25em 0.57em #270e0866;
+}
+#home .bar:is(.pad, :focus-visible)::before {
+  outline: 0.12em solid white;
+  outline-offset: 0.1em;
+}
+
+#home .home-actions,
+#home:not([hidden]) ~ #tools {
+  --unit: clamp(40px, 5.8vmin, 72px);
+  top: auto;
+  bottom: max(min(3vmin, 46px), env(safe-area-inset-bottom));
+  gap: clamp(7px, 1.18vmin, 14px);
+  z-index: 1;
+}
+#home .home-actions {
+  position: absolute;
+  display: flex;
+  left: max(var(--edge), env(safe-area-inset-left));
+}
+#home .home-actions button,
+#home:not([hidden]) ~ #tools .round {
+  border: 1px solid #c6eeffaa;
+  border-radius: var(--unit);
+  background: linear-gradient(158deg, #12447eda, #081e42f7 67%);
+  box-shadow:
+    inset 0 1px #def3ff40,
+    0 2px 0 #061635aa,
+    0 4px 12px #00143636;
+  height: var(--unit);
+  font-size: calc(var(--unit) * 0.36);
+  padding: 0 1em;
+}
+#home .help .icon {
+  color: var(--ice);
+  width: 1.48em;
+  height: 1.48em;
+}
+#home .tutorial .icon {
+  color: var(--sun);
+  width: 1.04em;
+}
+#home:not([hidden]) ~ #tools .round:not(.prompt) {
+  padding: 0;
+  width: var(--unit);
+  font-size: calc(var(--unit) * 0.425);
+}
+
+/* Leave the title artwork visible while the selected language arrives. */
+html:not([data-language]) :is(#home nav, .home-actions, #tools, #language, #padHints) {
+  visibility: hidden;
+}
+#retry {
+  position: absolute;
+  bottom: 12%;
+  left: 50%;
+  translate: -50% 0;
+}
+#language {
+  position: absolute;
+  top: max(var(--edge), env(safe-area-inset-top));
+  right: max(var(--edge), env(safe-area-inset-right));
+  z-index: 2;
+  min-height: 40px;
+  padding-inline: .9em;
+  width: auto;
+  border-radius: 3em;
+  gap: .42em;
+  font-size: clamp(15px, 2.15vmin, 26px);
+}
+#language .icon {
+  color: var(--ice);
+  width: 1.4em;
+  height: 1.4em;
+}
+#modal[data-screen='language'] {
+  width: min(92vw, 23em);
+}
+[data-screen='language'] .stack {
+  gap: .5em;
+}
+[data-screen='language'] .stack button {
+  justify-content: flex-start;
+  min-height: 44px;
+  padding-inline: 1.1em;
+}
+[data-screen='language'] .stack .icon {
+  margin-left: auto;
+}
+[data-screen='language'] small {
+  opacity: .85;
+  font-size: .77em;
+}
+
+/* A controller connection must never cover a menu choice. */
+#home:not([hidden]) ~ #notice {
+  min-width: 0;
+  max-width: 44vw;
+  width: max-content;
+  left: 69%;
+  bottom: max(15%, calc(54px + env(safe-area-inset-bottom)));
+  padding: 0.64em 1.05em;
+  border-radius: 1.3em;
+  font-size: clamp(13px, 2.1vmin, 22px);
+}
+
+@media (min-aspect-ratio: 16/9) {
+  #home {
+    --anchor: 100%;
+    background:
+      linear-gradient(20deg, #031c47a6, transparent 41%),
+      var(--art) left center / 147% 100%;
+  }
+  #scene {
+    mask-image: linear-gradient(90deg, transparent, #000 33%);
+  }
+  #home .start {
+    left: max(4vw, calc((100vw - 183dvh) * 0.5), env(safe-area-inset-left));
+  }
+}
+@media (max-aspect-ratio: 3/2) {
+  #home {
+    --u: 1.055vw;
+  }
+}
+
+/* Give the driver room above the large touch targets in portrait. */
+@media (max-aspect-ratio: 11/10) {
+  #home {
+    --anchor: 70%;
+    --h: 64dvh;
+    background:
+      radial-gradient(85% 58% at 112% 18%, #a4d7ff, transparent 58%),
+      linear-gradient(#165dc8, #3293f7 25%, #0d376c 60%, #071638);
+  }
+  #scene {
+    top: 6%;
+    mask-image:
+      radial-gradient(ellipse 5.4% 18% at 74.5% 18%, #000 81%, transparent),
+      linear-gradient(transparent, black 11% 74%, transparent);
+  }
+  #home .start {
+    inset: 0;
+    width: auto;
+    transform: none;
+  }
+  #home:not([hidden]) ~ #notice {
+    max-width: 90vw;
+    left: 50%;
+    bottom: max(47%, calc(202px + env(safe-area-inset-bottom)));
+  }
+  #home h1 {
+    position: absolute;
+    top: max(3%, env(safe-area-inset-top));
+    left: 4%;
+    margin: 0;
+    width: min(50vw, 34dvh);
+  }
+  #home nav {
+    position: absolute;
+    left: 50%;
+    bottom: max(12%, calc(62px + env(safe-area-inset-bottom)));
+    translate: -50%;
+    width: min(84vw, 53dvh);
+    font-size: min(5.45vw, 3.4dvh);
+    margin: 0;
+  }
+}
+@media (max-aspect-ratio: 2/3) {
+  #home {
+    --h: min(55dvh, 123vw);
+    --anchor: 73%;
+  }
+  #scene {
+    top: max(14%, calc(12.5% + env(safe-area-inset-top)));
+  }
+  #home h1 {
+    width: min(67vw, 31dvh);
+  }
+}
+@media (max-width: 590px) {
+  #home .home-actions button,
+  #home:not([hidden]) ~ #tools .prompt {
+    font-size: 13px;
+    gap: 0.32em;
+    padding: 0 0.64em;
+  }
+}
+/* Keep both tutorial labels visible. The sound icon retains its spoken label. */
+@media (max-width: 479px) {
+  #home:not([hidden]) ~ #tools .prompt {
+    font-size: 0;
+    width: var(--unit);
+  }
+  #home:not([hidden]) ~ #tools .prompt .icon {
+    width: calc(var(--unit) * 0.53);
+    height: calc(var(--unit) * 0.53);
+  }
+}
+@media (max-height: 570px) and (aspect-ratio > 11/10) {
+  #home nav {
+    width: 84%;
+    margin-left: 5%;
+    font-size: min(2.58vw, max(14px, calc(2.32 * var(--u))));
+  }
+  #home .start {
+    top: calc(50% - 30px);
+  }
+  #home h1 {
+    width: min(100%, max(52%, 150dvh - 292px));
+    margin: 0 auto 5%;
+  }
+}
+
+@media (max-width: 525px) and (aspect-ratio > 11/10) {
+  #home nav {
+    width: 94%;
+    margin-left: 3%;
+    font-size: min(3.35vw, 15px);
+  }
+  #home .bar {
+    grid-template-columns: 1.85em 1fr;
+    padding-right: 0.4em;
+  }
+  #home .bar .icon:last-child {
+    display: none;
+  }
+}
+
+@media (max-height: 265px) {
+  #home .bar {
+    height: 15dvh;
+  }
+  #home nav {
+    gap: 0.29em;
+    font-size: min(3.2vw, 6dvh);
+  }
+  #home h1 {
+    width: 42%;
+    margin-bottom: 2%;
+  }
+  #home .home-actions,
+  #home:not([hidden]) ~ #tools {
+    --unit: 34px;
+  }
+  #home .start {
+    top: calc(50% - 23px);
+  }
+}
+
+/* Lamps are fixed to the painting at every crop and wake on selection. */
+#scene::before,
+#scene::after {
+  content: '';
+  position: absolute;
+  width: 29%;
+  aspect-ratio: 2.4;
+  left: 62.8%;
+  top: 69.5%;
+  translate: -50% -50%;
+  rotate: -13deg;
+  background:
+    radial-gradient(ellipse 12% 9%, white, transparent),
+    radial-gradient(ellipse 49% 2%, #d7ffffed, transparent),
+    radial-gradient(ellipse 43% 48%, #aaf6ffaa, transparent),
+    radial-gradient(ellipse 26% 50%, #54beff8a, transparent);
+  opacity: 0.23;
+  transition: opacity 0.3s ease-out;
+  animation: high-beam 1.25s ease-out 0.32s backwards;
+}
+#scene::after {
+  left: 41.3%;
+  top: 72.4%;
+  width: 16%;
+  opacity: 0.15;
+}
+#home:has(.bar:is(:hover, .pad, :focus-visible)) #scene::before {
+  opacity: 0.74;
+}
+#home:has(.bar:is(:hover, .pad, :focus-visible)) #scene::after {
+  opacity: 0.52;
+}
+#home .bar:nth-child(2) {
+  animation-delay: 0.14s;
+}
+#home .bar:nth-child(3) {
+  animation-delay: 0.2s;
+}
+#home .bar:is(:hover, .pad, :focus-visible) {
+  transform: translateX(0.2em);
+}
+#home .bar:active {
+  transform: scale(0.97) translateY(0.06em);
+}
+@keyframes crest-in {
+  from {
+    transform: scale(0.8) rotate(-5deg);
+    opacity: 0;
+  }
+}
+@keyframes race-in {
+  from {
+    transform: translateX(-14%);
+    opacity: 0;
+  }
+}
+#home .bar > .icon {
+  transition: translate 0.24s var(--curve);
+}
+#home .bar:is(.pad, :focus-visible, :hover) > .icon:last-child {
+  translate: 0.26em;
+}
+@keyframes high-beam {
+  from {
+    scale: 0.24;
+    opacity: 0;
+  }
+  34% {
+    scale: 1.24;
+    opacity: 1;
+  }
+}
+
+#modal [aria-disabled='true'] {
+  cursor: progress;
+}
+#modal [aria-disabled='true'] > .icon {
+  animation: roll-out 1.25s linear infinite;
+}
+@keyframes roll-out {
+  to {
+    rotate: 360deg;
+  }
+}

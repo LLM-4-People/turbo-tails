@@ -1,0 +1,112 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { greet, previewKart, touchesKart } from '../public/exhibit.js'
+import { cars, circuits, hz, pilots } from '../public/track.js'
+import { createReaction } from '../public/vehicle.js'
+
+const pilot = { skin: 0, car: 0, name: pilots[0] }
+const show = (w, tick, driver = pilot, circuit = 0, power = 1) =>
+  previewKart(w, driver, { circuit, power }, (tick * 1000) / hz, 16 / 9)
+
+test('car, circuit and rule changes keep the live driver, road motion and camera clock', () => {
+  let w = show(null, 0)
+  const driver = w.players[0]
+  for (let tick = 1; tick <= 3 * hz; tick++) {
+    const circuit = Math.floor(tick / 12) % circuits.length
+    const car = Math.floor(tick / 6) % cars.length
+    const before = { ...driver }
+    w = show(w, tick, { ...pilot, car }, circuit, tick % 3)
+    assert.equal(w.tick, tick)
+    assert.equal(w.track.circuit, circuit)
+    assert.equal(w.players[0], driver)
+    assert.equal(driver.car, car)
+    assert.equal(w.power, tick % 3)
+    assert.ok(driver.d > before.d)
+    assert.ok(Math.abs(driver.steer - before.steer) <= 3 / hz + 1e-6)
+    assert.ok(Math.abs(driver.intro - tick / hz) < 1e-6)
+    assert.equal(w.track.objects.length, 0)
+  }
+  const steady = w.exhibit
+  for (let tick = 3 * hz + 1; tick < 8 * hz; tick++) {
+    w = show(w, tick, pilot, -1)
+    assert.deepEqual(w.exhibit, steady)
+  }
+})
+
+test('a gesture never replays the camera entrance, even if tapped twice or the model changes', () => {
+  const reaction = createReaction()
+  let w
+  for (let tick = 0; tick <= 3 * hz; tick++) w = show(w, tick)
+  const steady = w.exhibit
+  const driver = w.players[0]
+  greet(w)
+  w = show(w, 3 * hz + 1)
+  assert.deepEqual(w.exhibit, steady)
+  assert.equal(driver.intro, 0)
+  let aim
+  for (let tick = 3 * hz + 2; tick <= 4 * hz; tick++) {
+    if (tick === 3 * hz + 30) greet(w)
+    w = show(w, tick)
+    assert.deepEqual(w.exhibit, steady)
+    const current = reaction(driver, w.tick, 0, w.players)
+    if (aim) assert.ok(Math.abs(aim.focus - current.focus) < 0.25)
+    aim = current
+  }
+  assert.ok(driver.intro > 0.95)
+  assert.ok(Math.abs(aim.focus) > 1.5)
+  const next = { ...pilot, skin: 1, name: pilots[1] }
+  w = show(w, 4 * hz + 1, next)
+  assert.deepEqual(w.exhibit, steady)
+  assert.ok(Math.abs(driver.intro - 1) < 1e-6)
+  for (let tick = 4 * hz + 2; tick <= 6 * hz; tick++) w = show(w, tick, next)
+  w = show(w, 6 * hz + 1, pilot)
+  assert.equal(driver.intro, 0)
+  assert.deepEqual(w.exhibit, steady)
+})
+
+test('tapping a preview can only restart its own driver greeting', () => {
+  let a, b
+  for (let tick = 0; tick <= 3 * hz; tick++) {
+    a = show(a, tick)
+    b = show(b, tick)
+  }
+  greet(a)
+  const next = 3 * hz + 1
+  assert.equal(show(a, next).players[0].intro, 0)
+  assert.ok(show(b, next).players[0].intro >= 3)
+})
+
+test('gallery returns skip elapsed wall time and preserve the active camera', () => {
+  let w = show(null, 0)
+  for (let tick = 1; tick <= hz; tick++) w = show(w, tick)
+  const steady = w.exhibit
+  w = show(w, 40 * hz)
+  assert.equal(w.tick, hz + 1)
+  assert.deepEqual(w.exhibit, steady)
+})
+
+test('a portrait preview keeps driving and greeting across circuit changes', () => {
+  const profile = { ...pilot, car: 4 }
+  let w = previewKart(null, profile, { circuit: 1 }, 0, 9 / 16)
+  const start = w.players[0].d
+  for (let tick = 1; tick <= hz / 2; tick++)
+    w = previewKart(w, profile, { circuit: 2 }, (tick * 1000) / hz, 9 / 16)
+  assert.equal(w.exhibit.bias, 0)
+  assert.equal(w.tick, hz / 2)
+  assert.ok(w.players[0].salute > 0)
+  assert.ok(w.players[0].d > start)
+})
+
+test('the preview responds to taps on the pilot and chassis, leaving the scenery alone', () => {
+  for (const [width, height] of [
+    [900, 460],
+    [545, 232],
+    [390, 270],
+  ]) {
+    const frame = { left: 30, top: 65, width, height }
+    const inside = (x, y) => touchesKart(frame, frame.left + x * width, frame.top + y * height)
+    assert.ok(inside(0.5, 0.27) && inside(0.62, 0.72))
+    assert.ok(!inside(0.05, 0.1) && !inside(0.95, 0.1))
+    assert.ok(!inside(0.99, 0.63) && !inside(0.02, 0.71))
+  }
+})

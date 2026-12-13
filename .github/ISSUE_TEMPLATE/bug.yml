@@ -1,0 +1,50 @@
+name: Report a game bug
+description: Help us reproduce a problem in Turbo Tails.
+labels: [bug]
+body:
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Where did it happen?
+      options:
+        - Startup or menus
+        - Tutorial
+        - Solo race
+        - Local split-screen
+        - Online lobby or race
+        - Results or replay
+        - Other or unsure
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: What led up to the problem?
+      description: >-
+        Include the course, lap and relevant settings if known.
+        Leave out player names, room codes, invite links and personal details.
+      placeholder: |
+        1. Start a split-screen race on Baie Azur with two controllers.
+        2. Pause on the first lap.
+        3. Resume and try to steer with the second controller.
+    validations:
+      required: true
+
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What happened and what did you expect?
+      description: How often does this happen? Did anything help?
+      placeholder: >-
+        Player two's kart went straight until I paused again.
+        I expected steering to work immediately. This happened twice in three races.
+    validations:
+      required: true
+
+  - type: input
+    id: setup
+    attributes:
+      label: Device and controls (optional)
+      description: Share the device type, OS, browser or controls if relevant.
+      placeholder: Laptop, Windows 11, Chrome, two gamepads

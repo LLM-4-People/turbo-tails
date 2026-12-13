@@ -1,0 +1,220 @@
+/* The same gauge sits on the kart stand or expands for a cold departure. */
+.heat {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 0.3em 0.78em;
+  line-height: 1;
+  font-weight: 780;
+  white-space: nowrap;
+  color: #e0f6ff;
+  text-shadow: 0 0.08em 0.22em #001131a6;
+}
+.heat b {
+  font: var(--bold);
+  font-size: 1.29em;
+  color: var(--sun);
+}
+.heat [role='progressbar'] {
+  grid-column: 1/-1;
+  height: 0.48em;
+  margin-inline: 0.09em;
+  transform: skewX(-18deg);
+  border-radius: 0.18em;
+  background: #85bcff4d;
+  box-shadow:
+    0 1px 0 #f2fcff3b,
+    inset 0 1px 0.26em #031434b3;
+  overflow: hidden;
+}
+.heat i {
+  position: relative;
+  display: block;
+  height: 100%;
+  transform-origin: left;
+  background: linear-gradient(105deg, #20bdf3, #6ff0ff 55%, #e5ffef 90%, var(--sun));
+  border-radius: inherit;
+  overflow: hidden;
+  transition: transform 0.14s ease-out;
+}
+.heat i::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(97deg, transparent 31%, white, transparent 69%);
+  animation: travel-gloss 1.54s ease-in-out infinite;
+}
+.priming {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  grid-area: 2 / 1 / 3 / -1;
+  bottom: calc(var(--control) + var(--gap));
+  left: 67%;
+  translate: -50% 0;
+  font-size: clamp(11px, min(1.45vw, 2.13dvh), 42px);
+  padding: 0.43em 0.86em 0.59em;
+  width: 13.5em;
+  border-radius: 0.91em;
+  border: 1px solid #c1f4ff75;
+  box-shadow: var(--rim);
+  background: linear-gradient(135deg, #114075f2, #04132ff5);
+  animation: gauge-in 0.22s ease-out;
+}
+#modal[open][data-screen][data-boarding] {
+  display: block;
+  padding: 0;
+  border: none;
+  overflow: hidden;
+  background: #041533;
+}
+#modal[data-boarding] > :not(.departure) {
+  display: none !important;
+}
+.departure {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  isolation: isolate;
+  background: linear-gradient(135deg, #08488e, #62bdff);
+}
+.launch-sky {
+  z-index: -2;
+  animation: coast-over 9.3s ease-in-out infinite alternate;
+}
+
+.departure::before,
+.departure::after {
+  content: '';
+  z-index: -1;
+}
+.departure::before {
+  background:
+    linear-gradient(0deg, #031131 2%, #04163589 22%, transparent 46%),
+    linear-gradient(108deg, #031534f7 2%, #08204bd6 37%, #08285933 65%, transparent 96%),
+    linear-gradient(180deg, #00123154, transparent 29%);
+}
+.departure::after {
+  background: repeating-conic-gradient(#d6f9ff1e 0 25%, transparent 0 50%) center / 9vmin 9vmin;
+  mask-image: linear-gradient(117deg, #000 0%, transparent 32% 83%, #000);
+  transform: skewX(-13deg) scale(1.36);
+}
+.launch-details {
+  position: absolute;
+  left: max(6vw, env(safe-area-inset-left));
+  top: 49%;
+  translate: 0 -50%;
+  width: 42vw;
+  font-size: clamp(11px, min(2.7vmin, 1.82vw), 72px);
+  line-height: 1;
+}
+.launch-details > span {
+  display: flex;
+  align-items: center;
+  gap: 0.63em;
+  color: var(--sun);
+  font-weight: 870;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+}
+.launch-details .icon {
+  width: 1.55em;
+  height: 1.55em;
+  rotate: 8deg;
+}
+.launch-details strong {
+  display: block;
+  margin: 0.18em 0 0.64em -0.02em;
+  font: var(--bold);
+  font-size: min(6.17vw, 11dvh);
+  color: white;
+  letter-spacing: -0.035em;
+  line-height: 0.95;
+  text-wrap: balance;
+  text-shadow:
+    0 0.054em #133a8d,
+    0 0.09em #001232,
+    0 0.14em 0.28em #031e49aa;
+}
+.launch-details .heat {
+  max-width: 19em;
+}
+.departure .lineup {
+  display: block;
+  left: 73%;
+  top: 46%;
+  width: min(36vw, 69dvh);
+  animation: pre-grid 2.27s ease-in-out infinite alternate;
+}
+.departure .soft {
+  position: absolute;
+  bottom: max(var(--edge), env(safe-area-inset-bottom));
+  left: max(6vw, env(safe-area-inset-left));
+  border-radius: 2em;
+  font-size: clamp(15px, 2.45vmin, 62px);
+  padding: 0.58em 1.15em;
+}
+@media (aspect-ratio < 1/1) {
+  .departure::before {
+    background:
+      linear-gradient(0deg, #03112c 8%, #092957e8 38%, transparent 66%),
+      linear-gradient(180deg, #00123154, transparent 30%);
+  }
+  .launch-details {
+    top: 68%;
+    width: min(86vw, 54dvh);
+    left: 50%;
+    translate: -50% -50%;
+    font-size: clamp(13px, 4vmin, 52px);
+  }
+  .launch-details strong {
+    font-size: min(11vw, 6.8dvh);
+    margin-bottom: 0.37em;
+  }
+  .launch-details .heat {
+    max-width: none;
+  }
+  .departure .lineup {
+    left: 50%;
+    top: 28%;
+    width: min(64vw, 46dvh);
+  }
+  .departure .soft {
+    left: 50%;
+    translate: -50%;
+    font-size: clamp(14px, 3.7vmin, 56px);
+  }
+}
+/* Preserve both players' names and every control on a crowded grid. */
+@media (width <= 835px), (height <= 550px), (aspect-ratio < 1/1) {
+  .priming {
+    grid-area: auto;
+    inset: 0 0 auto;
+    translate: none;
+    width: auto;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    overflow: hidden;
+  }
+  .priming .heat :is(b, span) {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .priming .heat [role='progressbar'] {
+    height: clamp(3px, 0.82vmin, 9px);
+    transform: none;
+    margin: 0;
+  }
+}
+@keyframes travel-gloss {
+  from { transform: translateX(-72%) }
+  72%, to { transform: translateX(74%) }
+}
+@keyframes gauge-in {
+  from { opacity: 0; transform: translateY(0.45em) }
+}
+@keyframes coast-over {
+  from { transform: scale(1.08) translateX(-3%) }
+  to { transform: scale(1.08) translateX(3%) }
+}
