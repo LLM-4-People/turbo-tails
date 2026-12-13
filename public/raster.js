@@ -139,6 +139,8 @@ function pixelBound(x, limit) {
 // Each grid, and the independently indexed chassis at the end of a
 // showroom mesh, uses a single transform. Keep the source precision.
 function project(p, q, v, bones, b, lens, light, width, height, sx, sy, cy, start, end, half, skip = 0) {
+  const cx = (width - 1) * 0.5, roll = lens[3]
+  const last = end * vertexStride
   const lx = light[0],
     ly = light[1],
     lz = light[2]
@@ -146,7 +148,7 @@ function project(p, q, v, bones, b, lens, light, width, height, sx, sy, cy, star
     vx = bones[b + 4], vy = bones[b + 5], vz = bones[b + 6],
     wx = bones[b + 8], wy = bones[b + 9], wz = bones[b + 10],
     tx = bones[b + 12], ty = bones[b + 13], tz = bones[b + 14]
-  for (let i = start * vertexStride, k = skip; i < end * vertexStride; i += vertexStride, k += projectedStride) {
+  for (let i = start * vertexStride, k = skip; i < last; i += vertexStride, k += projectedStride) {
     const x = v[i],
       y = v[i + 1],
       z = v[i + 2]
@@ -158,11 +160,14 @@ function project(p, q, v, bones, b, lens, light, width, height, sx, sy, cy, star
       continue
     }
     const iz = 1 / d
-    p[k] = (width - 1) * 0.5 + sx * (a - lens[3] * h) * iz
-    p[k + 1] = cy - sy * (h + lens[3] * a) * iz
+    // Round once to match the projected Float32 positions at pixel boundaries.
+    const px = Math.fround(cx + sx * (a - roll * h) * iz)
+    const py = Math.fround(cy - sy * (h + roll * a) * iz)
+    p[k] = px
+    p[k + 1] = py
     p[k + 2] = iz
-    q[k + 6] = pixelBound(p[k], width)
-    q[k + 7] = pixelBound(p[k + 1], height)
+    q[k + 6] = pixelBound(px, width)
+    q[k + 7] = pixelBound(py, height)
     const u = v[i + 4],
       j = v[i + 5],
       w = v[i + 6],
@@ -220,6 +225,10 @@ function paint(p, q, width, pixels, depth, coverage, cols, rows, tail, offset = 
       if (Math.abs(det) < 0.000001) continue
       const du = cy / det,
         dv = -by / det
+      // Reuse the lit vertex colors across every pixel of this triangle.
+      const ra = p[a + 3], ga = p[a + 4], ba = p[a + 5]
+      const rb = p[b + 3], gb = p[b + 4], bb = p[b + 5]
+      const rc = p[c + 3], gc = p[c + 4], bc = p[c + 5]
       const wide = x1 - x0 >= wideSpan
       for (let row = y0; row <= y1; row++) {
         let u = (x0 - x) * du - ((row - y) * cx) / det
@@ -229,7 +238,7 @@ function paint(p, q, width, pixels, depth, coverage, cols, rows, tail, offset = 
         // Walk to the first covered sample without interpolating depth.
         // Keep repeated additions so shared edges round exactly as before.
         if (wide) {
-          while ((u < -edgeTolerance) | (v < -edgeTolerance) | (1 - u - v < -edgeTolerance)) {
+          while (u < -edgeTolerance || v < -edgeTolerance || 1 - u - v < -edgeTolerance) {
             u += du
             v += dv
             if (++k > end) break
@@ -238,19 +247,20 @@ function paint(p, q, width, pixels, depth, coverage, cols, rows, tail, offset = 
         for (; k <= end; k++, u += du, v += dv) {
           const w = 1 - u - v
           const z = za * w + zb * u + zc * v
-          if ((u < -edgeTolerance) | (v < -edgeTolerance) | (w < -edgeTolerance) | (depth[k] >= z)) {
-            // Once inside, u and v can only leave in one direction. Only
-            // stop on w when both steps make it monotone under rounding.
-            if (wide && (u < -edgeTolerance || v < -edgeTolerance ||
-              (w < -edgeTolerance && du >= 0 && dv >= 0))) break
+          const outside = (u < -edgeTolerance) | (v < -edgeTolerance)
+          if (outside | (w < -edgeTolerance) | (depth[k] >= z)) {
+            // After entry, u or v can leave the triangle only once. Test w
+            // for an early exit only when both increments make it monotone.
+            if (wide && (outside || (w < -edgeTolerance && du >= 0 && dv >= 0))) break
             continue
           }
           if (coverage < 1 && !covered(k, row, coverage)) continue
           depth[k] = z
           const distance = 1 / z
           const pixel = k * 4
-          for (let f = 3; f <= 5; f++)
-            pixels[pixel + f - 3] = (p[a + f] * w + p[b + f] * u + p[c + f] * v) * distance
+          pixels[pixel] = (ra * w + rb * u + rc * v) * distance
+          pixels[pixel + 1] = (ga * w + gb * u + gc * v) * distance
+          pixels[pixel + 2] = (ba * w + bb * u + bc * v) * distance
           pixels[pixel + 3] = 255
         }
       }

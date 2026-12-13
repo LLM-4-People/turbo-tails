@@ -1,7 +1,7 @@
 import { sceneryModel } from './scenery-model.js'
 import { shaderPalette } from './stream.js'
 import { channel, depth, seabedBlend, seabedDepth, water, waterSample, wetting } from './branches.js'
-import { guardRail, outerShore, projectedStrip, visibility } from './environment.js'
+import { bankLength, bankLevel, bankLip, guardRail, outerShore, projectedStrip, visibility } from './environment.js'
 import { clamp, mix, sectionAt, sides as signs, smooth } from './math.js'
 import { hz, roadHalfWidth, zoneAt, shoreline } from './track.js'
 import { unitRing, vectorAt } from './mesh.js'
@@ -54,19 +54,28 @@ function sculpt(f, layout) {
       const rim = 5.2 + 2.3 * ridge + 1.1 * tooth
       const width = layout.width(d, side)
       const crest = width + coast.taper
+      const high = layout.height(d, side, width)
       const x = [8, mix(9, 15.8 + 1.2 * ridge + .36 * tooth, lip),
         mix(width, 21.8 + 2 * shelf + 1.7 * ridge, lip),
         mix(crest, 34 + 4.8 * ridge, lip),
         mix(crest + 8, 45 + 4 * shelf, lip), outerShore]
       const heights = [bed, bed + tip * k + layout.height(d, side, 9) * (1 - lip),
-        mix(layout.height(d, side, width), bed + rim, k),
+        mix(high, bed + rim, k),
         mix(coast.shelf, top + 1.39 + .67 * (1 + shelf) ** 2 + .39 * tooth, lip),
         mix(coast.shelf, top + 3.2 + 2.17 * (1 + ridge) + 1.26 * shelf, lip),
         mix(coast.shelf, top + 1, lip)]
-      return x.map((r, j) => ({
-        x: q.center + side * r, r: side * r, y: heights[j],
-        light: [k, top - heights[j], j > 2 ? 1 : 0],
-      }))
+      // Roll the reef texture over the whole submerged profile. Only
+      // the physical radii place foam and guardrails on the crossing.
+      const shift = lip < 1 ? bankLip(width, coast.taper, high - bankLevel(layout, d)) - width : 0
+      let arc = x[0]
+      return x.map((r, j) => {
+        if (j && r !== outerShore) arc += bankLength(r - x[j - 1], heights[j] - heights[j - 1])
+        const u = r === outerShore ? r : mix(j === 2 ? r + shift : r, arc, lip)
+        return {
+          x: q.center + side * r, r: side * r, y: heights[j], u: side * u,
+          light: [k, top - heights[j], j > 2 ? 1 : 0],
+        }
+      })
     })
     // Continue each crest into its bank. The signed distance to the
     // crossing also sets the foam line on the surface shader.
@@ -470,7 +479,7 @@ function banks(quad, start, end, id, coast) {
       const l = v[n], r = v[n + 1], L = u[n], R = u[n + 1]
       const p = !n && start.toe ? start.toe[j] : lo[n]
       const q = !n && end.toe ? end.toe[j] : hi[n]
-      const uv = [l.r, a.d, r.r, b.d, L.r, R.r]
+      const uv = [l.u, a.d, r.u, b.d, L.u, R.u]
       if (coast) {
         const mat = n < 2 ? coast.verge : n === 2 ? coast.beach : coast.floor
         const tint = n < 2 || (n === 2 && !id) ? coast.tint : n === 2 ? coast.beachTint : white

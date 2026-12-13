@@ -15,7 +15,9 @@ const leaves = (...rings) => ({ rings, curved: true, leaves: true })
 // Lengthwise crops follow individual painted veins through each cell.
 // Fronds can wrap all the way around the crown without copying a second
 // trunk or stretching the edge of a leaf across a side wall.
-const palm = [[21,46,53], [23,41,56], [27,38,56], [31,37,54], [35,39,49], [42,39,45], [46,41,42]]
+const palm = [[23,40,56], [27,38,56], [31,37,53], [36,37,49], [42,38,46]]
+const leafWidth = [.72, 1, .88, .91, .61]
+const shade = [[28,59,68], [32,61,72], [35,63,73], [39,67,74], [44,70,74]]
 const shoots = [[23, 59, 65], [30, 61, 70], [36, 67, 74]]
 const hibiscus = [[46,57,65], [42,50,71], [38,47,65], [34,50,67], [31,58,67]]
 const fern = [[55,41,59], [32,35,48], [14,32,40]]
@@ -45,15 +47,14 @@ const profiles = {
   props: [
     // Curved palm trunk, wide fronds and the bed of stones around the root.
     [
-      { ...round([24, 51, 61, 5.5], [41, 54, 61, 6], [54, 47, 59, 7],
-        [69, 35, 49, 9], [84, 28, 46, 12]), vein: palm },
+      { ...round([24, 52, 62, 5], [36, 52, 62, 5], [46, 51, 62, 6],
+        [55, 44, 57, 6.5], [64, 37, 52, 7.5], [73, 33, 50, 8.5], [81, 29, 47, 10]),
+        vein: palm },
       // The trunk sinks into a cluster of stones. Give the hibiscus its
       // own low leaves instead of projecting a treetop over the foot.
-      { ...round([77, 28, 49, 10, -4], [85, 16, 56, 19, -4], [91, 12, 58, 22, -4]),
+      { ...round([76, 29, 51, 11, -5], [85, 15, 56, 21, -5], [91, 10, 60, 24, -5]),
         smooth: true, front: [31, 84, 44, 91] },
-      { ...round([79, 51, 62, 7, 6], [85, 41, 71, 16, 6], [91, 38, 75, 18, 6]),
-        smooth: true, front: [32, 84, 44, 91] },
-      { ...round([80, 47, 59, 7, -11], [87, 33, 62, 13, -12], [91, 28, 63, 17, -12]),
+      { ...round([78, 47, 61, 9, 6], [85, 36, 72, 19, 6], [91, 29, 79, 23, 6]),
         smooth: true, front: [56, 22, 68, 30] },
       cluster(53, 77, -14, 7, [46, 79, 58, 88], bed),
       cluster(65, 76, 5, 7, [56, 75, 64, 82], bed),
@@ -288,53 +289,78 @@ function build(tile, parts, level) {
   }
   function frond(vein, dx, dz, end, lift, width, first) {
     if (level < first) return
-    const tree = vein === palm
+    const tree = vein === palm || vein === shade
     const length = Math.hypot(dx, dz)
     const ex = dx / length, ez = dz / length
     const x0 = tree ? .056 : 0, y0 = tree ? .709 : .129
-    const steps = tree && level === 2 ? 6 : 2
+    const steps = tree ? level === 2 ? 6 : 3 : 2
     const start = points.length
     const ribs = []
     for (let k = 0; k <= steps; k++) {
       const t = k / steps
-      const [row, left, right] = vein[Math.round(t * (vein.length - 1))]
-      const w = width * (k === 0 ? .15 : k === steps ? .047 : Math.sin(Math.PI * t) ** .66)
-      const x = x0 + t * dx, y = mix(y0, end, t) + 4 * lift * t * (1 - t), z = t * dz
+      const run = tree ? t * (1.5 - .5*t) : t
+      const x = x0 + run * dx, y = mix(y0, end, t) + 4 * lift * t * (1 - t), z = run * dz
       const slope = end - y0 + 4 * lift * (1 - 2*t)
-      const [a, b, c] = unit(-slope*ex, length, -slope*ez)
-      // A raised midrib and a narrower keel give even an edge-on leaf
-      // volume. The upper and lower surfaces meet along both margins.
-      const ridge = w * .41, keel = w * .19
-      points.push([x + ez*w, y, z - ex*w], [x + a*ridge, y + b*ridge, z + c*ridge],
-        [x - ez*w, y, z + ex*w], [x - a*keel, y - b*keel, z - c*keel])
-      const center = u((left + right) * .5)
-      const axis = normals.length
-      normals.push(unit(a+.53*ez, b, c-.53*ex), [a,b,c], unit(a-.53*ez, b, c+.53*ex),
-        unit(-a-.33*ez, -b, -c+.33*ex), [-a,-b,-c], unit(-a+.33*ez, -b, -c-.33*ex))
-      ribs.push({ t: v(row), s: [u(left), center, u(right), center], axis })
+      const [a, b, c] = unit(-slope*ex, tree ? length*(1.5 - t) : length, -slope*ez)
+      const axis = normals.length, index = points.length
+      if (tree && (k === 0 || k === steps)) {
+        points.push([x, y, z])
+        normals.push([a,b,c], [-a,-b,-c])
+        ribs.push({ axis, index, pole: true })
+      } else {
+        const slot = tree ? 6*t - 1 : Math.round(t * (vein.length - 1))
+        const [row, left, right] = vein[slot]
+        const center = u((left + right) * .5)
+        const w = width * (tree ? leafWidth[slot] : k === 0 ? .15 : k === steps ? .047 : 1)
+        // A raised midrib and a narrower keel give even an edge-on leaf
+        // volume. The upper and lower surfaces meet along both margins.
+        const ridge = w * (tree ? .51 : .41), keel = w * .19
+        const curl = tree ? w * (.29 - .65*t) : 0
+        points.push([x + ez*w, y + curl, z - ex*w], [x + a*ridge, y + b*ridge, z + c*ridge],
+          [x - ez*w, y - curl, z + ex*w], [x - a*keel, y - b*keel, z - c*keel])
+        normals.push(unit(a+.53*ez, b, c-.53*ex), [a,b,c], unit(a-.53*ez, b, c+.53*ex),
+          unit(-a-.33*ez, -b, -c+.33*ex), [-a,-b,-c], unit(-a+.33*ez, -b, -c-.33*ex))
+        ribs.push({ t: v(row), s: [u(left), center, u(right), center], axis, index })
+      }
     }
     // Grow peripheral leaves out of the heart of the plant. Keep the
     // primary fronds at every distance and subdivide their bends nearby.
-    for (let k = 0; k <= steps; k++) for (let j = 0; j < 4; j++) {
-      const i = start + k*4 + j, p = points[i]
+    for (let k = 0; k <= steps; k++) for (let j = 0; j < (ribs[k].pole ? 1 : 4); j++) {
+      const p = points[ribs[k].index + j]
       if (level === first && first) p.push(x0-p[0], y0-p[1], -p[2])
-      else if (steps === 6 && k % 3) {
-        const a = points[i - k%3 * 4], b = points[i + (3-k%3) * 4]
-        for (let l = 0; l < 3; l++) p.push(mix(a[l], b[l], (k%3)/3) - p[l])
+      else if (steps === 6 && k % 2) {
+        const a = points[ribs[k-1].index + (k === 1 ? 0 : j)]
+        const b = points[ribs[k+1].index + (k === 5 ? 0 : j)]
+        for (let l = 0; l < 3; l++) p.push((a[l]+b[l])*.5 - p[l])
       } else p.push(0, 0, 0)
     }
     function endCap(a, b, c, d, uv) {
       const n = normals.push(faceAxis(points[a], points[b], points[c], points[d], unit)) - 1
       faces.push({ a, b, c, d, uv, l: n, r: n, h: n, k: n })
     }
-    const top = ribs[0], toe = ribs[steps], bottom = start + steps*4
-    endCap(start, start+3, start+2, start+1, [top.s[0], top.t, top.s[2], top.t])
-    endCap(bottom, bottom+1, bottom+2, bottom+3, [toe.s[0], toe.t, toe.s[2], toe.t])
-    for (let i = 0; i < steps; i++) {
+    const top = ribs[0], toe = ribs[steps], bottom = toe.index
+    if (tree) {
+      // The two margins meet at a single point. Fold the last strip
+      // of colour around each tip with one quad per surface.
+      for (const base of [false, true]) {
+        const tip = base ? top : toe, edge = base ? ribs[1] : ribs[steps-1]
+        for (let j = 0; j <= 2; j += 2) {
+          const left = base ? 2-j : j, axis = edge.axis + (j ? 3 : 0)
+          const uv = [edge.s[1], edge.t, edge.s[left], edge.t, edge.s[2-left], edge.s[1]]
+          faces.push({ a: tip.index, b: edge.index+left, c: edge.index+j+1, d: edge.index+2-left,
+            uv, l: tip.axis + j/2, r: axis + (base ? 2 : 0), h: axis+1, k: axis + (base ? 0 : 2) })
+        }
+      }
+    } else {
+      endCap(start, start+3, start+2, start+1, [top.s[0], top.t, top.s[2], top.t])
+      endCap(bottom, bottom+1, bottom+2, bottom+3, [toe.s[0], toe.t, toe.s[2], toe.t])
+    }
+    const inset = tree ? 1 : 0
+    for (let i = inset; i < steps - inset; i++) {
       const r = ribs[i], t = ribs[i+1]
       for (let j = 0; j < 4; j++) {
         const k = (j+1) % 4
-        const a = start + i*4 + j, b = start + i*4 + k
+        const a = r.index + j, b = r.index + k
         const n = j < 2 ? j : j + 1
         faces.push({ a, b, c: b+4, d: a+4, uv: [r.s[j], r.t, r.s[k], t.t, t.s[j], t.s[k]],
           l: r.axis+n, r: r.axis+n+1, h: t.axis+n+1, k: t.axis+n })
@@ -345,9 +371,13 @@ function build(tile, parts, level) {
   for (const part of parts) {
     if (part.detail > level) continue
     const anchor = part.detail === level && part.anchor
-    const bands = rows(part.rings, level)
-    const coarse = level ? rows(part.rings, level - 1) : bands
-    const broad = part.leaves || (part.stone && !part.detail)
+    const trunk = part.vein === palm
+    // The bend is also the centre of the painted bark. A straight chord
+    // cuts out of the trunk and into transparent pixels at long range.
+    const minimum = trunk ? 1 : 0
+    const bands = rows(part.rings, Math.max(level, minimum))
+    const coarse = level > minimum ? rows(part.rings, level - 1) : bands
+    const broad = trunk || part.leaves || (part.stone && !part.detail)
     const outline = broad && level ? crown : part.curved && level === 2 ? oval : rectangle
     const n = outline.length
     const { vein } = part
@@ -424,7 +454,7 @@ function build(tile, parts, level) {
               const arc = 1 - Math.abs(4 * index / n - 2)
               const left = crop?.[0] ?? ring[1], right = crop?.[2] ?? ring[2]
               // Stay inside the painted outline at the narrow tips.
-              const half = (right - left) * (vein === palm ? .355 : !crop && part.leaves ? .425 : .5)
+              const half = (right - left) * (vein === palm ? .237 : !crop && part.leaves ? .425 : .5)
               const width = part.stone || part.leaves
                 ? Math.min(half, (ring[2] - ring[1] + 2 * ring[3]) * .36) : half
               return u((left + right) * .5 + arc * width)
@@ -453,21 +483,21 @@ function build(tile, parts, level) {
     }
     cap(points.length - n, n, prev, -1, part)
     if (vein === palm) {
-      frond(vein, -.445, -.08, .46, .184, .127, 0)
-      frond(vein, .355, -.08, .43, .166, .121, 0)
-      frond(vein, .041, -.408, .34, .143, .127, 0)
-      frond(vein, -.31, .298, .563, .209, .108, 0)
-      frond(vein, .276, .321, .591, .212, .117, 0)
-      frond(vein, -.221, -.316, .384, .118, .113, 1)
-      frond(vein, .226, -.29, .377, .126, .109, 1)
-      frond(vein, -.047, .391, .537, .164, .129, 1)
+      frond(vein, -.445, -.08, .48, .18, .119, 0)
+      frond(shade, .365, -.08, .46, .16, .124, 0)
+      frond(vein, .025, -.403, .42, .15, .135, 0)
+      frond(vein, -.326, .288, .54, .186, .124, 0)
+      frond(shade, .281, .306, .59, .21, .126, 0)
+      frond(shade, -.222, -.319, .38, .11, .109, 1)
+      frond(vein, .232, -.298, .36, .13, .11, 1)
+      frond(shade, -.048, .393, .51, .14, .126, 2)
+      frond(vein, -.35, .035, .731, .186, .091, 0)
+      frond(shade, .31, -.132, .711, .172, .096, 1)
       frond(shoots, .294, .03, .215, .053, .084, 2)
       frond(shoots, .161, .231, .113, .062, .079, 2)
       frond(shoots, .207, -.14, .155, .09, .095, 2)
       frond(shoots, -.118, .252, .033, .031, .082, 2)
       frond(shoots, .173, -.229, .063, .063, .071, 2)
-      frond(shoots, .219, .172, .049, .041, .061, 2)
-      frond(shoots, -.146, -.272, .033, .056, .088, 2)
     } else if (tuft) {
       const tall = vein === agave || vein === grass
       const tip = tall ? .89 : .73

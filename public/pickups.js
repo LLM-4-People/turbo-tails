@@ -82,15 +82,16 @@ function model({ quad, vectors = [] }, center, scale, frame, alpha = 1, surface 
   return { lathe, vertex }
 }
 
-// A dark glass shoulder, a luminous fillet and a lacquered face. The
-// two blue bands turn with the shell while the lettering stays upright.
-const rim = [0x96faff, 0x7beeff, 0xb2faff, 0xe1ffff, 0xb3faff, 0x87f6ff]
+// Put the shell's samples around the silhouette. The convex back closes
+// directly into the equator; the two front slopes cradle the enamel.
+const lens = 0x729aff
+// Negative U requests the opalescent finish on the front glass only.
+const nacre = [-1, 0, -1, 0]
 const opal = [
-  [0, -.94, -1], [.78, -.59, -.62, 0x8242ff], [1, .04, .01, 0x3316ab],
-  [.981, .225, .26, 0x0f357a], [.928, .374, .43, rim, -1],
-  [.85, .518, .63, 0x51dfff, -1], [.56, .746, .84, 0x555eff], [0, .912, 1, 0x4c64ff],
+  [0, -.94, -1], [1, .04, .01, 0x4e2ac1], [.982, .224, .25, 0x103677],
+  [.85, .518, .54, 0xa7ffff, -1], [.56, .746, .83, lens], [0, .912, 1, lens],
 ]
-const simpleOpal = [opal[0], opal[2], [.85, .518, .63, 0xa2ffff, -1], ...opal.slice(-2)]
+const simpleOpal = [opal[0], opal[1], [.85, .58, .54, 0xa7ffff, -1], opal.at(-1)]
 
 // Matched rails ease around both rounded terminals of the question.
 // The outline sinks into the glass and the bright inlay follows its
@@ -109,10 +110,10 @@ const relief = [[-.24, -.036], [-.021, .041, ink], [.042, .074, 0xa8fbff],
 const dot = [[.23, .676, .38], [.156, .836, .8, 0x182066], [0, .855, 1, ivory]]
 const crown = (x, z, j) => (j ? .058 : .093) * z
 
-// Interpolate on the two actual slopes of the rotating lens.
-function glass(r) {
-  const i = r <= opal.at(-2)[0] ? opal.length - 1 : opal.length - 2
-  const [x, y] = opal[i], [a, b] = opal[i - 1]
+// Match the actual lens profile at each detail level.
+function glass(r, shell) {
+  const i = r <= shell.at(-2)[0] ? shell.length - 1 : shell.length - 2
+  const [x, y] = shell[i], [a, b] = shell[i - 1]
   return y + (b - y) * (r - x) / (a - x)
 }
 
@@ -144,7 +145,8 @@ function pearlPart(near, shell) {
   }
   const basis = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
   const { vertex, lathe } = model({ quad }, [0, 0, 0], 1, basis)
-  if (shell) lathe(near ? 24 : 12, near ? opal : simpleOpal)
+  const profile = near ? opal : simpleOpal
+  if (shell) lathe(near ? 36 : 18, profile)
   else {
     const rails = near ? hook : hook.filter((_, i) => !(i % 2))
     const layers = near ? relief : [relief[0], relief[1], relief[3], relief[5]]
@@ -154,8 +156,10 @@ function pearlPart(near, shell) {
         const [a, b, c, d] = rails[i]
         const z = b + f * (d - b), x = a + f * (c - a) + .065 * z
         const r = sqrt(x * x + z * z)
-        const depth = glass(r)
-        const y = depth + (i && i < rails.length - 1 ? h : -.036)
+        // Keep the visible inlay fixed at a detail switch. Only its
+        // buried edges follow the shallower distant profile.
+        const lift = i && i < rails.length - 1 ? h : -.036
+        const y = glass(r, lift < 0 ? profile : opal) + lift
         vertex(i, j, rails.length - 1, x, y, z, 0, 1, 0, color, -1)
       }
     }
@@ -178,7 +182,7 @@ function placePearl({ quad, vectors = [] }, { points, normals, faces }, center, 
   }
   for (const { a, b, c, d, color, m } of faces) {
     if (m === -1) quad(vectors[a], vectors[b], vectors[c], vectors[d], color, m)
-    else quad(vectors[a], vectors[b], vectors[c], vectors[d], color, m, undefined, 1,
+    else quad(vectors[a], vectors[b], vectors[c], vectors[d], color, m, color === lens ? nacre : undefined, 1,
       vectors[a + size], vectors[b + size], vectors[c + size], vectors[d + size])
   }
 }

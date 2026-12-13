@@ -121,10 +121,10 @@ test('the seabed is continuous across the full road and clears extended fins', (
     const eye = 4
     const at = (d, x, h = 0) => [x, h - eye, d]
     const world = { at, layout: environment(track, 198), sea: -3, rear: 9 }
-    let last, strips = 0
+    let last, strips = 0, banks = 0
     const draw = {
       billboard() {},
-      quad(a, b, c, d, color, m) {
+      quad(a, b, c, d, color, m, uv) {
         if (m === -63) {
           if (last) assert.deepEqual([a, b], last)
           else assert.deepEqual([a, b], [at(f.start, -8), at(f.start, 8)])
@@ -132,6 +132,11 @@ test('the seabed is continuous across the full road and clears extended fins', (
           strips++
         }
         if (m !== -64 || depth(f, a[2]) < 36) return
+        if (uv.length === 6 && Math.abs(uv[2]) < 86) {
+          const length = Math.hypot(b[0] - a[0], b[1] - a[1])
+          assert.ok(Math.abs(Math.abs(uv[2] - uv[0]) - length) < 1e-6)
+          banks++
+        }
         const q = channel(f, a[2], water)
         if (Math.abs(Math.abs(a[0] - q.center) - 8) > 1e-6) return
         const k = (11.4 - 8) / Math.abs(a[0] - b[0])
@@ -141,6 +146,7 @@ test('the seabed is continuous across the full road and clears extended fins', (
     for (let z = f.start; z < f.end; z += 3) diveSection(draw, world, { track }, p, z, f, 620)
     assert.deepEqual(last, [at(f.end, -8), at(f.end, 8)])
     assert.equal(strips * 3, f.end - f.start)
+    assert.ok(banks > strips)
   }
 })
 

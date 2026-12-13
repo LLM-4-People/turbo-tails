@@ -41,6 +41,40 @@ function simulateMotion() {
   }
 }
 
+async function safeTouchAreas(p) {
+  const initial = p.viewportSize()
+  const test = values => p.evaluate(values => {
+    const root = document.documentElement.style
+    for (const [i, side] of ['top', 'right', 'bottom', 'left'].entries()) {
+      const name = '--inset-' + side
+      if (values) root.setProperty(name, values[i] + 'px')
+      else root.removeProperty(name)
+    }
+    if (!values) return
+    const [top, right, bottom, left] = values
+    const targets = []
+    for (const button of document.querySelectorAll('#tools button, #touch button')) {
+      const b = button.getBoundingClientRect()
+      if (!b.width) continue
+      const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)
+      if (b.left >= left && b.top >= top && b.right <= innerWidth - right && b.bottom <= innerHeight - bottom &&
+          hit?.closest('button') === button) targets.push(button.dataset.go || button.dataset.action)
+      else throw Error('Unreachable control ' + (button.dataset.go || button.dataset.action))
+    }
+    return targets
+  }, values)
+  for (const [width, height, insets] of [
+    [390, 844, [59, 0, 34, 0]], [844, 390, [0, 59, 21, 59]], [320, 568, [24, 0, 15, 0]],
+  ]) {
+    await p.setViewportSize({ width, height })
+    const targets = await test(insets)
+    for (const name of ['camera', 'pause', 'gas', 'left', 'right', 'brake', 'drift'])
+      assert.ok(targets.includes(name), 'missing ' + name + ' at ' + width + '×' + height)
+  }
+  await test()
+  await p.setViewportSize(initial)
+}
+
 export async function tiltBrowser({ page, go, wait }) {
   const p = await page(true, true)
   const wheel = p.locator('#touch [data-go=tilt]')
@@ -161,6 +195,7 @@ export async function tiltBrowser({ page, go, wait }) {
     await auto.waitFor()
     await wheel.waitFor()
     await subscriptions(1)
+    await safeTouchAreas(p)
     await p.evaluate(() => { devices[0] = pad(0) })
     await p.locator('#touch').waitFor({ state: 'hidden' })
     assert.equal(await p.locator('#tools [data-go=camera]').isVisible(), false)

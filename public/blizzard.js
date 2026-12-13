@@ -1,5 +1,5 @@
 import { channel, depth, glacier, roadHalfWidth } from './branches.js'
-import { outerShore, projectedStrip, visibility } from './environment.js'
+import { bankLevel, bankLip, outerShore, projectedStrip, visibility } from './environment.js'
 import { bermHeight, bermStart, frozenLane, skiDepth } from './glacier.js'
 import { fillSymbol, passages, routeColor } from './route-map.js'
 import { rooted } from './landscape.js'
@@ -94,7 +94,7 @@ function survey(f, layout, track) {
           [light, frost, k], coast && edge.seaLevel ? 1 - lip : 0)
       const heel = layout.height(d, side, 9)
       const crest = layout.height(d, side, width)
-      return [
+      const bank = [
         point(side * 8, bed[side < 0 ? 0 : bed.length - 1].y - q.y, 8, [.86, 1, k]),
         wall(9.7, .72 + .14 * rise, 9.7, 1, .95, 9, heel),
         wall(11.5 + .74 * rise, 1.8 + .63 * rise + .26 * chip, 12, 1, 1, width, crest),
@@ -106,6 +106,12 @@ function survey(f, layout, track) {
         wall(38, 8 + 6 * rise, 45, 1, .76, shelf + 16, edge.shelf, true),
         wall(58, 24 + 12 * mass, 72, .74, .8, outerShore, edge.shelf, true),
       ]
+      // Only the dry layer shares its crest coordinate with the road.
+      if (lip < 1) {
+        const u = bankLip(width, edge.taper, crest - bankLevel(layout, d))
+        bank.crest = bank[2].x + side * (1 - lip) * (u - width)
+      }
+      return bank
     })
     // Snowy evergreens, hearths and blue ice on courses carrying the
     // wilds atlas. Root them in the same bank rendered under the snow.
@@ -189,11 +195,16 @@ function pavement(draw, world, w, first, last) {
   }
   for (let i = 0; i < 2; i++) {
     const x = first.banks[i], y = last.banks[i]
+    let lo = x[0].x, hi = y[0].x
     for (let j = 1; j < x.length; j++) {
       const u = x[j - 1], v = x[j], r = y[j - 1], s = y[j]
       const mat = j < 3 ? edge.verge : j === 3 ? edge.beach : edge.floor
       const tint = j < 3 ? edge.tint : j === 3 ? edge.beachTint : white
-      quad(u.p, v.p, s.p, r.p, tint, mat, [u.x, a.d, v.x, b.d, r.x, s.x])
+      const front = j === 2 ? a.banks[i].crest ?? v.x : v.x
+      const rear = j === 2 ? b.banks[i].crest ?? s.x : s.x
+      quad(u.p, v.p, s.p, r.p, tint, mat, [lo, a.d, front, b.d, hi, rear])
+      lo = front
+      hi = rear
     }
     // Taper each rail into the rising bank, leaving room for the skis.
     if (Math.min(a.gap, b.gap) >= 12) continue

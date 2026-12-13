@@ -1,5 +1,5 @@
 import { channel, cutBridge, cutEdge, cutEdgeDepth, depth, express, routeLength, scenic } from './branches.js'
-import { archFloor, environment, guardRail, outerShore, projectedStrip } from './environment.js'
+import { archFloor, bankLength, bankLevel, bankScale, environment, guardRail, outerShore, projectedStrip } from './environment.js'
 import { emblem } from './pickups.js'
 import { spire } from './expansion.js'
 import { footprint, rooted } from './landscape.js'
@@ -60,6 +60,7 @@ function slice(f, d, id, layout, bankLimit, cut, detour) {
   const swell = Math.sin(f.phase + 0.091 * d)
   const ripple = Math.cos(0.219 * d + f.phase)
   const profile = layout.edge
+  const level = bankLevel(layout, d)
   const toe = fast.center - f.side * (fast.scale * roadHalfWidth + ridgeStart * open)
   const spur = Math.cos(0.047 * d - f.phase)
   const spine = toe - f.side * Math.min(span * 0.53, 22 + 3.2 * spur + 2.1 * ripple)
@@ -149,6 +150,16 @@ function slice(f, d, id, layout, bankLimit, cut, detour) {
     const bottom = mix(profile.shelf, y - mix(2, gorge, fall), near)
     point(s * beach, bottom, sea)
     const origin = x - roadHalfWidth
+    // On the approach to a bridge the horizontal run contracts to 30 cm
+    // while the bank drops several storeys. Unroll that face separately
+    // from the valley floor, which keeps its own shoreline coordinates.
+    const land = s * v[25][0] - edge
+    const scale = bankScale(land, beach - edge - land, v[25][1] - mix(bottom, level, sea), 1 - near)
+    const span = s * v[23][0] - edge
+    const face = bankLength(span, v[23][1] - v[22][1])
+    const slope = s * (edge - origin + mix(span * scale, face, near))
+    const lip = s * (edge - origin + land * scale)
+    const cap = s * (edge - origin + (s * v[24][0] - edge) * scale)
     point(s * (origin + outerShore), bottom, sea)
     if (!shortcut) {
       point(inside, y + 0.038 * open - 1.4 * basin)
@@ -177,7 +188,7 @@ function slice(f, d, id, layout, bankLimit, cut, detour) {
     const insideWeather = weather(9), outsideWeather = weather(0)
     const foldWeather = fold === 9 ? insideWeather : fold === 0 ? outsideWeather : weather(fold)
     const mark = (shortcut ? cut : detour)(d)
-    return { s, w, q, v, u, fold, uFold, origin, fall, material, mark, insideWeather, foldWeather, outsideWeather }
+    return { s, w, q, v, u, fold, uFold, origin, slope, lip, cap, fall, material, mark, insideWeather, foldWeather, outsideWeather }
   }
   return { d, arms: [arm(fast, true), arm(wide, false)], station, cable, open, bridge, rise,
     peak, spine, mast, vault, drop, chasm }
@@ -312,7 +323,10 @@ function ribbon(draw, world, id, a, b, first, last, i, detail, t, tether) {
 
   // The ground shader dissolves the horizon at 86 m. Use the shoulder
   // of this route as its origin, including when the deck is 120 m out.
-  function across(arm, j) {
+  function across(arm, j, from) {
+    if (j === 23 && from === 22) return arm.slope
+    if (j === 24) return arm.cap
+    if (j === 25) return arm.lip
     if (!fast && (j === 18 || j === 29)) return side * 30 + (arm.v[17][0] - arm.v[j][0]) * 0.43
     return arm.v[j][0] - side * arm.origin
   }
@@ -322,7 +336,7 @@ function ribbon(draw, world, id, a, b, first, last, i, detail, t, tether) {
         ? [j === 19 ? 0.41 : 0, z, j === 18 ? 0.41 : 1, end]
         : m < 0
           ? [v[j][0], z, v[k][0], end, u[j][0], u[k][0]]
-          : [across(lo, j), z, across(lo, k), end, across(hi, j), across(hi, k)]
+          : [across(lo, j), z, across(lo, k, j), end, across(hi, j), across(hi, k, j)]
     if (m < 0) quad(p[j], p[k], q[k], q[j], col, m, uv, 1, v[j], v[k], u[k], u[j])
     else if (id === 0 && j === 25)
       quad(p[j], p[k], q[k], q[j], col, m, uv, 1, inland, surf, surf, inland)

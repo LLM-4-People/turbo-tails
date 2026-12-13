@@ -1,3 +1,4 @@
+import { stripMargin } from './environment.js'
 import { anchored, sceneryCanopy, sceneryModel } from './scenery-model.js'
 import { shaderPalette } from './stream.js'
 import { sight } from './track.js'
@@ -580,7 +581,14 @@ function build(
     const z = mouth + d
     const k = Math.min(d + step, span)
     if (mouth + d + 23 < start || !distance(z - camera)) continue
-    if (d % 36 === 0 && d + 18 < span) {
+    // A rib includes its lamps and halos. Animated schools and motes
+    // travel up to 24 metres ahead of the row that owns them.
+    const animated = d % 36 === 0 && d + 18 < span
+    if (world.orbit && stripMargin(world, z - 1, z + (animated ? 24 : step)) > 14) {
+      last = undefined
+      continue
+    }
+    if (animated) {
       const side = ((d / 36) % 2 === 0 ? 1 : -1) * direction
       const phase = (mouth + d) * 0.59 + variant * 0.93
       if (id === 0) {

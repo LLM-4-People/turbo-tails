@@ -1,7 +1,7 @@
 import * as words from './dictionary.js'
 import { labels } from './i18n.js'
 import { clamp, mix, mod, sectionAt, smooth } from './math.js'
-import { curve, hoverHeight, roadHalfWidth, sight } from './track.js'
+import { curve, glideLanding, hoverHeight, roadHalfWidth, sight } from './track.js'
 import { archFloor, guardRail, vergeStart, viewBounds } from './environment.js'
 import { cameraCenter, chaseMotion, linePan, medianShift, narrowView, pitchOffset, recoveryPan, riderLine, stabilizeChase } from './channels.js'
 import { bendRadians } from './catalog.js'
@@ -47,6 +47,9 @@ export function cameraFor(track, p, settings = visualDefaults, seat) {
     opening: seat != null && d < openingDistance
       ? smooth(1 - d / openingDistance) * cameraMotion(settings.view?.[seat]) : 0,
     heightAt, pitch, turn, line, deck: deckLift(track, d), steer: p.steer, lateral: lateral(p, line),
+    // Descent can shorten both flight timers. Their difference still
+    // gives the time since the launch ring, even across a missed gate.
+    glide: p.glide >= 0 ? smooth(Math.min(p.air - p.jump, p.jump) / glideLanding) : 0,
     range: conditions(track, d, 0, p.x, p.dazzle).range,
     nameplates: settings.nameplates ?? visualDefaults.nameplates,
     speedEffects: (settings.speedEffects ?? visualDefaults.speedEffects) / 100,
@@ -162,17 +165,24 @@ export function chaseFrame(view, width, focal, boom, skyline, ground, camera) {
   const target = skyline + contact - lift * 45
   const eye = lift ? clamp(height + lift * 3, 1.85, clearance) : height
   let rear = base, lens = preset, horizon = target - eye * (lens / rear)
-  // Fit the wheels and fully deployed runners, then follow their eased
+  // Fit the wheels and fully extended skis or glider, then ease the
   // transition. Fitting intermediate bounds made the horizon reverse
   // as the limiting constraint switched between headroom and width.
-  const first = orbit || steer ? Math.floor(ski) : 1
-  for (let deployed = first; deployed <= Math.ceil(ski); deployed++) {
+  const swing = turn ? smooth(turn) : 0
+  const glide = racing && swing && !ski ? camera.glide || 0 : 0
+  const extension = ski || glide
+  const first = orbit || steer ? Math.floor(extension) : 1
+  for (let open = first; open <= Math.ceil(extension); open++) {
+    const deployed = ski ? open : 0
     // Reserve room for the nearest tyre and both ears at every angle.
     // Stop the dolly before the lens would have to zoom back out. The
     // quadratic solves lens * (foot - head) = available screen height.
-    const low = eye + .31 + .36 * deployed, high = eye - 4.13 - .11 * deployed
-    const sweep = deployed || smooth(turn)
-    const tyre = deployed ? runnerRadius : 2.27 + (.5 + wing) * sweep
+    const sweep = deployed || swing
+    const panel = wing || (glide && open ? sweep : 0)
+    const low = eye + .31 + .36 * deployed
+    // At the banked snow edge the near rim rises above the helmet.
+    const high = eye - 4.13 - (deployed ? .11 + 1.25 * swing * edge : 0)
+    const tyre = deployed ? runnerRadius : 2.27 + (.5 + panel) * sweep
     const ears = high < 0 ? -1.28 : 1.28
     const margin = 35, available = 720 - 2 * margin
     const ratio = preset / available
@@ -181,16 +191,16 @@ export function chaseFrame(view, width, focal, boom, skyline, ground, camera) {
     // Seen diagonally, the outer front wheel extends past the rear axle.
     const extent = deployed ? runnerRadius + .3 : 2.18 + .51 * smooth(3 * Math.abs(yaw) + steer)
     const horizontal = extent * Math.hypot(1, 2 * preset / width)
-    const nearest = Math.max(4.95 + deployed + 2.8 * wing, vertical, horizontal)
+    const nearest = Math.max(4.95 + deployed + 2.8 * panel, vertical, horizontal)
     // Give the near wing room as it swings toward the lens. Keep
     // the rail limit tied to this position so zoom stays monotonic.
-    const rest = Math.max(base + wing * Math.max(0, 11.4 - base) * sweep, nearest + .39 * sweep)
+    const rest = Math.max(base + panel * Math.max(0, (wing ? 11.4 : 10.2) - base) * sweep, nearest + .39 * sweep)
     const reach = dolly > 0 ? rest + dolly * (nearest - rest) : Math.min(15, rest * Math.exp(-dolly * .41))
     // Retract toward a rail gradually as the camera swings sideways.
     // Over water and open sky the wing needs the full orbit radius.
     const space = guardRail - .55 + Math.sign(sin) * (camera?.lateral ?? 0)
     const rail = Math.max(5.4 + deployed, space / Math.max(.001, Math.abs(sin)))
-    const stop = rail < rest ? mix(rest, rail, (1 - wing) * smooth(Math.abs(sin))) : rail
+    const stop = rail < rest ? mix(rest, rail, (1 - panel) * smooth(Math.abs(sin))) : rail
     const arm = Math.min(reach, stop)
     const foot = low / (arm - tyre)
     const head = high / (arm + ears)
@@ -200,10 +210,10 @@ export function chaseFrame(view, width, focal, boom, skyline, ground, camera) {
     const top = margin + axis - head * focalLength
     const bottom = 720 - margin + axis - foot * focalLength
     const row = mix(target, clamp(target, top, bottom), deployed || weight) - axis
-    if (deployed && ski < 1) {
+    if (open && extension < 1) {
       // Let the skis take their first load before pulling the camera.
       // This keeps the horizon still at the edge of the ice.
-      const progress = ski * ski / (ski + .05 * (1 - ski))
+      const progress = glide || ski * ski / (ski + .05 * (1 - ski))
       rear = mix(rear, arm, progress)
       lens = mix(lens, focalLength, progress)
       horizon = mix(horizon, row, progress)

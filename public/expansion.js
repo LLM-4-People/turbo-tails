@@ -1,3 +1,4 @@
+import { stripMargin } from './environment.js'
 import { sides, tau } from './math.js'
 import { insect } from './insects.js'
 import { mod } from './track.js'
@@ -65,6 +66,16 @@ const peak = [
 // Sweep an irregular profile around a leaning axis. Radius and height
 // are expressed as fractions so small shards and giant spires share cuts.
 export function spire(scene, x, y, z, r, h, profile, n, col, m, lean = 0, exposed = 3) {
+  const ripple = .078
+  if (scene.world?.orbit) {
+    let width = 0, depth = 0
+    for (const [radius, k] of profile) {
+      const reach = Math.abs(r * radius) * (1 + ripple)
+      depth = Math.max(depth, reach)
+      width = Math.max(width, Math.abs(x + lean * k) + reach)
+    }
+    if (stripMargin(scene.world, z - depth, z + depth) > width) return
+  }
   // Ends that converge to a point, meet another solid or sit below the
   // ground need no extra faces. Inverted hanging shapes use the same rule.
   const first = profile[0], last = profile.at(-1)
@@ -79,7 +90,7 @@ export function spire(scene, x, y, z, r, h, profile, n, col, m, lean = 0, expose
     (u, v) => {
       const [radius, k] = profile[Math.round(v * (profile.length - 1))]
       const a = u * tau + x
-      const w = r * radius * (1 + 0.078 * Math.sin(3 * a + x))
+      const w = r * radius * (1 + ripple * Math.sin(3 * a + x))
       return [lean * k + w * Math.cos(a), h * k, w * Math.sin(a)]
     },
     col,

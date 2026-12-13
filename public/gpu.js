@@ -22,7 +22,7 @@ import { mix, smooth, sides, tau } from './math.js'
 import { atmosphereField, weatherScene, flash } from './atmosphere.js'
 import { frontAt, amount, weatherTypes, sunlight, rain, frost } from './weather.js'
 import { festival, reactions, gate } from './festival.js'
-import { spar } from './mesh.js'
+import { particlePlane, spar } from './mesh.js'
 import { gantry } from './gantry.js'
 import { landmarks } from './wildways.js'
 import { landscape, rooted, footprint, standPost, terrace } from './landscape.js'
@@ -31,7 +31,7 @@ import { renderRuns } from './monuments.js'
 import { skyParade, desertRails, waysideTraffic } from './procession.js'
 import {
   environment, guardRail, gateAt, gateSpacing, standLength, outerShore,
-  shorelinePoint, projectedStrip, vergeStart,
+  bankLevel, bankLip, shorelinePoint, projectedStrip, vergeStart, sceneNear, shadowMargin, stripMargin,
   visibleSites,
   visibleObjects,
   visibility,
@@ -169,8 +169,8 @@ async function prepareAtlas(gl, art, yieldFrame) {
 // when racing against the outside edge. Dissolve that foreground only.
 export function sceneCoverage(world, a, b, c, d, material = -1) {
   const far = Math.max(a[2], b[2], c[2], d[2])
-  if (far < .27) return 0
-  const side = world.sideLimit * far + 6
+  if (far < sceneNear) return 0
+  const side = world.sideLimit * far + shadowMargin
   if (Math.min(a[0], b[0], c[0], d[0]) > side || Math.max(a[0], b[0], c[0], d[0]) < -side) return 0
   if (world.groupCoverage !== undefined) return world.groupCoverage
   if (material >= 0 || material === -49 || material <= -60 || far >= world.radius + 2) return 1
@@ -366,14 +366,7 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
   const corners = [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]
   // Quad submission copies each corner and UV into the stream immediately.
   const glow = square.slice()
-  function corner(i, x, y, z) {
-    const p = corners[i]
-    p[0] = x
-    p[1] = y
-    p[2] = z
-    return p
-  }
-  function billboard(pos, width, height, uv, color = white, alpha = 1, m = -2, angle = 0) {
+  function billboard(pos, width, height, uv, color = white, alpha = 1, m, angle = 0) {
     if(m===-9 && (!uv || uv===square)){
       const radius=1-Math.sqrt(.0079/alpha)
       if(radius<=0)return
@@ -384,25 +377,9 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
       glow[2] = glow[3] = 1 - r
       uv = glow
     }
-    const x = pos[0], y = pos[1], z = pos[2]
-    const s = Math.sin(angle), c = Math.cos(angle)
-    const w = width * .5, h = height * .5
-    const wx = w * c, wy = w * s, dx = h * s, dy = h * c
-    const left = x - wx, right = x + wx, low = y - wy, high = y + wy
-    draw.quad(
-      corner(0, left - dx, low + dy, z),
-      corner(1, right - dx, high + dy, z),
-      corner(2, right + dx, high - dy, z),
-      corner(3, left + dx, low - dy, z),
-      color,
-      m,
-      uv,
-      alpha,
-      up,
-      rightTop,
-      rightBottom,
-      bottom
-    )
+    particlePlane(corners, pos, width, height, angle)
+    draw.quad(corners[0], corners[1], corners[2], corners[3], color, m, uv, alpha,
+      up, rightTop, rightBottom, bottom)
   }
   const crew=[],active=[]
   const driver=(body,p,t,pose,detail)=>{
@@ -938,8 +915,9 @@ const folded = rails.map((p, i) => p[2] ?? i)
 
 // Resolve detail at the row, never the cell. Adjacent cells share the
 // same geometry and lighting coordinates even when looking backwards.
-function roadRow({ at, layout, sea, frame, compact }, d, row = []) {
+function roadRow({ at, layout, sea, frame, compact }, d, row = [], skipRails) {
   const section = layout.edge
+  const level = bankLevel(layout, d)
   // Blend the paint into the broad panels before folding the small faces.
   const remaining = (compact ? 102 : 134) - frame(d).z
   const phase = remaining / 18
@@ -952,12 +930,14 @@ function roadRow({ at, layout, sea, frame, compact }, d, row = []) {
     const s = sides[i]
     const bank = row[i] ??= { rail: [] }
     const width = bank.width = layout.width(d, s)
+    const crest = layout.height(d, s, width)
+    bank.u = s * bankLip(width, section.taper, crest - level)
     bank.inner = at(d, vergeStart * s, layout.height(d, s, vergeStart), bank.inner)
-    bank.outer = at(d, width * s, layout.height(d, s, width), bank.outer)
+    bank.outer = at(d, width * s, crest, bank.outer)
     bank.foot = shorelinePoint(at, sea, section, d, s * (width + section.taper), bank.foot)
     bank.shore = shorelinePoint(at, sea, section, d, s * outerShore, bank.shore)
   }
-  for (let j = 0; j < rails.length; j++) {
+  for (let j = 0; j < (skipRails ? 1 : rails.length); j++) {
     if (profile[j] !== j) continue
     const p = rails[j], q = detail < 1 && p.length > 2 && rails[p[2]]
     const x = q ? mix(q[0], p[0], detail) : p[0]
@@ -985,8 +965,14 @@ function roadway({ quad, corners }, world, track, z, tick, material) {
   const canyon = id === 1 || id === 4
   const section = layout.edge
   const { tint, verge, taper } = section
-  const { first, last } = projectedStrip(world, roadKey, roadRow, z, end)
-  const bevel = first.profile === full || last.profile === full
+  // Posts can begin just before the front row. The deck and rails fit
+  // within ten metres, but the shores can still cross the lens.
+  const margin = world.orbit ? stripMargin(world, z - 1, end) : 0
+  if (margin > outerShore && margin > taper + Math.max(
+    layout.width(z, -1), layout.width(z, 1), layout.width(end, -1), layout.width(end, 1))) return
+  const skipRails = margin > 10
+  const { first, last } = projectedStrip(world, roadKey, roadRow, z, end, skipRails)
+  const bevel = !skipRails && (first.profile === full || last.profile === full)
   const paint = Math.min(first.paint, last.paint)
   const finish = mod(z, length) < 3
   const alternate = mod(z, 6) < 3
@@ -1012,7 +998,7 @@ function roadway({ quad, corners }, world, track, z, tick, material) {
     far,
     far
   )
-  if (finish) {
+  if (finish && !skipRails) {
     for (let i = 0; i < 16; i++)
       for (let row = 0; row < 2; row++) {
         const d = z + row,
@@ -1050,7 +1036,7 @@ function roadway({ quad, corners }, world, track, z, tick, material) {
     }
     const width = front.width, next = rear.width
     quad(front.inner, front.outer, rear.outer, rear.inner, tint, verge,
-      [s * vergeStart, z, s * width, end, s * vergeStart, s * next])
+      [s * vergeStart, z, front.u, end, s * vergeStart, rear.u])
     const left = width + taper,
       right = next + taper
     quad(
@@ -1060,7 +1046,7 @@ function roadway({ quad, corners }, world, track, z, tick, material) {
       rear.outer,
       id === 0 ? tint : section.beachTint,
       section.beach,
-      id === 0 ? [s*width, z, s*left, end, s*next, s*right] : [width, z, left, end, next, right],
+      [front.u, z, s * left, end, rear.u, s * right],
       1, bottom, rightBottom, rightBottom, bottom
     )
     quad(
@@ -1082,6 +1068,7 @@ function roadway({ quad, corners }, world, track, z, tick, material) {
         0x9b84ff
       )
     }
+    if (skipRails) continue
     // Rounded curbs and beveled guardrails, lit on the top and inside edge.
     if (bevel) band(0, 1, lip)
     band(1, 2, trim)
@@ -1232,6 +1219,9 @@ function scenery(
     const sector = section % gateSpacing
     const f = frame(z)
     if (f.z < (orbit ? -17 : 2) || !distance(z - p.d) || reserved(track,z,4)) continue
+    // The stands are the widest fixtures. Include the waving flags,
+    // spectators and glows beyond their roof and the projecting signal.
+    if (orbit && stripMargin(world, z - 2, z + 2) > 20) continue
     const gate = gateAt(track, z)
     if (gate) gantry(quad, at, w, z, t, f.z, world.compact, vectors)
     if (z % 33 === 0 && sector > 51 && sector < gateSpacing - 18 && Math.abs(curve(track, z)) > 0.51) {

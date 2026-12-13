@@ -7,6 +7,33 @@ import { biomeFor, circuits, fromSeed, mod, curve, clamp, rearSight, sight, hz }
 // The last stretch dissolves into the horizon before geometry is recycled.
 export { sight, visibleObjects } from './track.js'
 
+export const sceneNear = .27, shadowMargin = 6
+
+// Allow for the complete model and its shadow, including on a split view.
+export function visibleModel(world, point, size) {
+  const far = point[2] + size
+  return far > sceneNear && Math.abs(point[0]) < far * (world.sideLimit ?? Infinity) + size + shadowMargin
+}
+
+// How far a group must reach from the road to pass the same planes as
+// sceneCoverage. Frame centres interpolate linearly between whole metres.
+// Each horizontal component of a lateral offset r stays within ±r, even
+// where the shoulder blends out of the bend. Expand both axes together.
+export function stripMargin(world, start, end) {
+  let left = Infinity, right = -Infinity, far = -Infinity
+  for (let d = Math.floor(start), last = Math.ceil(end); d <= last; d++) {
+    const { x, z } = world.frame(d)
+    left = Math.min(left, x)
+    right = Math.max(right, x)
+    far = Math.max(far, z)
+  }
+  const limit = world.sideLimit
+  if (!Number.isFinite(limit)) return sceneNear - far
+  const side = Math.max(left, -right) - limit * far - shadowMargin
+  // Leave one millimetre for rounding at the boundary.
+  return Math.max(sceneNear - far, side / (1 + limit)) - .001
+}
+
 // Reallocate a single stretch of track as the lens swings around the
 // kart. At a broadside angle include both banks out to the waterline.
 // Keep the unrounded extents for fading so crossing a road cell is smooth.
@@ -306,7 +333,8 @@ function plan(track, seed) {
       id === 1 ? 0.065 + 0.057 * Math.sin(a * 6 + side) : 0.042 + 0.032 * Math.sin(a * 4 + side)
     return near + (x - vergeStart) * ridge
   }
-  return { width, height, edge: edgeProfile(track.circuit ?? id), sites: sites.sort((a, b) => a.d - b.d), gates }
+  const edge = edgeProfile(track.circuit ?? id)
+  return { width, height, edge, elevations: edge.seaLevel && track.height, sites: sites.sort((a, b) => a.d - b.d), gates }
 }
 
 // Wrap visible sites around the lap seam without moving a landmark into
@@ -343,6 +371,22 @@ const edges = circuits.map((_, course) => {
   }
 })
 export const edgeProfile = course => edges[course]
+
+// Survey the slope in track space. Camera pitch and roll change the
+// projected sea level, but should never make the grain slide along a bank.
+export const bankLevel = ({ edge, elevations }, d) =>
+  edge.shelf - (elevations ? elevations[mod(d, elevations.length)] : 0)
+export const bankLength = (run, rise) => Math.sqrt(run * run + rise * rise)
+// Pin the shoulder and waterline. Split the span by face length, but
+// keep the near verge within half a mip level of its original density
+// even when a cliff hides the beach. A divided bluff has its own cap.
+export function bankScale(verge, beach, rise, shore = 1) {
+  return Math.max(shore * Math.SQRT1_2, (verge + beach) / (verge + bankLength(beach, rise)))
+}
+export function bankLip(width, taper, rise) {
+  const land = width - vergeStart
+  return vergeStart + land * bankScale(land, taper, rise)
+}
 
 export function shorelinePoint(at, sea, profile, d, x, out) {
   const p=at(d,x,profile.shelf,out)
