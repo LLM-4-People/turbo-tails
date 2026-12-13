@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
+import { cars, pilots } from '../public/track.js'
+import { splitController } from '../public/dictionary.js'
+import { checkSplitStep } from './page-session.js'
 import { padTaps } from './pad-taps.js'
 
 const ok = 0, back = 1, square = 2, triangle = 3, prev = 4, next = 5
-const first = 6, second = 7, menu = 9, up = 12, down = 13, left = 14, right = 15
+const l2 = 6, r2 = 7, menu = 9, camera = 11, up = 12, down = 13, left = 14, right = 15
 
 async function focus(page, action) {
   assert.deepEqual(
@@ -17,16 +20,38 @@ async function focus(page, action) {
   )
 }
 
+// Hold both inputs across a second poll. A newly active player must
+// release the button before it can advance the next step.
+async function together(page, ps, xbox) {
+  await page.evaluate(async ([ps, xbox]) => {
+    const keys = [devices[0].buttons[ps], devices[2].buttons[xbox]]
+    for (const pressed of [true, true, false]) {
+      for (const key of keys) key.pressed = pressed
+      await new Promise(requestAnimationFrame)
+    }
+  }, [ps, xbox])
+}
+
 async function splitSetup(p, wait, ps, xbox) {
   const check = (go) => focus(p, go)
-  await ps('up', 'up', ok)
-  await check('launch')
-  const mark = (name) => p.locator('#modal [data-key="' + name + '"]').first()
+  const name = p.locator('#name')
+  const models = () => p.locator('.picker b').allTextContents()
+  const mark = (key) => p.locator('#modal [data-key="' + key + '"]').first()
     .evaluate((el) => getComputedStyle(el, '::after').content)
+  await ps('up', 'up', ok)
+  await checkSplitStep(p, 0)
+  await check('browse-skin')
+  const original = await models()
+  await xbox(right, next, triangle, square, menu)
+  await check('browse-skin')
+  assert.deepEqual(await models(), original)
   assert.equal(await mark('next'), '"R1"')
   for (const key of ['square', 'triangle', 'menu']) assert.ok(await mark(key))
-  await ps(next, ok)
+
+  // Triggers cannot switch seats, including inside either gallery.
+  await ps(r2, ok, r2)
   await check('pick-skin-0')
+  assert.equal(await p.locator('#padHints [data-pad=seat] [data-key]').count(), 0)
   const last = (await p.locator('.model').count()) - 1
   await p.setViewportSize({ width: 320, height: 568 })
   await ps('left')
@@ -37,27 +62,24 @@ async function splitSetup(p, wait, ps, xbox) {
   assert.ok(Number(below) > 0)
   await ps(up, left, next)
   await check('pick-car-0')
-  await xbox(right, prev)
-  assert.equal(await mark('next'), '"RB"')
-  await check('pick-skin-' + last)
-  await xbox(second, next, right, first)
-  await check('pick-car-1')
-  await xbox(second)
-  await check('pick-car-2')
-  await xbox(ok)
-  await check('browse-car')
-  assert.equal(await p.locator('.slots .on').getAttribute('data-go'), 'slot-1')
-  await ps(first, ok)
+  await xbox(right, prev, ok)
   await check('pick-car-0')
-  await ps(back, square, ok, right, ok, menu)
+  await ps(right, prev)
+  await check('pick-skin-' + last)
+  await ps(next)
+  await check('pick-car-1')
+  await ps(back, square, ok, right, ok)
+  await xbox(square, ok, menu)
+  assert.equal(await p.locator('.name-preview b').innerText(), 'Ab')
+  await ps(menu)
   await check('rename')
-  assert.equal(await p.locator('#name').inputValue(), 'Ab')
+  assert.equal(await name.inputValue(), 'Ab')
   await ps(square, triangle, ok, back)
-  assert.equal(await p.locator('#name').inputValue(), 'Ab')
+  assert.equal(await name.inputValue(), 'Ab')
 
-  // Real touch, keyboard and pad handoffs must act on the same name and category.
-  await p.locator('#name').tap()
-  await p.locator('#name').fill('Zoé')
+  // Touch, keyboard and pad handoffs must act on the same name and category.
+  await name.tap()
+  await name.fill('Zoé')
   await ps(ok)
   await wait(p, 'rename')
   assert.equal(await p.locator('.name-preview b').innerText(), 'Zoé')
@@ -66,11 +88,63 @@ async function splitSetup(p, wait, ps, xbox) {
   await p.keyboard.press('PageDown')
   await check('browse-skin')
   await p.keyboard.press('PageUp')
+  await check('browse-car')
+  await ps(triangle)
+  const first = await models()
+  assert.ok(first.every((value, i) => value !== original[i]))
+  assert.equal(await name.inputValue(), 'Zoé')
+
+  await together(p, menu, menu)
+  await checkSplitStep(p, 1)
+  await check('browse-skin')
+  await ps(back, triangle, square, menu)
+  await checkSplitStep(p, 1)
+  await xbox(l2, ok, l2)
+  await check('pick-skin-1')
+  assert.equal(await mark('next'), '"RB"')
+  // The gallery also samples the right stick independently of menu actions.
+  const spins = await p.locator('.display canvas.shaded').evaluate(async (canvas) => {
+    devices[0].axes[2] = -1
+    await new Promise(requestAnimationFrame)
+    const other = Number.isFinite(canvas.spin)
+    devices[2].axes[2] = 1
+    await new Promise(requestAnimationFrame)
+    devices[0].axes[2] = devices[2].axes[2] = 0
+    return [other, Number.isFinite(canvas.spin)]
+  })
+  assert.deepEqual(spins, [false, true])
+  await xbox(next, right)
+  await check('pick-car-2')
+  // The wrong pad is first in the browser's list and presses Back on
+  // exactly the same frame as the owner's selection.
+  await together(p, back, ok)
+  await check('browse-car')
+  assert.deepEqual(await models(), [pilots[1], cars[2]])
+  await xbox(prev, ok, right, menu, square, right, ok)
+  await ps(square, menu)
+  assert.equal(await p.locator('.name-preview b').innerText(), 'B')
+  await xbox(menu)
+  assert.equal(await name.inputValue(), 'B')
+  const second = [pilots[2], cars[2]]
+  assert.deepEqual(await models(), second)
+
+  await together(p, menu, menu)
+  await checkSplitStep(p, 2)
   await check('browse-circuit')
-  await ps(ok, left)
+  await xbox(right, triangle, menu)
+  await check('browse-circuit')
+  await ps(square, next, ok, prev)
+  await check('pick-circuit-0')
+  await ps(left)
   const random = (await p.locator('.model').count()) - 1
   await check('pick-circuit-' + random)
-  await ps(right, up, right)
+  // Randomizing a surprise slot must equip a real track without touching
+  // either driver's previously confirmed kart.
+  await ps(ok, triangle, ok)
+  const circuit = Number(await p.locator('.model[aria-pressed=true]').getAttribute('data-index'))
+  assert.ok(circuit >= 0 && circuit < random)
+  await ps(up, right, next)
+  await xbox(back)
   await check('forecast-1')
   assert.equal(await p.locator('.lap-strip [aria-pressed=true]').getAttribute('data-go'), 'forecast-1')
   await ps(menu, down)
@@ -79,44 +153,91 @@ async function splitSetup(p, wait, ps, xbox) {
   const before = await field.innerText()
   await ps(right)
   assert.notEqual(await field.innerText(), before)
-  await ps(down, ok, ok, menu)
+  await ps(down, ok)
+  await xbox(ok, menu)
+  await check('playlist-add')
+  assert.equal(await p.locator('.stops li').count(), 1)
+  await ps(ok, menu)
   await check('playlist')
-  if (await p.locator('[data-go=rules]').count()) {
-    await ps(right, ok)
-    await wait(p, 'race-rules')
-    const row = p.locator('.carousel .browse.pad strong')
-    const prior = await row.innerText()
-    await ps('right')
-    assert.notEqual(await row.innerText(), prior)
-    await p.locator('.carousel .step').first().click()
-    const nextRow = await p.locator('.carousel .browse:enabled').nth(1).getAttribute('data-go')
-    await ps(down)
-    await check(nextRow)
-    await ps(menu)
-    await check('rules')
-  }
+  await ps(right, ok)
+  await wait(p, 'race-rules')
+  const row = p.locator('.carousel .browse.pad strong')
+  const prior = await row.innerText()
+  await xbox('right', menu)
+  assert.equal(await row.innerText(), prior)
+  await ps('right')
+  assert.notEqual(await row.innerText(), prior)
+  await p.locator('.carousel .step').first().click()
+  const nextRow = await p.locator('.carousel .browse:enabled').nth(1).getAttribute('data-go')
+  await ps(down)
+  await check(nextRow)
+  await ps(menu)
+  await check('rules')
   await ps(down, right)
   await check('pick-level-1')
   await ps(ok, right)
   await check('pick-laps-3')
-  await xbox(menu)
-  await wait(p, 'guide')
-  await xbox(back)
+  await xbox(right, menu)
   await check('pick-laps-3')
-  await xbox(ok, left, ok)
+  await ps(menu)
+  await wait(p, 'guide')
+  await xbox(ok, menu, back)
+  assert.equal(await p.evaluate(() => game().screen), 'guide')
+  await ps(back)
+  await check('pick-laps-3')
+  await ps(ok, left, ok)
   await check('launch')
-  const models = p.locator('.picker b')
-  const prior = await models.allTextContents()
-  await xbox(triangle)
-  assert.ok((await models.allTextContents()).every((name, i) => name !== prior[i]))
-  assert.equal(await p.locator('#name').inputValue(), 'Zoé')
-  await check('launch')
-  await xbox(back, back)
+
+  // Back retraces the steps and preserves both drivers and their shared cup.
+  await ps(back)
+  await checkSplitStep(p, 1)
+  assert.deepEqual(await models(), second)
+  assert.equal(await name.inputValue(), 'B')
+  await xbox(back)
+  await checkSplitStep(p, 0)
+  assert.deepEqual(await models(), first)
+  assert.equal(await name.inputValue(), 'Zoé')
+  await ps(back, back)
   await check('multi')
   await ps(menu)
   await wait(p, 'settings')
   await ps(back)
   await check('multi')
+
+  await ps(ok, ok)
+  // A brief delay can overlap the handoff without changing the pad count.
+  // The reserved driver still needs their own prompts and controller.
+  await p.evaluate(() => { devices[2].awaitingInput = true })
+  await ps(menu)
+  await p.evaluate(async () => {
+    delete devices[2].awaitingInput
+    await new Promise(requestAnimationFrame)
+  })
+  await checkSplitStep(p, 1)
+  assert.ok((await p.locator('#pads').textContent()).endsWith(splitController[0].replace('{0}', 2)))
+  assert.equal(await mark('next'), '"RB"')
+  await xbox(menu)
+  await ps(menu)
+  await wait(p, 'guide')
+  assert.equal(await p.locator('.itinerary li').count(), 2)
+  await ps(menu)
+  await wait(p, 'race')
+  const grid = await p.evaluate(() => {
+    const { local, world } = game()
+    const drivers = local.map(i => {
+      const { name, skin, car } = world.players[i]
+      return [name, skin, car]
+    })
+    return { laps: world.laps, circuit: world.track.circuit, drivers }
+  })
+  assert.equal(grid.laps, 4)
+  assert.equal(grid.circuit, circuit)
+  assert.deepEqual(grid.drivers.map(([name, skin, car]) => [name, pilots[skin], cars[car]]),
+    [['Zoé', ...first], ['B', ...second]])
+  await ps(camera)
+  assert.deepEqual(await p.evaluate(() => game().settings.cameras), [1, 0])
+  await xbox(camera)
+  assert.deepEqual(await p.evaluate(() => game().settings.cameras), [1, 1])
 }
 
 async function lobby(p, wait, press) {

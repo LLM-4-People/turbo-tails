@@ -266,7 +266,6 @@ dialog.wide {
 header,
 footer,
 .row,
-.slots,
 h2 {
   display: flex;
   gap: 12px;
@@ -387,8 +386,7 @@ footer {
   background: var(--ice);
   border-color: white;
 }
-footer button,
-.slots button {
+footer button {
   flex: 1;
   align-self: stretch;
 }
@@ -442,8 +440,7 @@ strong {
   .stack,
   footer,
   header,
-  .row,
-  .slots {
+  .row {
     gap: 8px;
   }
   .action,

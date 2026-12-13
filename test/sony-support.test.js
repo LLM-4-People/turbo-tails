@@ -4,10 +4,12 @@ import { inputSession } from './input-session.js'
 import { createPairing } from '../public/pairing.js'
 import { createControls } from '../public/controls.js'
 import { defaultBindings, driving } from '../public/bindings.js'
+import { createGame } from '../public/game.js'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { padSonyAccessFailed } from '../public/dictionary.js'
 import { sonySupport } from '../public/sony.js'
+import { sonyInput } from '../public/sony-output.js'
 import { device, input } from './sony-fixture.js'
 
 const next = () => new Promise((resolve) => setImmediate(resolve))
@@ -115,6 +117,423 @@ test('restored enhanced input hides a neutral mirror without swallowing movement
   assert.deepEqual(read(), [local,restored])
   assert.equal(rumbleAdapter(local),undefined)
 })
+
+function nativePacket(pad, packet) {
+  sonyInput(0x31, input(packet), pad)
+}
+
+async function mirroredRace(t, { direct, bindings } = {}) {
+  const raw = pad(0), radio = sony(), pads = [raw], cameras = [], changes = []
+  const session = await setup(t, [radio], pads, direct ? {} : { bindings, sony: [radio.productId] })
+  const { controls, support, root, hid } = session
+  if (direct) {
+    hid.chosen = radio
+    await support.select(raw)
+  }
+  let now = 0
+  root.performance.now = () => now
+  const poll = controls.bind({
+    menu: () => false, players: () => 2, camera: i => cameras.push(i),
+    transform: support.apply, alive: support.alive, suspend: support.suspend, resume: support.resume,
+    changed: (n, lost, devices, interrupted) => changes.push([n, lost, interrupted]),
+  })
+  function frame(at, enhanced, native = enhanced) {
+    now = at
+    if (enhanced) radio.emit(enhanced)
+    if (native) nativePacket(raw, native)
+    return poll(now)
+  }
+  return { ...session, devices: pads, radio, raw, frame, cameras, changes }
+}
+
+for (const first of ['native', 'enhanced', 'held', 'already visible', 'neutral']) {
+  test('a single controller keeps the first seat when the opening report is ' + first, async t => {
+    const { controls, cameras, changes, raw, frame } = await mirroredRace(t)
+    const held = { 6: 200 }
+    function sample(...args) {
+      const pads = frame(...args)
+      assert.equal(pads.length, 1)
+      assert.equal(controls.connected(0, pads), pads[0])
+      assert.deepEqual(controls.read(1, true, pads), controls.padActions())
+      if (pads[0] !== raw) assert.equal(pads[0].mirror, raw)
+      return controls.read(0, true, pads)
+    }
+    if (first === 'already visible') sample(10, null, held)
+    if (first === 'neutral') sample(10, {})
+    sample(20, first === 'neutral' || first === 'native' ? {} : held,
+      first === 'enhanced' || first === 'already visible' ? {} : held)
+    const settled = sample(36, held)
+    if (first === 'held') assert.equal(settled.gas, 0)
+    sample(52, {})
+    assert.equal(sample(68, { 6: 220, 9: 128 }).gas, 220 / 255)
+    sample(84, {})
+    assert.equal(sample(100, { 6: 182, 9: 128 }).gas, 182 / 255)
+    assert.deepEqual(cameras, [0, 0])
+    assert.deepEqual(changes, [[1, false, false]])
+  })
+}
+
+for (const ahead of ['native', 'enhanced']) for (const lead of [1, .5]) {
+  test('a continuous turn stays on one seat with a lead of ' + lead + ' frames on ' + ahead, async t => {
+    const { controls, frame, cameras, changes } = await mirroredRace(t)
+    frame(0, {})
+    const change = i => ({ 6: Math.round(i * 19), 1: 128 + i * 10 })
+    for (let i = 1; i <= 12; i++) {
+      const pressed = change(i), prior = change(i - lead)
+      const pads = ahead === 'native' ? frame(16 * i, prior, pressed) : frame(16 * i, pressed, prior)
+      assert.equal(pads.length, 1)
+      assert.equal(controls.read(1, true, pads).gas, 0)
+    }
+    frame(208, {})
+    const pads = frame(224, { 6: 195, 9: 128 })
+    assert.equal(controls.read(0, true, pads).gas, 195 / 255)
+    assert.deepEqual(cameras, [0])
+    assert.deepEqual(changes, [[1, false, false]])
+  })
+}
+
+test('a brief unmirrored tap establishes the other controller before its next press', async t => {
+  const { controls, raw, frame, cameras } = await mirroredRace(t)
+  frame(0, {})
+  const tap = { 9: 128 }
+  frame(16, {}, tap)
+  frame(32, {})
+  assert.equal(controls.connected(1, frame(56, {})), raw)
+  assert.deepEqual(cameras, [])
+  frame(72, {}, tap)
+  frame(88, {})
+  assert.deepEqual(cameras, [1])
+})
+
+test('an independent controller joining with held controls must release them before driving', async t => {
+  const { controls, raw, frame, cameras } = await mirroredRace(t)
+  const held = { 6: 190, 9: 128 }
+  frame(0, {})
+  assert.equal(frame(16, {}, held).length, 1)
+  const pair = frame(56, {}, held)
+  assert.equal(controls.connected(1, pair), raw)
+  assert.deepEqual(controls.read(1, true, pair), controls.padActions())
+  frame(72, {})
+  const both = frame(88, {}, held)
+  assert.equal(controls.read(1, true, both).gas, 190 / 255)
+  assert.deepEqual(cameras, [1])
+})
+
+for (const [name, direct, index] of [
+  ['a restored grant', false, 0], ['the selected slot', true, 0], ['a new slot', true, 1],
+]) {
+  test('a Bluetooth seat accepts a held mirror returning on ' + name, async t => {
+    const { controls, devices, raw, frame, root, changes, cameras } = await mirroredRace(t, { direct })
+    const held = { 6: 220 }
+    const seat = controls.connection(0, frame(0, {}))
+    frame(16, held)
+    devices.pop()
+    raw.connected = false
+    root.dispatchEvent(Object.assign(new Event('gamepaddisconnected'), { gamepad: raw }))
+    assert.equal(frame(32, held)[0].mirrorGap, undefined)
+    const returned = devices[0] = pad(index)
+    root.dispatchEvent(Object.assign(new Event('gamepadconnected'), { gamepad: returned }))
+    function sample(at, packet) {
+      nativePacket(returned, packet)
+      const pads = frame(at, packet, null)
+      assert.equal(pads.length, 1)
+      assert.equal(pads[0].mirror.buttons, returned.buttons)
+      assert.equal(controls.connection(0, pads), seat)
+      return controls.read(0, true, pads)
+    }
+    sample(48, held)
+    sample(64, {})
+    assert.equal(sample(80, { 6: 195, 9: 128 }).gas, 195 / 255)
+    assert.deepEqual(cameras, [0])
+    assert.deepEqual(changes, [[1, false, false]])
+  })
+}
+
+test('a selected radio never takes the established twin that outlives its native slot', async t => {
+  const { controls, devices, raw, frame, root, changes } = await mirroredRace(t, { direct: true })
+  const other = pad(1)
+  devices.push(other)
+  const seat = controls.connection(1, frame(0, {}))
+  devices.shift()
+  raw.connected = false
+  root.dispatchEvent(Object.assign(new Event('gamepaddisconnected'), { gamepad: raw }))
+  frame(16, {})
+  const held = { 6: 190 }
+  nativePacket(other, held)
+  const pair = frame(32, held)
+  assert.equal(pair.length, 2)
+  assert.equal(controls.connection(1, pair), seat)
+  assert.equal(controls.read(1, true, pair).gas, 190 / 255)
+  assert.deepEqual(changes, [[2, false, false]])
+})
+
+test('a matching pedal shared by two radios cannot prove which one owns a returning slot', async t => {
+  const { controls, devices, frame, root, cameras, hid, support } = await mirroredRace(t, { direct: true })
+  const second = hid.chosen = sony()
+  const other = devices[1] = pad(1)
+  await support.select(other)
+  second.emit({})
+  frame(0, {})
+  for (const gamepad of devices.splice(0)) {
+    gamepad.connected = false
+    root.dispatchEvent(Object.assign(new Event('gamepaddisconnected'), { gamepad }))
+  }
+  frame(16, {})
+  const returned = devices[0] = pad(1)
+  root.dispatchEvent(Object.assign(new Event('gamepadconnected'), { gamepad: returned }))
+  function sample(at, packet, first) {
+    second.emit(packet)
+    nativePacket(returned, packet)
+    return frame(at, first, null)
+  }
+  sample(32, {}, {})
+  const shared = { 6: 255 }
+  for (const at of [48, 64, 80, 96]) {
+    const pair = sample(at, shared, shared)
+    assert.equal(controls.connected(0, pair).confirmedMirror, undefined)
+  }
+  sample(400, {})
+  sample(416, { 5: 150 })
+  sample(432, {})
+  const split = sample(448, { 6: 217, 9: 128 })
+  assert.deepEqual(controls.read(0, true, split), controls.padActions())
+  assert.equal(controls.read(1, true, split).gas, 217 / 255)
+  assert.deepEqual(cameras, [1])
+})
+
+for (const twin of [false, true]) {
+  test('one DualSense drives, orbits and uses items once' + (twin ? ' when another joins' : ''), async t => {
+    const { controls, devices, cameras, changes, haptics, raw, frame } = await mirroredRace(t)
+    const [pilot] = frame(0, {})
+    assert.equal(pilot.mirror, raw)
+    assert.equal(pilot.confirmedMirror, undefined)
+    const other = pad(1)
+    if (twin) devices.push(other)
+    frame(16, { 6: 210 })
+    assert.equal(pilot.confirmedMirror, raw)
+    frame(32, {})
+    other.buttons[6].value = .81
+    const visible = frame(48, { 1: 255, 3: 255, 6: 255, 8: 0x18, 9: 0x82 })
+    assert.equal(visible.length, twin ? 2 : 1)
+    const race = [0, 1].map(i => {
+      const input = controls.read(i, true, visible)
+      controls.queueItem(i, input, controls.connection(i, visible, true))
+      return input
+    })
+    assert.deepEqual(race[0], { gas: 1, steer: 1, brake: false, drift: true, use: true })
+    assert.deepEqual(race[1], { ...controls.padActions(), brake: twin ? .81 : false })
+    assert.deepEqual(cameras, [0])
+    assert.equal(controls.readOrbit(0, controls.connected(0, visible)).x, 1)
+    assert.equal(controls.readOrbit(1, controls.connected(1, visible)).x, 0)
+    assert.ok(haptics.rumbleAdapter(pilot))
+    assert.equal(haptics.rumbleAdapter(other), undefined)
+    assert.equal(controls.connected(0, visible), pilot)
+    assert.equal(controls.connected(1, visible), twin ? other : undefined)
+    assert.deepEqual(changes, twin ? [[1, false, false], [2, false, false]] : [[1, false, false]])
+  })
+}
+
+test('an idle twin stays on its own seat after the native mirror disconnects', async t => {
+  const { controls, raw, devices, frame, root } = await mirroredRace(t)
+  frame(0, {})
+  const twin = pad(1)
+  devices.push(twin)
+  const seat = controls.connection(1, frame(16, {}))
+  assert.ok(seat)
+  raw.connected = false
+  devices.shift()
+  root.dispatchEvent(Object.assign(new Event('gamepaddisconnected'), { gamepad: raw }))
+  assert.equal(controls.connection(1, frame(32, {})), seat)
+  twin.buttons[7].value = .73
+  const pair = frame(48, { 5: 213 })
+  assert.equal(controls.read(0, true, pair).brake, 213 / 255)
+  assert.equal(controls.read(1, true, pair).gas, .73)
+})
+
+test('an already moving twin keeps its own seat after coincident presses, a blur and a release', async t => {
+  const { controls, cameras, radio, frame, root, raw } = await mirroredRace(t)
+  frame(0, {})
+  const pair = frame(16, { 6: 210 }, { 5: 210 })
+  assert.equal(controls.connected(1, pair), raw)
+  frame(32, {})
+  for (const at of [48, 64]) {
+    const both = frame(at, { 1: 240, 6: at, 9: 0x80 })
+    assert.equal(controls.connected(1, both), raw)
+    assert.equal(controls.read(1, true, both).gas, at / 255)
+  }
+  assert.deepEqual(cameras, [0, 1])
+  root.dispatchEvent(new Event('blur'))
+  await next()
+  root.dispatchEvent(new Event('focus'))
+  await next()
+  assert.equal(radio.opens, 2)
+  assert.equal(controls.connected(1, frame(80, {})), raw)
+  const split = frame(96, { 6: 192 }, { 1: 0 })
+  assert.equal(controls.read(0, true, split).gas, 192 / 255)
+  assert.equal(controls.read(1, true, split).steer, -1)
+})
+
+test('an ambiguous first matching press is insufficient and changed readings identify only one mirror', async t => {
+  const radio = sony(), first = pad(0), second = pad(1)
+  const { read } = await setup(t, [radio], [first, second])
+  const held = { 6: 240 }
+  radio.emit(held)
+  for (const raw of [first, second]) nativePacket(raw, held)
+  for (let i = 0; i < 3; i++) assert.equal(read().length, 3)
+  const turn = { 1: 51, 6: 180 }
+  nativePacket(second, turn)
+  radio.emit(turn)
+  const pair = read()
+  assert.equal(pair.length, 2)
+  assert.equal(pair[0], first)
+  assert.equal(pair[1].mirror, second)
+})
+
+test('a known mirror tolerates packet skew and yields to an independent stick past the smaller dead zone', async t => {
+  const bindings = defaultBindings()
+  bindings[1].deadzone = .04
+  const { controls, raw, frame } = await mirroredRace(t, { bindings })
+  frame(0, {})
+  const held = { 6: 110 }, steer = { 6: 178, 1: 218 }
+  const partial = frame(16, held, { 6: 109 })
+  assert.equal(partial.length, 1)
+  assert.equal(frame(32, held, steer).length, 1)
+  assert.equal(frame(48, steer).length, 1)
+  assert.equal(frame(64, held, steer).length, 1)
+  assert.equal(frame(80, held).length, 1)
+  const other = { 1: 140, 6: 110 }
+  assert.equal(frame(96, held, other).length, 1)
+  const split = frame(140, held, other)
+  assert.equal(controls.connected(1, split), raw)
+  frame(156, {})
+  const independent = frame(172, held, other)
+  assert.ok(controls.read(1, true, independent).steer > 0)
+  assert.equal(controls.read(0, true, independent).steer, 0)
+})
+
+test('a latched mirror keeps one neutral seat over a silent radio retry and a held return', async t => {
+  const { controls, radio, frame, raw } = await mirroredRace(t)
+  const seat = controls.connection(0, frame(0, {}))
+  const held = { 6: 210, 1: 32, 8: 0x18 }
+  frame(16, held)
+  for (const at of [300, 1801, 1817]) {
+    const waiting = frame(at)
+    assert.equal(waiting.length, 1)
+    assert.equal(waiting[0].awaitingInput, true)
+    assert.deepEqual(controls.read(0, true, waiting), controls.padActions())
+    await next()
+  }
+  assert.equal(radio.opens, 2)
+  assert.deepEqual(controls.read(0, true, frame(1840, held)), controls.padActions())
+  frame(1856, {})
+  const restored = frame(1872, held)
+  assert.equal(restored.length, 1)
+  assert.equal(restored[0].mirror, raw)
+  assert.equal(controls.connection(0, restored), seat)
+  assert.equal(controls.read(0, true, restored).gas, 210 / 255)
+})
+
+test('one missing poll preserves a known mirror but an unplug releases the index to a twin', async t => {
+  const { root, devices, controls, frame, raw } = await mirroredRace(t)
+  const held = { 1: 204, 6: 196 }
+  frame(0, {})
+  frame(16, held)
+  devices.pop()
+  const [gap] = frame(32, held)
+  assert.equal(gap.mirror, undefined)
+  assert.equal(gap.mirrorGap.pad, raw)
+  assert.ok(gap.mirrorGap.until > 48)
+  devices.push(raw)
+  assert.equal(frame(48, held).length, 1)
+  assert.equal(gap.mirrorGap, undefined)
+  const other = devices[0] = pad(0)
+  raw.connected = false
+  nativePacket(other, held)
+  root.dispatchEvent(Object.assign(new Event('gamepaddisconnected'), { gamepad: raw }))
+  root.dispatchEvent(Object.assign(new Event('gamepadconnected'), { gamepad: other }))
+  const pair = frame(64, held)
+  assert.equal(controls.connected(1, pair), other)
+  assert.equal(controls.read(1, true, pair).gas, 0)
+  nativePacket(other, {})
+  frame(80, {})
+  nativePacket(other, { 5: 160 })
+  const drive = frame(96, held)
+  assert.equal(controls.read(1, true, drive).brake, 160 / 255)
+  assert.equal(controls.read(0, true, drive).gas, 196 / 255)
+})
+
+for (const timing of ['before', 'after']) {
+  test('a native vibration error ' + timing + ' Bluetooth recovery affects only that motor', async t => {
+    const { frame, raw, radio, haptics } = await mirroredRace(t)
+    const failure = Promise.withResolvers()
+    let attempts = 0
+    raw.vibrationActuator = { pulse() { attempts++; return failure.promise } }
+    frame(0, {})
+    frame(16, { 6: 210 })
+    frame(300, null, { 6: 210 })
+    const [live] = frame(316, null, { 6: 157 })
+    const player = createGame(1000, {}, [{}]).players[0]
+    player.v = 52
+    haptics.driveRumble(live, player, -1, 2, 316)
+    haptics.driveRumble(live, player, 1, 2, 330)
+    assert.equal(attempts, 1)
+    if (timing === 'after') frame(360, {})
+    failure.reject(new DOMException('Unsupported', 'NotSupportedError'))
+    await next()
+    assert.equal(haptics.rumbleStatus(live), 'unsupported')
+    const [back] = frame(380, {})
+    assert.equal(haptics.rumbleStatus(back), 'ready')
+    Object.assign(player, { fx: 'pick', stamp: 2 })
+    for (const tick of [1, 2, 2]) haptics.driveRumble(back, player, tick, 2, 390)
+    await next()
+    assert.equal(radio.reports.length, 1)
+  })
+}
+
+for (const twin of [false, true]) {
+  test('fresh native input stays with the radio driver through a signal gap' + (twin ? ' beside a twin' : ''), async t => {
+    const { controls, frame, raw, radio, support, haptics, devices, cameras } = await mirroredRace(t)
+    const first = frame(0, {})
+    const seat = controls.connection(0, first)
+    const output = haptics.rumbleAdapter(first[0])
+    const other = pad(1)
+    let nativePulses = 0
+    raw.vibrationActuator = { pulse() { nativePulses++; return true } }
+    if (twin) devices.push(other)
+    const held = { 6: 210 }
+    frame(16, held)
+    other.buttons[6].value = .63
+    const input = (i, pair) => controls.read(i, true, pair)
+    const wait = frame(300, null, held)
+    assert.equal(wait[0].awaitingInput, true)
+    assert.equal(await haptics.testRumble(wait[0], 2), false)
+    const live = frame(316, null, { 6: 157, 9: 128 })
+    assert.equal(live.length, twin ? 2 : 1)
+    assert.equal(controls.connection(0, live), seat)
+    assert.deepEqual(input(0, live), controls.padActions())
+    assert.deepEqual(cameras, [])
+    assert.equal(support.label(live[0]), '')
+    assert.equal(haptics.rumbleAdapter(live[0]), undefined)
+    assert.equal(await haptics.testRumble(live[0], 2), true)
+    assert.equal(nativePulses, 1)
+    assert.equal(radio.reports.length, 0)
+    frame(332, null, {})
+    const press = { 6: 184, 9: 128 }
+    const fallback = frame(348, null, press)
+    assert.equal(input(0, fallback).gas, 184 / 255)
+    assert.equal(input(1, fallback).brake, twin ? .63 : false)
+    const returning = frame(364, press)
+    assert.equal(controls.connection(0, returning), seat)
+    assert.deepEqual(input(0, returning), controls.padActions())
+    assert.deepEqual(cameras, [0])
+    assert.equal(haptics.rumbleAdapter(returning[0]), output)
+    frame(380, {})
+    const back = frame(396, held)
+    assert.equal(input(0, back).gas, 210 / 255)
+    assert.equal(input(1, back).gas, 0)
+    assert.equal(input(1, back).brake, twin ? .63 : false)
+  })
+}
 
 test('ambiguous pre-granted controllers stay unbound until explicit assignment', async t=>{
   const first=sony(), second=sony(), a=pad(0), b=pad(1)
@@ -599,9 +1018,18 @@ for (const axis of [0, 1, 2, 3]) {
   test('independent movement on axis ' + axis + ' keeps a second Sony seat', async t => {
     const radio = sony(), local = pad(0)
     local.axes[axis] = .8
-    const { read } = await setup(t, [radio], [local])
+    const { read, root } = await setup(t, [radio], [local])
+    let now = 0
+    root.performance.now = () => now
     radio.emit({})
-    assert.equal(read().length, 2)
+    assert.equal(read().length, 1)
+    now = 39
+    assert.equal(read().length, 1)
+    now = 40
+    const pair = read()
+    assert.equal(pair.length, 2)
+    assert.equal(pair[0].axes[axis], .8)
+    assert.equal(pair[0], local)
   })
 }
 

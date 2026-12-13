@@ -21,6 +21,24 @@ export function checkPreviewText(html, code, localPlay = false) {
 export const frenchPage = (browser, options) => browser.newPage({ ...options, locale: 'fr-CA' })
 export const waitForLanguage = page => page.locator('html[data-language]').waitFor({ state: 'attached' })
 
+// Skip profile edits when a test needs the shared circuit and rules.
+export async function advanceToRaceSetup(page, go) {
+  await go(page, 'launch')
+  await go(page, 'launch')
+}
+
+export async function checkSplitStep(page, step) {
+  const driver = ['#name', '.skin', '.car']
+  const shared = ['.map', '.raceOptions', '[data-go=rules]', '[data-go=playlist]']
+  const common = ['[data-go=random]', '[data-go=launch]']
+  const modal = page.locator('#modal[open][data-screen=setup]')
+  const state = await modal.evaluate((el, selectors) => ({
+    current: Array.from(el.querySelectorAll('ol.slots .on[aria-current=step]'), node => node.dataset.step),
+    controls: selectors.flatMap(selector => Array.from(el.querySelectorAll(selector), () => selector)),
+  }), [...driver, ...shared, ...common, '.slots button'])
+  assert.deepEqual(state, { current: [String(step)], controls: [...(step === 2 ? shared : driver), ...common] })
+}
+
 // Replace only the entry point on a test page. Exercise the same factory as
 // a normal launch without rewriting application code or bundling test hooks.
 export async function observeSession(page, seed) {

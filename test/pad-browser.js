@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { cameraNames } from '../public/camera.js'
 import { cupLimit } from '../public/cup.js'
 import { device, input } from './sony-fixture.js'
+import { advanceToRaceSetup, checkSplitStep } from './page-session.js'
 import { padTaps } from './pad-taps.js'
 import { navigationBrowser } from './navigation-browser.js'
 
@@ -259,7 +260,23 @@ export async function padBrowser({ page, go, wait }) {
   await expectFocus('split')
   await ps(ok)
   await wait(p, 'setup')
-  assert.ok(await p.locator('[data-go="slot-1"]').isVisible())
+  await checkSplitStep(p, 0)
+  // With one pad the keyboard and pointer can take the second player's turn.
+  await ps(options)
+  await checkSplitStep(p, 1)
+  const secondDriver = p.locator('.skin .lane-name b')
+  const driver = await secondDriver.innerText()
+  await ps(right, north, options, back)
+  await checkSplitStep(p, 1)
+  assert.equal(await secondDriver.innerText(), driver)
+  await p.keyboard.press('ArrowRight')
+  assert.notEqual(await secondDriver.innerText(), driver)
+  await go(p, 'launch')
+  await checkSplitStep(p, 2)
+  await ps(back)
+  await checkSplitStep(p, 1)
+  await go(p, 'back')
+  await checkSplitStep(p, 0)
   await ps(back, back)
   await wait(p, 'home')
   await ps(up)
@@ -406,6 +423,7 @@ async function cameraViews(page, go, wait) {
   await go(p, 'quit')
   await go(p, 'multi')
   await go(p, 'split')
+  await advanceToRaceSetup(p, go)
   await go(p, 'launch')
   assert.match(await p.innerText('.commands'), /Caméra\s+R3\s+C\s+V/)
   await go(p, 'race')

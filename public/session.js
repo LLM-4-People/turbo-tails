@@ -194,7 +194,7 @@ export function createSession(window, locale, seedSource = newSeed) {
   studio.cast.prepareModels(profiles[0].skin)
   const graphics = createGraphics({ window, signal, canvas, studio, controls })
   const { sceneReady, loadScene, render, interruptScene } = graphics
-  const previewActions = { requestKart: studio.cast.requestKart, greet: () => greet(exhibit) }
+  const previewActions = { requestKart: studio.cast.requestKart, greet: seat => greet(exhibit, seat) }
   const session = {
     settings, controls, studio, graphics, audio, dispose,
     world: undefined, local: undefined, controllers: 0, screen: 'home', room: undefined, paused: false,
@@ -210,8 +210,20 @@ export function createSession(window, locale, seedSource = newSeed) {
   let options = cupRules({ circuit: 0, level: 0, laps: 3, power: 1, ...saved.options })
   let mode = 'quick',
     editingRules = false,
-    selected = 0,
+    setupStep = 0,
     dialogSeq = 0
+  // Driver choices belong to each seat in turn. The final step belongs to
+  // both drivers, with the first controller handling the course and rules.
+  const sharedSetup = () => mode === 'split' && setupStep === profiles.length
+  const setupSeat = () => sharedSetup() ? 0 : setupStep
+  const setupDriver = () => profiles[setupSeat()]
+  function menuOwner() {
+    if (mode !== 'split') return
+    switch (session.screen) {
+      case 'setup': case 'browse': case 'rename': return setupSeat()
+      case 'race-rules': case 'playlist': case 'guide': return 0
+    }
+  }
   let socket,
     myId,
     code = localPlay ? '' : roomCode(new URLSearchParams(location.search).get('salon')),
@@ -352,7 +364,8 @@ export function createSession(window, locale, seedSource = newSeed) {
       modal.querySelector('button')?.blur()
       modal.insertAdjacentHTML('beforeend', content)
     } else modal.scrollTop = scroll
-    showHints(padHints, name, mode === 'split' ? selected : null)
+    showHints(padHints, name, sharedSetup())
+    if (document.body.dataset.device && menuOwner() !== undefined) syncSetupPad()
     // Some views build their live controls immediately after dialog().
     const sequence=dialogSeq
     if(focusByPad && document.body.dataset.device)window.queueMicrotask(()=>{
@@ -401,6 +414,19 @@ export function createSession(window, locale, seedSource = newSeed) {
     fullButton.innerHTML = icon(document.fullscreenElement ? 'arrows-in' : 'arrows-out')
     fullscreenText(document)
   })
+  // Keep the assigned seat and its button prompts through short gaps. The
+  // poller blocks its controls while the controller is waiting for input.
+  function syncSetupPad(devices) {
+    const seat = menuOwner()
+    const pad = connected(seat, devices)
+    if (pad) markDevice(seat, pad)
+    else clearDevice()
+  }
+  function seatInfo(devices) {
+    const seat = setupSeat()
+    const source = connected(seat, devices) ? tr(words.splitController, seat + 1) : tr(words.keyboard)
+    return tr(words.playerTag, seat + 1) + ' · ' + source
+  }
   function padInfo() {
     if (session.controllers)
       return session.controllers === 1 ? tr(words.menuOneControllerConnected) : tr(words.menuControllersConnected, session.controllers)
@@ -709,7 +735,7 @@ export function createSession(window, locale, seedSource = newSeed) {
   }
 
   const captionFor = (key, current = currentChoice(key)) =>
-    traits[key]?.[current] || specs(key, options, profiles[selected])
+    traits[key]?.[current] || specs(key, options, setupDriver(), sharedSetup() && profiles[1])
   function choiceGrid(key, current) {
     const [title, names] = choices[key]
     const caption = captionFor(key, current)
@@ -733,11 +759,12 @@ export function createSession(window, locale, seedSource = newSeed) {
   }
   function currentChoice(key) {
     if (key === 'laps') return options.laps - 1
-    const source = key === 'skin' || key === 'car' ? profiles[selected] : options
+    const source = key === 'skin' || key === 'car' ? setupDriver() : options
     return mod(source[key], choices[key][1].length)
   }
 
-  const canSetRules = () => !['garage', 'join'].includes(mode) && (mode !== 'edit' || editingRules)
+  const canSetRules = () => mode === 'split' ? sharedSetup() :
+    !['garage', 'join'].includes(mode) && (mode !== 'edit' || editingRules)
   let inspections
   function browse(key) {
     // A tab change previews another category. Keep the equipped checkmark
@@ -762,12 +789,12 @@ export function createSession(window, locale, seedSource = newSeed) {
         : ''
     dialog(
       'browse',
-      tr(catalogs[key]) + sample,
+      (mode === 'split' ? tr(words.playerTag, setupSeat() + 1) + ' · ' : '') + tr(catalogs[key]) + sample,
       `<div class="exhibit ${key}"><div class="display" aria-live="polite"></div>
       <div class="catalog" style="--count:${names.length};--half:${Math.ceil(names.length / 2)}">${cards.join('')}</div></div>`,
       true
     )
-    const index = inspections.get(key + selected) ?? current
+    const index = inspections.get(key) ?? current
     gallery($('.exhibit'), key, index, names, currentChoice('circuit'), options, setupSeed,
       (id) => { if (!sceneReady(id)) loadScene(id).catch(() => {}) }
     )
@@ -856,9 +883,9 @@ export function createSession(window, locale, seedSource = newSeed) {
   // the rail. In particular, a steering tap must never redraw the lap chart.
   function refreshSetup(change, dir) {
     const room = $('.showroom')
-    const driver = profiles[selected]
-    const crew = change === 'slot' || change === 'random'
-    const course = change === 'circuit' || change === 'random'
+    const driver = setupDriver()
+    const crew = change === 'random' && !sharedSetup()
+    const course = change === 'circuit' || (change === 'random' && canSetRules())
     for (const key of Object.keys(catalogs)) {
       if (key !== change && !(key === 'circuit' ? course : crew)) continue
       const badge = room.querySelector('.' + key + ' .browse')
@@ -870,12 +897,8 @@ export function createSession(window, locale, seedSource = newSeed) {
     }
     if (crew || change === 'skin') {
       $('#name').value = driver.name
-      for (const button of modal.querySelectorAll('.slots button')) {
-        const active = button.dataset.go === 'slot-' + selected
-        button.classList.toggle('on', active)
-        button.setAttribute('aria-pressed', active)
-        if (active) button.querySelector('.avatar').outerHTML = avatar(driver)
-      }
+      const portrait = $('.slots .on .avatar')
+      if (portrait) portrait.outerHTML = avatar(driver)
     }
     const rule = $('.raceOptions .' + change)
     if (rule) {
@@ -895,8 +918,16 @@ export function createSession(window, locale, seedSource = newSeed) {
     present(room, change, dir, driver, currentChoice('circuit'), previewActions)
     if (course) loading.wait(options.circuit)
   }
+  function splitSteps() {
+    const steps = [...profiles, null].map((profile, i) => {
+      const current = i === setupStep ? ' class="on" aria-current="step"' : i < setupStep ? ' class="done"' : ''
+      const label = profile ? tr(words.playerTag, i + 1) : tr(words.menuRace)
+      return `<li data-step="${i}"${current}>${profile ? avatar(profile) : icon('flag-checkered')}<span class="seat-name">${label}</span>${i < setupStep ? icon('check') : ''}</li>`
+    })
+    return `<section class="split-steps"><ol class="slots">${steps.join('')}</ol><p id="pads" aria-live="polite">${seatInfo()}</p></section>`
+  }
   function setup(change, dir) {
-    if (change && change !== 'return' && change !== 'slot') save()
+    if (change && change !== 'return') save()
     if (session.screen === 'setup' && change) return refreshSetup(change, dir)
     const titles = {
       garage: words.garage,
@@ -909,32 +940,15 @@ export function createSession(window, locale, seedSource = newSeed) {
     const launch = {
       garage: words.menuSave,
       quick: words.menuContinue,
-      split: words.menuContinue,
+      split: sharedSetup() ? words.menuContinue : words.menuRace,
       host: words.menuCreateRoom,
       join: words.join,
       edit: words.confirm,
     }
     const ownRules = canSetRules()
-    const split = mode === 'split',
-      p = profiles[selected]
-    const player = split && tr(words.player)
-    const slots = split
-      ? '<div class="slots">' +
-        [0, 1]
-          .map((i) =>
-            button(
-              'slot-' + i,
-              avatar(profiles[i]) + `<span class="seat-name">${player[0]}<span>${player.slice(1)} </span>${i + 1}</span>`,
-              '',
-              'soft' + (i === selected ? ' on' : ''),
-              'aria-pressed="' + (i === selected) + '"'
-            )
-          )
-          .join('') +
-        '<p id="pads">' +
-        padInfo() +
-        '</p></div>'
-      : ''
+    const split = mode === 'split'
+    const p = setupDriver()
+    const next = split && setupStep + 1 < profiles.length ? tr(words.prefsPlayerNumber, setupStep + 2) : tr(launch[mode])
     const circuit = currentChoice('circuit')
     const race = ownRules
       ? '<div class="raceOptions">' +
@@ -943,15 +957,15 @@ export function createSession(window, locale, seedSource = newSeed) {
         choiceGrid('power', options.power) +
         '</div>'
       : ''
-    const name =
+    const name = sharedSetup() ? '' :
       `<div class="identity"><label for="name"><span>${tr(words.menuName)}</span></label><input id="name" aria-label="${tr(words.driverName)}" placeholder="${tr(words.menuYourName)}" maxlength="12" autocomplete="off">` +
       button('rename','','keyboard','rename-open',`aria-label="${tr(words.menuEditDriverName)}"`)+'</div>'
     dialog(
       'setup',
       tr(titles[mode]),
-      slots +
+      (split ? splitSteps() : '') +
         '<div class="setup">' +
-        showroom(p, carousel, ownRules ? circuit : null) +
+        showroom(p, carousel, ownRules ? circuit : null, sharedSetup()) +
         (ownRules ? fieldControl() + courseTools(options, chart, button) : '') +
         race +
         '</div>' +
@@ -959,22 +973,22 @@ export function createSession(window, locale, seedSource = newSeed) {
           name +
             '<div class="commit">' +
             button('random', tr(words.menuRandom), 'arrow-clockwise') +
-            action('launch', tr(launch[mode]), ownRules ? 'caret-double-right' : 'check', 'data-primary') +
+            action('launch', next, ownRules || split ? 'caret-double-right' : 'check', 'data-primary') +
             '</div>'
         ),
       true
     )
-    $('#name').value = p.name
+    if (name) $('#name').value = p.name
     if (ownRules) fieldSize()
     present($('.showroom'), change, dir, p, circuit, previewActions)
     loading.wait(options.circuit)
   }
   function cycle(key, stepBy) {
-    const p = profiles[selected]
+    const p = setupDriver()
     const n = choices[key][1].length
     if (key === 'skin' || key === 'car') {
       p[key] = mod(p[key] + stepBy, n)
-      if (!named[selected]) p.name = pilots[p.skin]
+      if (!named[setupSeat()]) p.name = pilots[p.skin]
     } else if (key === 'laps') options.laps = 1 + mod(options.laps - 1 + stepBy, n)
     else if (key === 'circuit') {
       const i = mod(options[key] + stepBy, n)
@@ -986,6 +1000,10 @@ export function createSession(window, locale, seedSource = newSeed) {
     if (mode === 'edit' && (resumeBy || session.room.recovering))
       return notice(tr(words.menuConfirmAfterReconnect))
     save()
+    if (mode === 'split' && !sharedSetup()) {
+      setupStep++
+      return setup()
+    }
     if (mode === 'garage') return closeDialog()
     if (mode === 'host' || mode === 'join') return connect()
     if (mode === 'edit') {
@@ -1242,10 +1260,14 @@ export function createSession(window, locale, seedSource = newSeed) {
     )
   }
   // Resize on the next draw so a held frame survives rotation.
-  let needsResize = false
+  let needsResize = false, displayAspect
   function resize() {
     needsResize = false
-    const [width, height] = drawingSize(window.innerWidth, window.innerHeight, window.devicePixelRatio)
+    // The stage and its tap targets follow CSS. Rounding a 719 × 720
+    // screen to even drawing dimensions must not switch to landscape.
+    const { innerWidth, innerHeight, devicePixelRatio } = window
+    displayAspect = Math.max(1, innerWidth) / Math.max(1, innerHeight)
+    const [width, height] = drawingSize(innerWidth, innerHeight, devicePixelRatio)
     resizeCanvas(canvas, width, height)
   }
   listen(window, 'resize', () => {
@@ -1609,6 +1631,9 @@ export function createSession(window, locale, seedSource = newSeed) {
     } else if (session.screen === 'items') help()
     else if (session.screen === 'setup' && mode === 'edit') {
       returnToLobby(wasReady)
+    } else if (session.screen === 'setup' && mode === 'split' && setupStep) {
+      setupStep--
+      setup()
     } else if (session.screen === 'setup' && ['host', 'join', 'split'].includes(mode)) {
       if (publicRoom && mode !== 'split') directory()
       else multiplayer()
@@ -1654,7 +1679,7 @@ export function createSession(window, locale, seedSource = newSeed) {
     if (act === 'camera') return cycleCamera(Number(key ?? 0))
     if (act==='rename'){
       if(key)return nameKey?.(key)
-      nameKey=renameEditor({dialog,button,input:$('#name'),avatar:avatar(profiles[selected]),save:(text,edited)=>{
+      nameKey=renameEditor({dialog,button,input:$('#name'),avatar:avatar(setupDriver()),save:(text,edited)=>{
         if(edited)changeName(text)
         back()
       }})
@@ -1721,9 +1746,6 @@ export function createSession(window, locale, seedSource = newSeed) {
     else if (act === 'cycle') {
       cycle(key, dir === 'next' ? 1 : -1)
       setup(key, dir)
-    } else if (act === 'slot') {
-      selected = Number(key)
-      setup('slot')
     } else if (['sound', 'listen', 'preview'].includes(act)) {
       enableSound(settings, act !== 'sound' || !soundEnabled(settings) || audioState() !== 'running')
       unlock(settings, soundIcon, settings.sound)
@@ -1755,13 +1777,22 @@ export function createSession(window, locale, seedSource = newSeed) {
       }
       editingRules = act === 'edit' && isHost()
       if (editingRules) options = { ...session.room.options }
-      selected = 0
+      setupStep = 0
       mode = act
       setup()
     } else if (act === 'random') {
-      for (const k of ['skin', 'car']) cycle(k, 1 + (newSeed() % (choices[k][1].length - 1)))
-      if (!options.playlist && mode !== 'garage' && mode !== 'join' && mode !== 'edit')
-        options.circuit = newSeed() % circuits.length
+      const shuffle = (key, count = choices[key][1].length) => {
+        const current = currentChoice(key)
+        // Leave the mystery slot out of the draw and avoid an unchanged pick.
+        const next = newSeed() % (current < count ? count - 1 : count)
+        cycle(key, next + Number(next >= current) - current)
+      }
+      if (!sharedSetup()) {
+        shuffle('skin')
+        shuffle('car')
+      }
+      if (sharedSetup() || (canSetRules() && !options.playlist && mode !== 'edit'))
+        shuffle('circuit', circuits.length)
       setup('random')
     } else if (act === 'fullscreen') {
       const promise = document.fullscreenElement
@@ -1827,8 +1858,8 @@ export function createSession(window, locale, seedSource = newSeed) {
   }
   function changeName(value){
     const name = cleanName(value)
-    const p = profiles[selected]
-    named[selected] = !!name
+    const p = setupDriver()
+    named[setupSeat()] = !!name
     p.name = name || pilots[p.skin]
     save()
   }
@@ -1890,17 +1921,21 @@ export function createSession(window, locale, seedSource = newSeed) {
         if(target) break
       }
     }
+    if (session.screen === 'setup' && mode === 'split') target ??= list.find(b => b.matches('.browse'))
     target ??= list.find(b => b.hasAttribute('data-primary'))
     if (!target && session.screen === 'room') target = list.find(b => b.matches('.pitTab[aria-pressed=true]'))
     target ??= list[0]
     highlight(target,!['tutorial','items','guide','help'].includes(session.screen))
   }
-  function useDevice(slot,pad) {
+  function markDevice(slot,pad) {
     activeSeat=slot
     const brand=xbox(pad)?'xbox':'ps'
     const attrs=document.body.dataset
     if (attrs.device!==brand)attrs.device=brand
     focusByPad=true
+  }
+  function useDevice(slot, pad) {
+    markDevice(slot, pad)
     if (session.screen==='race'||playback)return
     const current=document.activeElement
     if (current.id === 'name') initialFocus($('[data-go=rename]'))
@@ -1948,10 +1983,10 @@ export function createSession(window, locale, seedSource = newSeed) {
     return true
   }
   function activate(button) {
-    const previous = session.screen
+    const previous = session.screen, step = setupStep
     const go = button.dataset.go
     button.click()
-    if (session.screen !== previous || !focusByPad) return
+    if (session.screen !== previous || setupStep !== step || !focusByPad) return
     if (session.screen === 'multi') {
       if (go === 'keypad' && !$('#keys').hidden) return highlight($('#keys button'))
       if (go.startsWith('key-') && $('#code').value.length === codeSize)
@@ -1966,6 +2001,7 @@ export function createSession(window, locale, seedSource = newSeed) {
       const selected = tabs.findIndex((b) => b.getAttribute('aria-pressed') === 'true')
       return activate(tabs[mod(selected + step, tabs.length)])
     }
+    if (sharedSetup()) return
     const names = Object.keys(catalogs).filter(key => key !== 'circuit' || canSetRules())
     const control = session.screen === 'browse' ? $('.model.inspect') : document.activeElement
     const index = names.indexOf(control.dataset.go?.split('-')[1])
@@ -1977,21 +2013,10 @@ export function createSession(window, locale, seedSource = newSeed) {
     if (session.screen === 'room' && remove) return
     if (session.screen === 'browse') {
       const model = $('.model.inspect')
-      inspections.set(model.dataset.go.split('-')[1] + selected, Number(model.dataset.index))
+      inspections.set(model.dataset.go.split('-')[1], Number(model.dataset.index))
     }
     if (direction === 'tabPrev' || direction === 'tabNext') return changeCategory(direction)
-    if (direction === 'seatPrev' || direction === 'seatNext') {
-      const seat = Number(direction === 'seatNext')
-      if (mode !== 'split' || selected === seat) return
-      if (session.screen === 'browse') {
-        selected = seat
-        return dispatch('browse-' + $('.model.inspect').dataset.go.split('-')[1])
-      }
-      dispatch('slot-' + seat)
-      if (document.activeElement.closest('.slots')) highlight($('.slots .on'))
-      return
-    }
-    if (direction === 'name') return dispatch('rename')
+    if (direction === 'name') return $('[data-go=rename]')?.click()
     if (direction === 'random') return dispatch('random')
     const next = proceedButton(document, session.screen)
     if (next && !next.disabled) activate(next)
@@ -2016,7 +2041,7 @@ export function createSession(window, locale, seedSource = newSeed) {
       if (session.screen === 'multi' && !$('#keys').hidden) return activate($('[data-go=keypad]'))
       return modal.open && back()
     }
-    if (['tabPrev', 'tabNext', 'seatPrev', 'seatNext', 'name', 'random', 'proceed'].includes(direction)) {
+    if (['tabPrev', 'tabNext', 'name', 'random', 'proceed'].includes(direction)) {
       if (!modal.hasAttribute('data-boarding')) shortcut(direction)
       return
     }
@@ -2066,6 +2091,7 @@ export function createSession(window, locale, seedSource = newSeed) {
     },
     resume: sonyPads.resume,
     menu: () => session.screen !== 'race',
+    menuOwner,
     players: () => session.world && !session.world.done ? session.local.length : 0,
     camera: cycleCamera,
     nav,
@@ -2086,7 +2112,8 @@ export function createSession(window, locale, seedSource = newSeed) {
       if(session.screen==='test')showPads(devices)
       if (session.screen === 'bindings') bindUI.refresh()
       showControllerTools()
-      if(n){
+      if (menuOwner() !== undefined && document.body.dataset.device) syncSetupPad(devices)
+      else if(n){
         if (lost && document.body.dataset.device) {
           const slot=controls.connection(0,devices,true)?0:1
           useDevice(slot,connected(slot,devices))
@@ -2095,7 +2122,7 @@ export function createSession(window, locale, seedSource = newSeed) {
         clearDevice()
       }
       if ($('.commands')) refreshCommands()
-      if ($('#pads')) $('#pads').textContent = padInfo()
+      if ($('#pads')) $('#pads').textContent = session.screen === 'setup' ? seatInfo(devices) : padInfo()
       if (driverLost && session.screen === 'race') {
         if (!online) pause(true)
         notice(lost ? tr(words.menuControllerDisconnected) : tr(words.menuSignalLost))
@@ -2141,7 +2168,7 @@ export function createSession(window, locale, seedSource = newSeed) {
   }
   const interpolate = createInterpolation()
   const inputs = []
-  const previewSeat = [0]
+  const previewSeat = [0], previewPads = []
   let exhibit
   let lastDrift = false
   function frame(now) {
@@ -2155,7 +2182,7 @@ export function createSession(window, locale, seedSource = newSeed) {
       }
       // Keep driving the current road until the selected scenery is decoded.
       const preview = sceneReady(options.circuit) ? options : { ...options, circuit: exhibit.circuit }
-      exhibit = previewKart(exhibit, profiles[selected], preview, now, canvas.width / canvas.height)
+      exhibit = previewKart(exhibit, setupDriver(), preview, now, displayAspect, sharedSetup() ? profiles[1] : undefined)
       render(exhibit, previewSeat, settings, false)
       if (exhibit.opened!==dialogSeq) {
         revealStage($('.stage.warming'))
@@ -2170,7 +2197,16 @@ export function createSession(window, locale, seedSource = newSeed) {
     }
     if (needsResize && (playback || (session.world && !session.paused))) resize()
     // The live preview can replace the warming portrait on this very frame.
-    if (modal.open&&!document.hidden&&(session.screen==='setup'||session.screen==='browse'||session.screen==='results'||modal.hasAttribute('data-boarding')))studio.stageActors(now,pads)
+    if (modal.open && !document.hidden && (session.screen === 'setup' || session.screen === 'browse' ||
+      session.screen === 'results' || modal.hasAttribute('data-boarding'))) {
+      const owner = menuOwner()
+      if (owner !== undefined) {
+        const active = connected(owner, pads)
+        previewPads.length = 0
+        if (active && !active.awaitingInput) previewPads.push(active)
+      }
+      studio.stageActors(now, owner === undefined ? pads : previewPads)
+    }
     if (playback) {
       const elapsed=Math.max(0,(now-playback.start)/1000)
       if (elapsed>=showLength || document.hidden) results()

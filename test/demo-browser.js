@@ -6,7 +6,7 @@ import { packClient } from '../scripts/delivery.js'
 import { exportSite } from '../scripts/export-site.js'
 import { lessonSplitHint, splitScreen } from '../public/dictionary.js'
 import { languages } from '../public/locale.js'
-import { checkPreviewText, waitForLanguage } from './page-session.js'
+import { checkPreviewText, checkSplitStep, waitForLanguage } from './page-session.js'
 
 // Serve only exported files. A root-relative request must never be rescued
 // by the online game running at the same loopback address.
@@ -49,8 +49,16 @@ export async function demoBrowser(browser, url, client) {
     checkPreviewText(await page.locator('head').innerHTML(), 'es', true)
     assert.equal(await label(), splitScreen[es])
     await split.click()
-    assert.equal(await modal.getAttribute('data-screen'), 'setup')
-    assert.equal(await modal.locator('.slots button').count(), 2)
+    for (const step of [0, 1, 2]) {
+      await checkSplitStep(page, step)
+      await modal.locator('[data-go=launch]').click()
+    }
+    assert.equal(await modal.getAttribute('data-screen'), 'guide')
+    assert.ok(await modal.locator('.commands').isVisible())
+    for (const step of [2, 1, 0]) {
+      await back()
+      await checkSplitStep(page, step)
+    }
     await back()
     await modal.waitFor({ state: 'hidden' })
 

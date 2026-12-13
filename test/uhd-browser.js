@@ -5,6 +5,7 @@ import { shadowEdge } from '../public/lighting.js'
 import { circuits, hz, maxLaps } from '../public/track.js'
 import { countViews, measureFrames } from '../scripts/frame-meter.js'
 import { benchmarkInteger } from '../scripts/runtime.js'
+import { advanceToRaceSetup } from './page-session.js'
 
 // Resolve the complete run before opening a listener or launching Chrome.
 export function uhdOptions(args) {
@@ -50,8 +51,11 @@ export async function uhdBrowser({ page, go, wait, errors }, options, log = cons
   try {
     const viewCount = await p.evaluateHandle(countViews)
     for (const circuit of options.circuits) for (const seats of [1, 2]) {
-      if (seats === 2) await go(p, 'multi')
-      await go(p, seats === 2 ? 'split' : 'quick')
+      if (seats === 2) {
+        await go(p, 'multi')
+        await go(p, 'split')
+        await advanceToRaceSetup(p, go)
+      } else await go(p, 'quick')
       await go(p, 'pick-power-' + power)
       if (requestedLaps) await go(p, 'pick-laps-' + (requestedLaps - 1))
       await go(p, 'browse-circuit')

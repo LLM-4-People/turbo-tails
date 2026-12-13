@@ -94,7 +94,7 @@ ${shots}
 
 **[Open the demo](${demo})** and choose **${messages.quickRace[en]}** for a solo race against bots.
 
-For two players on one device, choose **${messages.splitScreen[en]}** on the title screen. Share a keyboard or connect two controllers and press a button on each.
+For two players on one device, choose **${messages.splitScreen[en]}** on the title screen. Share a keyboard or connect two controllers and press a button on each. Each player picks their own driver and kart with their assigned controller. Player 1 then chooses the circuit and rules once for both. You can also use the keyboard at any step.
 
 **${messages.tutorial[en]}** waits for you to complete each move. In **${messages.garage[en]}**, pick your driver and kart for the next race.
 

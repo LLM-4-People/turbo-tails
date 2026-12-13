@@ -32,7 +32,7 @@
 
 **[Open the demo](https://llm-4-people.github.io/turbo-tails/)** and choose **Quick race** for a solo race against bots.
 
-For two players on one device, choose **Split screen** on the title screen. Share a keyboard or connect two controllers and press a button on each.
+For two players on one device, choose **Split screen** on the title screen. Share a keyboard or connect two controllers and press a button on each. Each player picks their own driver and kart with their assigned controller. Player 1 then chooses the circuit and rules once for both. You can also use the keyboard at any step.
 
 **Tutorial** waits for you to complete each move. In **Garage**, pick your driver and kart for the next race.
 

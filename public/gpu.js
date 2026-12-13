@@ -866,7 +866,7 @@ export function drawActors(draw, world, w, p, t, camera, viewport, horizon, bank
       gate(draw, world, object, t)
     } else if (object) bonus(draw, space, actor, t)
     else {
-      const self = driver === p || driver.id === camera.flyover?.seat
+      const self = !!camera.exhibit || driver === p || driver.id === camera.flyover?.seat
       let alpha = rescueVisibility(driver) * (driver.coastAlpha ?? 1)
       if (!self && (world.orbit || d < p.d)) {
         if (!focus) {

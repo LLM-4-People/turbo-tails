@@ -5,7 +5,7 @@ import { tr } from './i18n.js'
 import { clamp, cruiseSpeed, fromSeed, mod, newSeed, traits } from './track.js'
 import { courseFacts } from './playlist.js'
 import { bindCourseMap, courseMapDetails } from './map-preview.js'
-import { touchesKart } from './exhibit.js'
+import { kartAt } from './exhibit.js'
 import { lineup, portrait, respond } from './persona.js'
 import { driverColor, driverCount } from './sculpt.js'
 
@@ -53,8 +53,10 @@ const lamps = [
 // Dimensions and speeds come straight from the race configuration.
 const speed = (car, power) => tr(words.mapSpeed, Math.round(cruiseSpeed(car, power) * 3.6))
 
-export function specs(key, config, driver) {
+export function specs(key, config, driver, partner) {
   if (key === 'power') {
+    if (partner && partner.car !== driver.car) return [driver, partner].map((p, i) =>
+      `<strong>${tr(words.playerTag, i + 1)}</strong> ${speed(p.car, config.power)}`).join(' · ')
     return `<strong>${speed(driver.car, config.power)}</strong> <span>${tr(words.mapOnStraights)}</span>`
   }
   const facts = courseFacts(config.circuit, config.laps)
@@ -68,13 +70,12 @@ export function artwork(key, index) {
   return `<span class="miniature ${tile}${index}" aria-hidden="true" style="--index:${index}${tone}${lights}"><i>${key === 'skin' ? portrait(index) : ''}</i></span>`
 }
 
-export function showroom(p, carousel, circuit) {
+export function showroom(p, carousel, circuit, shared) {
   return `<div class="showroom">
     <div class="stage warming" aria-hidden="true">${lineup(p)}</div>
     <div class="backstretch map${circuit ?? 0}" aria-hidden="true"></div>
     <div class="rail">
-      ${carousel('skin', p.skin)}
-      ${carousel('car', p.car)}
+      ${shared ? '' : carousel('skin', p.skin) + carousel('car', p.car)}
       ${circuit === null ? '' : carousel('circuit', circuit, 'map')}
     </div>
   </div>`
@@ -83,6 +84,7 @@ export function showroom(p, carousel, circuit) {
 // Keep the entire live preview swipeable. Drivers and karts also respond
 // when the swipe starts over their illustration, label or description.
 function gestures(room, greet) {
+  const lanes = room.querySelectorAll('.carousel')
   let drag, swiped
   room.onclick = (event) => {
     // The retained button can receive a synthetic click after a swipe.
@@ -94,10 +96,10 @@ function gestures(room, greet) {
     const bounds = room.querySelector('.stage').getBoundingClientRect()
     const lane =
       event.target.closest('.carousel') ||
-      room.querySelectorAll('.carousel')[event.clientX < bounds.left + bounds.width / 2 ? 0 : 1]
-    const tap =
-      touchesKart(bounds, event.clientX, event.clientY) && event.target.closest('.stage')
-    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, lane, tap }
+      lanes[lanes.length === 1 || event.clientX < bounds.left + bounds.width / 2 ? 0 : 1]
+    const seat = kartAt(bounds, event.clientX, event.clientY, lanes.length === 1)
+    const tap = seat >= 0 && event.target.closest('.stage')
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, lane, seat, tap }
     const owner = event.target.closest('button') || room
     owner.setPointerCapture(event.pointerId)
   }
@@ -106,7 +108,7 @@ function gestures(room, greet) {
     room.onlostpointercapture =
       (event) => {
         if (!drag || drag.id !== event.pointerId) return
-        const { x, y, lane, tap } = drag
+        const { x, y, lane, seat, tap } = drag
         drag = null
         if (event.type !== 'pointerup') return
         const dx = event.clientX - x
@@ -114,7 +116,7 @@ function gestures(room, greet) {
           lane.querySelector(dx > 0 ? 'button:first-child' : 'button:last-child').click()
           swiped = true
         } else if (tap && Math.hypot(dx, event.clientY - y) < 16) {
-          greet()
+          greet(seat)
           if (tap.classList.contains('warming')) respond(tap)
         }
       }
@@ -176,10 +178,10 @@ function equip(room, badge, direction) {
 export function present(room, change, dir, driver, map, { requestKart, greet }) {
   // Start building the garage model while the player aims at its control.
   const inspect = room.querySelector('.car .browse')
-  inspect.onpointerenter = inspect.onfocus = () => requestKart(driver.car)
+  if (inspect) inspect.onpointerenter = inspect.onfocus = () => requestKart(driver.car)
   if (!room.onpointerdown) gestures(room, greet)
   else if (room.querySelector('.stage.warming')) {
-    if (change === 'skin' || change === 'car' || change === 'slot' || change === 'random') {
+    if (change === 'skin' || change === 'car' || change === 'random') {
       const canvas = room.querySelector('.lineup canvas[data-driver]')
       if (canvas) {
         canvas.dataset.driver = driver.skin
@@ -190,10 +192,10 @@ export function present(room, change, dir, driver, map, { requestKart, greet }) 
   }
   const dialog = room.closest('dialog')
   const side = dir === 'prev' ? -1 : 1
-  const multiple = !change || change === 'random' || change === 'slot'
+  const multiple = !change || change === 'random'
   const selected = room.querySelector('.' + change)
   for (const [i, group] of room.querySelectorAll('.group').entries()) {
-    if ((!multiple && group !== selected) || (change === 'slot' && i === 2)) continue
+    if (!multiple && group !== selected) continue
     const image = group.querySelector('.miniature i')
     const artworkSide = i === 1 ? -1 : 1
     const x = side * artworkSide
