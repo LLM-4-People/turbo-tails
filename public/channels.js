@@ -52,6 +52,7 @@ export function riderLine(track, p) {
     }
   }
   if (p.route === glacier) q.ski = skiDepth(fork, p.d)
+  else if (fork.kind) q.wing = airborne(fork, p.d)
   q.lift=elevation(fork, p.d, p)
   return q
 }
@@ -74,6 +75,10 @@ export function pivot(p, line, k = recoveryPan(p)) {
   return (line?.center ?? 0) - shift + p.x * (line?.scale ?? 1) * k * follow
 }
 
+// Move toward the axle in portrait and narrow split seats. The usual
+// lateral tracking and camera arm return together by a 4:3 viewport.
+export const narrowView = width => width < 960 ? smooth((960 - width) / 144) : 0
+
 // Keep the entire rear axle and shoulders in portrait, even when steering
 // along a guardrail. Ease both the pivot and the bounds away on a fall.
 export function cameraCenter(p, line, exhibit, replay, lens, viewport, rear = replay?.rear, shift = 0) {
@@ -84,7 +89,7 @@ export function cameraCenter(p, line, exhibit, replay, lens, viewport, rear = re
   if (!rear) return center
   const ski = replay ? 0 : line?.ski ?? 0
   const margin = Math.max(.05, (rear - 1.8 - ski * .8) * viewport / (2 * lens) - 2.24 - ski * .87)
-  return clamp(center, anchor - margin, anchor + margin)
+  return clamp(replay ? center : mix(center, anchor, narrowView(viewport)), anchor - margin, anchor + margin)
 }
 
 const steady = { pace: .62, zoom: 0, pan: 0, roll: 0 }

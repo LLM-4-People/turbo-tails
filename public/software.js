@@ -317,7 +317,7 @@ function softwareScene(buffer, c, w, p, viewport, horizon, world, art, t, air, c
         } else if (mat === -4 || mat === -8 || mat === -9 || mat === -60 || mat === -66 || mat === -17) {
           const x = (u / z) * 2 - 1,
             y = (v / z) * 2 - 1
-          const r2 = x * x + y * y
+          const r2 = mat === -8 && y < -1 ? 1 - (u / z) ** 2 : x * x + y * y
           if (r2 > 1) continue
           if (mat === -8 || mat === -66) f *= 0.08 + 0.79 * r2 * r2 * r2
           else f *= mat === -9 ? (1 - Math.sqrt(r2)) ** 2 : 1 - r2

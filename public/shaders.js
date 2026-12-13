@@ -558,6 +558,14 @@ ${type & surface ? `    if(m==-7||m==-2){
     }` : ''}
   }` : ''}
 
+${type & layers ? `  if(m==-8&&uv.y<0.){
+    float d=sq(uv.x);
+    float rim=1.-smoothstep(.014,.065,d);
+    float glow=smoothstep(.69,.99,abs(dot(normalize(normal),vec3(-.61,.77,-.18))));
+    c.rgb=mix(vec3(.04,.31,.76),c.rgb,rim);
+    c.rgb+=vec3(.62,.35,.14)*glow*(1.-smoothstep(.06,.16,d));
+    c.a*=.041+.61*rim+(.36+.26*glow)*(1.-smoothstep(.06,.26,d));
+  }else` : ''}
 ${type & basic ? `  ${match}(m==-4${type & layers ? ' || m==-9 || m==-8' : ''}){
     vec2 v=uv*2.-1.;
     float r=dot(v,v);

@@ -23,11 +23,12 @@ import { mix, smooth, sides, tau } from './math.js'
 import { atmosphereField, weatherScene, flash } from './atmosphere.js'
 import { frontAt, amount, weatherTypes, sunlight, rain, frost } from './weather.js'
 import { festival, reactions, gate } from './festival.js'
+import { gantry } from './gantry.js'
 import { landmarks } from './wildways.js'
 import { landscape, rooted, footprint, terrace } from './landscape.js'
 import { renderRuns } from './monuments.js'
 import {
-  environment, guardRail, archFloor, gateAt, gateSpacing, standLength, outerShore,
+  environment, guardRail, gateAt, gateSpacing, standLength, outerShore,
   shorelinePoint, projectedStrip,
   visibleSites,
   visibleObjects,
@@ -78,13 +79,12 @@ export function cells(img, x, y, n) {
     sheet(x + (i % 3) * s + 4, y + Math.floor(i / 3) * s + 4, s - 8, s - 8)
   )
 }
-export function pack({ document, grid, arches, life, garden, pickup, hint, flag }) {
+export function pack({ document, grid, life, garden, pickup, hint, flag }) {
   const map = document.createElement('canvas')
   map.width = map.height = size
   const c = map.getContext('2d', { willReadFrequently: true })
   c.drawImage(grid, 0, 0)
   c.drawImage(life, 0, 960)
-  c.drawImage(arches, 0, 1660)
   const icons = {}
   const kinds = ['box', 'star', 'cone', 'moving', 'rock', 'gum', 'geyser', null, 'hint']
   kinds.forEach((type, i) => {
@@ -119,7 +119,6 @@ export function pack({ document, grid, arches, life, garden, pickup, hint, flag 
     )
     return sheet(x, y, 174, 174)
   })
-  const gate = [0, 126, 245].map((y, i) => sheet(2, 1660 + y + 1, 1040, [120, 114, 101][i]))
   return {
     map,
     pennant: sheet(1542, 1802, 196, 220),
@@ -128,7 +127,6 @@ export function pack({ document, grid, arches, life, garden, pickup, hint, flag 
         y = Math.floor(i / 3) / 3
       return [x + 0.004, y + 0.005, x + 0.329, y + 0.325]
     }),
-    gate,
     icons,
     foliage,
     life: cells(life, 0, 960, 9),
@@ -1143,7 +1141,7 @@ function roadway({ quad, corners }, world, track, z, tick, material) {
 }
 
 function scenery(
-  { quad, billboard, atlas, distance },
+  { quad, billboard, atlas, distance, vectors },
   world,
   w,
   p,
@@ -1267,37 +1265,7 @@ function scenery(
     const f = frame(z)
     if (f.z < (orbit ? -17 : 2) || !distance(z - p.d) || reserved(track,z,4)) continue
     const gate = gateAt(track, z)
-    if (gate) {
-      for (const side of sides) {
-        const post = (a, b, h, k, color, d = 0) =>
-          quad(
-            at(z + d, side * a, h),
-            at(z + d, side * b, h),
-            at(z + d, side * b, k),
-            at(z + d, side * a, k),
-            color
-          )
-        post(9, 10.32, 0, 8.35, support)
-        post(9.18, 10.1, 0, 7.95, accent, -0.05)
-        post(9.38, 9.9, 0, 7.95, white, -0.07)
-        quad(
-          at(z, side * 9, 0.1),
-          at(z + 1.3, side * 9, 0.1),
-          at(z + 1.3, side * 9, 8.35),
-          at(z, side * 9, 8.35),
-          night ? 0x665ff1 : 0x929ccd
-        )
-      }
-      quad(
-        at(z, -11, 11.51),
-        at(z, 11, 11.51),
-        at(z, 11, archFloor),
-        at(z, -11, archFloor),
-        white,
-        -2,
-        atlas.gate[terrainKind[id]]
-      )
-    }
+    if (gate) gantry(quad, at, w, z, t, f.z, world.compact, vectors)
     if (z % 33 === 0 && sector > 51 && sector < gateSpacing - 18 && Math.abs(curve(track, z)) > 0.51) {
       const dir = Math.sign(curve(track, z))
       billboard(at(z, -10.71 * dir, 1.76), dir * 2.96, 3.13, atlas.icons.hint)
