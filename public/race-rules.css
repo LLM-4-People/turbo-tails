@@ -1,0 +1,131 @@
+.course-actions {
+  display: flex;
+  width: 100%;
+  gap: 0.28em;
+}
+.course-actions .soft {
+  padding-inline: 0.22em;
+  flex: auto;
+  width: auto;
+  gap: 0.3em;
+}
+@media (max-width: 1040px) {
+  .course-actions .icon { display: none; }
+}
+
+#modal[data-screen='race-rules'][open] {
+  --gap: clamp(8px, 1.7vmin, 28px);
+  --pad: clamp(12px, 2.4vmin, 46px);
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  width: min(95vw, 44em);
+  max-height: 96dvh;
+  font-size: clamp(14px, 2.18vmin, 38px);
+  overflow: hidden;
+}
+[data-screen='race-rules'] h2 {
+  font-size: clamp(19px, min(5.66vw, 4.2vmin), 70px);
+}
+[data-screen='race-rules'] > p {
+  margin-bottom: var(--gap);
+  color: #d9edff;
+  font-size: max(13px, 0.92em);
+}
+.race-tuning {
+  overflow-x: hidden;
+  padding: 5px;
+  margin-inline: -5px;
+  scroll-padding: 0.46em;
+}
+.race-tuning .carousel {
+  height: auto;
+  container-type: normal;
+  gap: 0.52em;
+  padding-block: 0.16em;
+  border-bottom: 1px solid #a4d9ff36;
+}
+.race-tuning .step {
+  width: max(34px, 2.35em);
+  height: max(34px, 2.35em);
+  border-radius: 50%;
+  color: var(--ice);
+  background: #1a4271;
+}
+.race-tuning .browse {
+  height: auto;
+  padding: 0.16em 0.45em;
+  border-radius: 0.6em;
+  gap: 0.65em;
+  min-height: 2.45em;
+  justify-content: space-between;
+}
+.race-tuning .browse small {
+  display: block;
+  margin-top: 0.11em;
+  color: #d4e6ff;
+  font-size: max(12px, 0.83em);
+  font-weight: 500;
+}
+.race-tuning strong {
+  flex-shrink: 0;
+  color: var(--ice);
+}
+.race-tuning .changed strong,
+.race-summary .changed dd {
+  color: var(--sun);
+}
+.race-tuning .carousel:has(.pad),
+.race-tuning .carousel:focus-within {
+  background: #184778;
+}
+[data-screen='race-rules'] footer button {
+  font-size: max(14px, 1em);
+  min-height: max(38px, 2.7em);
+  padding-block: 0.48em;
+}
+[data-screen='race-rules'] footer .action {
+  font-size: max(15px, 1.12em);
+}
+@media (max-width: 480px) {
+  .race-tuning .carousel {
+    gap: 0.22em;
+  }
+  .race-tuning .browse {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0.18em;
+    padding-inline: 0.25em;
+  }
+  .race-tuning .browse span {
+    display: contents;
+  }
+  .race-tuning .browse small {
+    grid-area: 2 / 1 / 3 / -1;
+    margin: 0;
+  }
+}
+@media (hover: hover) {
+  .race-tuning button:enabled:hover { background: #21578f; }
+}
+
+.race-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 1em;
+  margin: 0.4em 0 0;
+  font-size: clamp(12px, 2vmin, 17px);
+}
+.race-summary > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-block: 0.44em;
+  column-gap: 0.5em;
+  border-bottom: 1px solid #a4d9ff36;
+}
+.race-summary dd {
+  margin: 0;
+  color: var(--ice);
+  font-weight: 800;
+}

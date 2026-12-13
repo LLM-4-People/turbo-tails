@@ -1,0 +1,52 @@
+import { bendPull, clamp, curve, hz, turnRate } from './track.js'
+import { pathCurve } from './branches.js'
+import { inTransit } from './altitude.js'
+
+const bonusDelay = 2 * hz
+
+function bend(track, p) {
+  return pathCurve(track, p.d, p.route, curve(track, p.d))
+}
+
+// Give the driver room to hold a line and choose either road at a split.
+// Anticipate the sideways motion still to come after releasing the stick.
+function correction(track, p, corners) {
+  const coast = p.jump || p.terrain === 2 || p.frost ? 0.38 : 0.24
+  const line = p.x + p.lateral * coast
+  const edge = Math.max(0, Math.abs(line) - (corners ? 0.28 : 0.54))
+  const turn = corners ? bendPull(bend(track, p), p.v) / turnRate(p.car, p.slide) : 0
+  return clamp(turn - Math.sign(line) * edge * 2.8, -1, 1)
+}
+
+// Own only local button history. Feed the same bounded controls to local
+// simulation, prediction and the server, without touching a racer or track.
+export function createAssist() {
+  let previousConnection, disconnected = false, manualDrift = false, nextBonus = 0
+  return (world, p, input, options, connection, active) => {
+    // A spare can replace a pad in the same poll. Wait for the driver to
+    // take control again, including on the keyboard or touch screen.
+    if (previousConnection && previousConnection !== connection) disconnected = true
+    previousConnection = connection
+    if (!active || !options || world.lesson || world.done || p.bot || p.finish) return
+    if (input.gas || input.brake || input.steer || input.drift || input.use) disconnected = false
+    if (disconnected || world.tick < 0 || p.rescue || p.stun) return
+
+    if (options.autoGas) input.gas = input.brake ? 0 : input.gas || 1
+    // A manual release must cash in a charged drift even mid-corner.
+    if (input.drift) manualDrift = true
+    else if (!input.steer) manualDrift = false
+    if (input.brake) return
+    if (input.steer) {
+      if (options.autoDrift && !manualDrift && Math.abs(input.steer) > 0.45 &&
+          p.v > 28 && !p.jump && !inTransit(p.route) && input.steer * bend(world.track, p) > 0.12)
+        input.drift = true
+    } else if (options.steeringAssist && p.v > 0) {
+      input.steer = correction(world.track, p, options.steeringAssist === 2)
+    }
+    // A reserve has its own pickup clock. Also leave time after a press
+    // so an older online snapshot cannot spend the next item immediately.
+    if (options.autoUse && p.item && p.v > 0 && !p.jump &&
+        world.tick >= Math.max(p.activeSince + bonusDelay, nextBonus)) input.use = true
+    if (input.use) nextBonus = world.tick + bonusDelay
+  }
+}

@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no"
+    />
+    <meta name="theme-color" content="#081935" />
+    <title>{{nameGame}}</title>
+    <link rel="preload" href="art/kanit.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="art/splash.avif" as="image" />
+    <link rel="icon" href="art/mark.svg" type="image/svg+xml" sizes="any" />
+    <link rel="apple-touch-icon" href="art/apple-touch-icon.png" sizes="180x180" />
+    <link rel="canonical" href="./" />
+    <meta name="description" content="{{homePageDescription}}" />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="fr_CA" />
+    <meta property="og:url" content="./" />
+    <meta property="og:image" content="./art/social.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="{{homeSocialImageAlt}}" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="finish.css" />
+    <link rel="stylesheet" href="showroom.css" />
+    <link rel="stylesheet" href="persona.css" />
+    <link rel="stylesheet" href="map-preview.css" />
+    <link rel="stylesheet" href="start.css" />
+    <link rel="stylesheet" href="pairing.css" />
+    <link rel="stylesheet" href="playlist.css" />
+    <link rel="stylesheet" href="race-rules.css" />
+    <link rel="stylesheet" href="paddock.css" />
+    <link rel="stylesheet" href="console.css" />
+    <link rel="stylesheet" href="padcheck.css" />
+    <link rel="stylesheet" href="rename.css" />
+    <link rel="stylesheet" href="loading.css" />
+    <link rel="stylesheet" href="preferences.css" />
+    <link rel="stylesheet" href="bindings-ui.css" />
+  </head>
+  <body>
+    <main id="home">
+      <div id="scene" aria-hidden="true"></div>
+      <div class="start">
+        <h1><img src="art/logo.avif" width="1140" height="584" alt="{{nameGame}}" draggable="false" /></h1>
+        <nav aria-label="{{mainMenu}}">
+          <button class="bar main" data-go="quick">
+            <svg class="icon" aria-hidden="true"><use href="art/icons.svg#flag-checkered" /></svg>
+            <b>{{quickRace}}</b>
+            <svg class="icon" aria-hidden="true"><use href="art/icons.svg#caret-double-right" /></svg>
+          </button>
+          <button class="bar" data-go="multi">
+            <svg class="icon" aria-hidden="true"><use href="art/icons.svg#users" /></svg>
+            <b>{{multiplayer}}</b>
+            <svg class="icon" aria-hidden="true"><use href="art/icons.svg#caret-right" /></svg>
+          </button>
+          <button class="bar" data-go="garage">
+            <svg class="icon" aria-hidden="true"><use href="art/icons.svg#wrench" /></svg>
+            <b>{{garage}}</b>
+            <svg class="icon" aria-hidden="true"><use href="art/icons.svg#caret-right" /></svg>
+          </button>
+        </nav>
+      </div>
+      <div class="home-actions">
+        <button class="help" data-go="help">
+          <svg class="icon" aria-hidden="true"><use href="art/icons.svg#steering-wheel" /></svg>{{controls}}
+        </button>
+        <button class="tutorial" data-go="tutorial">
+          <svg class="icon" aria-hidden="true"><use href="art/icons.svg#play" /></svg>{{tutorial}}
+        </button>
+        <button data-go="test">
+          <svg class="icon" aria-hidden="true"><use href="art/icons.svg#game-controller" /></svg>
+          <span>{{homeTestController}}</span><span>{{testControllers}}</span>
+        </button>
+      </div>
+      <div id="padHints" aria-hidden="true">
+        <span data-pad="move">{{navigate}}</span>
+        <span data-pad="ok">{{confirm}}</span>
+      </div>
+      <button id="language" class="round" data-go="language" aria-haspopup="dialog" aria-label="{{language}}">
+        <svg class="icon" aria-hidden="true"><use href="art/icons.svg#globe" /></svg><span></span>
+      </button>
+    </main>
+    <button class="action" id="retry" hidden>{{retry}}</button>
+    <canvas id="race" hidden aria-label="{{track}}"></canvas>
+    <div id="tools">
+      <button class="round prompt" data-go="sound" aria-label="{{menuEnableSound}}">
+        <svg class="icon" aria-hidden="true"><use href="art/icons.svg#speaker-slash" /></svg>{{menuEnableSound}}
+      </button>
+      <button class="round" data-go="settings" aria-label="{{settings}}">
+        <svg class="icon" aria-hidden="true"><use href="art/icons.svg#gear-six" /></svg>
+      </button>
+      <button class="round" data-go="fullscreen" aria-label="{{fullscreen}}">
+        <svg class="icon" aria-hidden="true"><use href="art/icons.svg#arrows-out" /></svg>
+      </button>
+      <button class="round" data-go="camera" aria-label="{{switchCamera}}" hidden>
+        <svg class="icon" aria-hidden="true"><use href="art/icons.svg#camera-rotate" /></svg>
+      </button>
+      <button class="round" data-go="pause" aria-label="{{pause}}" hidden>
+        <svg class="icon" aria-hidden="true"><use href="art/icons.svg#pause" /></svg>
+      </button>
+    </div>
+    <button class="round" data-go="listen"></button>
+    <button data-go="skip" id="skip" hidden>
+      {{homeSkip}} <svg class="icon" aria-hidden="true"><use href="art/icons.svg#caret-double-right" /></svg>
+    </button>
+    <div id="touch" hidden></div>
+    <dialog id="modal" aria-labelledby="heading"></dialog>
+    <output id="notice" role="status" hidden></output>
+    <script type="module" src="main.js"></script>
+  </body>
+</html>

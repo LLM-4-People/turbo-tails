@@ -1,0 +1,931 @@
+import assert from 'node:assert/strict'
+import { orbitCanvasBrowser } from './orbit-canvas-browser.js'
+import { padBrowser } from './pad-browser.js'
+import { bindingBrowser } from './bindings-browser.js'
+import { preferencesBrowser } from './preferences-browser.js'
+import { frenchPage, observeSession } from './page-session.js'
+import { glyphs, observeGlyphs } from './glyphs.js'
+import { sessionBrowser } from './session-browser.js'
+import { loadingBrowser } from './loading-browser.js'
+import { selectionBrowser } from './selection-browser.js'
+import { raceRulesBrowser } from './race-rules-browser.js'
+import { shadowEdge } from '../public/lighting.js'
+import { countViews, measureFrames, uhdView } from '../scripts/frame-meter.js'
+import { browserSession } from '../scripts/browser-session.js'
+import { cars, circuits, hz, pilots } from '../public/track.js'
+import { bankThreshold } from './bank-threshold.js'
+import { checkStyles } from './styles-browser.js'
+
+const uhd = process.argv.includes('--4k')
+const { browser, server, url, close } = await browserSession()
+const errors = []
+let stylesChecked = false
+server.on('request', (req) => {
+  if (req.url.split('?')[0] === '/art/social.jpg') errors.push('Unexpected preview download')
+})
+async function page(mobile = false, canvasOnly=false) {
+  const p = await frenchPage(browser, {
+    isMobile: mobile,
+    hasTouch: mobile,
+    ...(uhd ? uhdView : {
+      viewport: mobile ? { width: 844, height: 390 } : { width: 960, height: 600 }
+    }),
+  })
+  p.on('pageerror', (err) => {
+    console.error(err)
+    errors.push(String(err))
+  })
+  p.on('response', (r) => {
+    if (r.status() >= 400) errors.push(r.url())
+  })
+  await observeSession(p)
+  if (!uhd) await p.addInitScript(observeGlyphs, glyphs)
+  await p.addInitScript((bankThreshold) => {
+    const connect = AudioNode.prototype.connect
+    window.levels = []
+    const start = AudioBufferSourceNode.prototype.start
+    window.bankHits = []
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      if (this.buffer?.duration > bankThreshold) bankHits.push([args[1], this.playbackRate.value])
+      return start.apply(this, args)
+    }
+    AudioNode.prototype.connect = function (...args) {
+      if (args[0] instanceof AudioDestinationNode) {
+        const analyser = this.context.createAnalyser()
+        connect.call(this, analyser)
+        const buffer = new Float32Array(analyser.fftSize)
+        setInterval(() => {
+          analyser.getFloatTimeDomainData(buffer)
+          levels.push(buffer.reduce((max, value) => Math.max(max, Math.abs(value)), 0))
+        }, 40)
+      }
+      return connect.apply(this, args)
+    }
+    window.devices = []
+    window.pad = (index) => ({
+      index,
+      connected: true,
+      id: 'DualSense (simulated)',
+      mapping: 'standard',
+      axes: [0, 0, 0, 0],
+      buttons: Array.from({ length: 17 }, () => ({ value: 0, pressed: false })),
+    })
+    navigator.getGamepads = () => window.devices
+  }, bankThreshold)
+  p.setDefaultTimeout(10000)
+  if (canvasOnly) await p.addInitScript(()=>{
+    const get=HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext=function(key,...args){
+      return key==='webgl2'?null:get.call(this,key,...args)
+    }
+  })
+  await p.goto(url)
+  await p.waitForFunction(() => !!window.game)
+  if (!stylesChecked) {
+    stylesChecked = true
+    await checkStyles(p)
+  }
+  return p
+}
+const go = (p, act) =>
+  p
+    .locator('[data-go="' + act + '"]:visible')
+    .first()
+    .click()
+// The race countdown follows simulation time. Software WebGL can take
+// several wall-clock seconds to render the first few frames on a CI runner.
+const launchWindow = { timeout: 25000 }
+const wait = (p, screen) => p.waitForFunction((s) => game().screen === s, screen,
+  ['room','race'].includes(screen) ? launchWindow : undefined)
+const snap = (p) => p.evaluate(() => game().world.players)
+async function setup(p) {
+  await go(p, 'quick')
+  const stage = await p.locator('.stage').boundingBox()
+  await p.locator('.stage').click({ position: { x: stage.width / 4, y: stage.height / 2 } })
+  await go(p, 'cycle-car-next')
+  assert.deepEqual(await p.locator('.picker b').allTextContents(), ['Roxy', 'Mirage'])
+  await go(p, 'cycle-car-prev')
+  for (const key of ['Right', 'Right', 'Left', 'Down', 'Right', 'Down', 'Right'])
+    await p.keyboard.press('Arrow' + key)
+  assert.deepEqual(await p.locator('.carousel b').allTextContents(), [
+    'Pixel',
+    'Mirage',
+    'Canyon Solaire',
+  ])
+  await go(p, 'pick-level-1')
+  await go(p, 'pick-laps-0')
+  await go(p, 'launch')
+  await wait(p, 'guide')
+  assert.equal(await p.evaluate(() => game().world), undefined)
+  await p.keyboard.press('Escape')
+  await wait(p, 'setup')
+  await go(p, 'launch')
+  await p.keyboard.press('Enter')
+  await wait(p,'race')
+}
+async function savedRacers() {
+  const p = await page()
+  const name = p.locator('#name')
+  const selected = async () => [
+    await name.inputValue(),
+    ...(await p.locator('.picker b').allTextContents()),
+  ]
+  const reopen = async () => {
+    await p.reload()
+    await p.waitForFunction(() => !!window.game)
+    await go(p, 'multi')
+    await go(p, 'split')
+  }
+
+  // A typed name can match the original driver. It must survive a driver change after reload.
+  await go(p, 'garage')
+  await name.fill('')
+  await name.fill(pilots[0])
+  await reopen()
+  await go(p, 'cycle-skin-next')
+  await go(p, 'cycle-car-prev')
+  const first = [pilots[0], pilots[1], cars.at(-1)]
+  assert.deepEqual(await selected(), first)
+
+  await go(p, 'slot-1')
+  await name.fill('Max')
+  await name.fill('')
+  await go(p, 'random')
+  const [automatic, pilot, kart] = await selected()
+  assert.equal(automatic, pilot)
+  assert.notEqual(pilot, pilots[1])
+  assert.notEqual(kart, cars[1])
+  const second = ['Zoé 42', pilot, kart]
+  await name.fill(second[0])
+  assert.equal(await p.locator('.laps .choice').count(), 5)
+  await go(p, 'pick-laps-3')
+  assert.equal(await p.locator('.laps .picked').getAttribute('aria-label'), '4 tours')
+  await go(p, 'pick-laps-4')
+  await go(p, 'back')
+  await reopen()
+  assert.equal(await p.locator('.laps .picked').getAttribute('aria-label'), '5 tours')
+  assert.deepEqual(await selected(), first)
+  await go(p, 'slot-1')
+  assert.deepEqual(await selected(), second)
+  await go(p, 'launch')
+  await go(p, 'race')
+  await wait(p, 'race')
+  assert.equal(await p.evaluate(() => game().world.laps), 5)
+  const grid = (await snap(p))
+    .slice(0, 2)
+    .map(({ name, skin, car }) => [name, pilots[skin], cars[car]])
+  assert.deepEqual(grid, [first, second])
+  await p.close()
+  console.log('Both profiles survive reloads before launch and match the starting grid')
+}
+async function editCup(p) {
+  assert.ok(await p.locator('.course-tools .course-chart').isVisible())
+  await go(p, 'playlist')
+  assert.ok(await p.locator('.proposal .course-chart').isVisible())
+  // Use the same directional and confirm actions as a controller.
+  for (const key of ['Enter', 'Enter', 'ArrowDown', 'ArrowDown', 'ArrowRight', 'Enter'])
+    await p.keyboard.press(key)
+  assert.deepEqual(await p.locator('.stop-name span').allTextContents(), [
+    circuits[1],
+    circuits[0],
+    circuits[2],
+  ])
+  await go(p, 'playlist-edit-2')
+  await go(p, 'playlist-next')
+  await go(p, 'playlist-add')
+  await go(p, 'playlist-remove-0')
+  await go(p, 'playlist-save')
+  await go(p, 'playlist')
+  await go(p, 'playlist-add')
+  await p.keyboard.press('Escape')
+  await wait(p, 'setup')
+  await go(p, 'launch')
+  await wait(p, 'guide')
+  assert.deepEqual(await p.locator('.itinerary li').allTextContents(), [
+    '01' + circuits[0],
+    '02' + circuits[3],
+  ])
+  await go(p, 'back')
+  await go(p, 'playlist')
+  await go(p, 'playlist-single')
+}
+async function split() {
+  await savedRacers()
+  const p = await page(true)
+  await p.evaluate(() => {
+    devices.push(pad(0),null,{...pad(2),id:'Xbox Series'})
+    window.gasLabels=new Set()
+    const paint=CanvasRenderingContext2D.prototype.fillText
+    CanvasRenderingContext2D.prototype.fillText=function(text,...args){
+      if (String(text).startsWith('ACCÉLÉRER'))gasLabels.add(text)
+      return paint.call(this,text,...args)
+    }
+  })
+  await p.waitForFunction(() => game().controllers === 2)
+  await go(p, 'help')
+  await go(p, 'test')
+  assert.ok(await p.locator('[data-go="rumble-0"]').isDisabled())
+  await p.evaluate(() => {
+    window.pulses = []
+    devices[2].vibrationActuator = {
+      effects: ['dual-rumble'],
+      playEffect: async (type, values) => {
+        pulses.push([type, values])
+        return 'complete'
+      },
+    }
+  })
+  await go(p, 'rumble-1')
+  await p.evaluate(() => (devices[2].buttons[10].pressed = true))
+  await p.waitForFunction(() => pulses.length === 2)
+  assert.ok(
+    await p.evaluate(() => pulses.every(([t, v]) => t === 'dual-rumble' && v.strongMagnitude > 0))
+  )
+  await p.evaluate(() => {
+    devices[2].buttons[10].pressed = false
+    devices[0].buttons[7].value = 0.7
+    devices[2].buttons[5].pressed = true
+  })
+  await p.waitForFunction(() => document.querySelectorAll('.padcheck .active').length === 2)
+  assert.deepEqual(await p.locator('.padcheck .active').allTextContents(), ['Gaz', 'Dérapage'])
+  await p.evaluate(() => {
+    devices[0].buttons[7].value = 0
+    devices[2].buttons[5].pressed = false
+  })
+  await go(p, 'back')
+  await go(p, 'back')
+  await go(p, 'multi')
+  await go(p, 'split')
+  await go(p, 'slot-1')
+  await go(p, 'cycle-car-next')
+  await editCup(p)
+  await go(p, 'launch')
+  await wait(p, 'guide')
+  assert.equal(await p.locator('.itinerary').count(), 0)
+  assert.match(await p.innerText('.commands'), /Clavier J2/)
+  assert.doesNotMatch(await p.innerText('.commands'), /Tactile/)
+  await go(p, 'race')
+  await wait(p,'race')
+  await p.waitForFunction(() => !!document.querySelector('#world'))
+  assert.equal(
+    await p.evaluate(() => document.querySelector('#world').getContext('webgl2').getError()),
+    0
+  )
+  assert.ok((await p.evaluate(() => game().world.tick)) < -3 * hz)
+  const skipped = await p.evaluate(() => {
+    // Keep the rest of the field clear of these steering and braking checks.
+    for (const rival of game().world.players) if (rival.bot) rival.d += 100
+    devices[0].buttons[7].value = 1
+    return new Promise((resolve) => requestAnimationFrame(() => resolve(game().world.tick)))
+  })
+  assert.ok(skipped >= -3 * hz && skipped < 0, 'Throttle skips the flyover on the next frame')
+  await p.waitForFunction(()=>gasLabels.size===2)
+  const prompts=await p.evaluate(()=>[...gasLabels])
+  assert.match(prompts[0],/↑.*R2/)
+  assert.match(prompts[1],/W.*RT/)
+  await p.waitForFunction(() => game().world.tick >= 65, null, launchWindow)
+  const audio = await p.evaluate(() => ({
+    peak: Math.max(...levels),
+    voices: new Set(bankHits.map(([o]) => o)).size,
+  }))
+  assert.ok(audio.peak > 0.02 && audio.peak < 1 && audio.voices >= 6, JSON.stringify(audio))
+  const [a, b] = await snap(p)
+  assert.ok(a.v > 20 && b.v === 0)
+  assert.equal(await p.evaluate(() => pulses.length), 2, 'The idle second pad stays quiet')
+  assert.equal(b.car, 2)
+  await p.evaluate(() => {
+    devices[2].buttons[7].value = 1
+    devices[0].axes[0] = 0.75
+    devices[2].axes[0] = -0.82
+  })
+  await p.waitForFunction(() => game().world.players[1].v > 11)
+  const [c, d] = await snap(p)
+  assert.ok(c.steer > 0.55 && d.steer < -0.55 && c.x > a.x && d.x < b.x)
+  await p.evaluate(() => {
+    devices[0].buttons[6].pressed = true
+    devices[2].axes[0] = 0
+    devices[2].buttons[5].pressed = true
+    devices[2].buttons[2].pressed = true
+    game().world.players[1].item = 2
+  })
+  await p.waitForFunction(() => game().world.players[1].shield > 0)
+  const usedAt = await p.evaluate(() => game().world.tick)
+  await p.waitForFunction(tick => game().world.tick >= tick, usedAt + 12)
+  const [e, f] = await snap(p)
+  assert.ok(e.v < c.v && f.v > d.v && !e.shield && f.shield > 0)
+  await p.evaluate(() => (devices[0] = null))
+  await wait(p, 'pause')
+  const t = await p.evaluate(() => game().world.tick)
+  const output = await p.locator('.race-rate').innerText()
+  assert.match(output, /^\d+,\d i\/s · \d+ × \d+ · (?:WebGL|Canvas)$/)
+  await go(p, 'test')
+  await wait(p, 'test')
+  await go(p, 'back')
+  await wait(p, 'pause')
+  assert.equal(await p.locator('.race-rate').innerText(), output)
+  await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(await p.evaluate(() => game().world.tick), t)
+  await p.evaluate(() => devices.push(pad(3)))
+  await p.waitForFunction(() => game().controllers === 2)
+  await go(p, 'resume')
+  await p.waitForFunction(tick => game().world.tick >= tick, t + 20)
+  assert.ok((await snap(p))[1].v > f.v)
+  await p.evaluate(() => (devices[3].buttons[9].pressed = true))
+  await wait(p, 'pause')
+  await go(p, 'settings')
+  await go(p, 'set-sound')
+  const mutedAt = await p.evaluate(() => levels.length)
+  await p.waitForFunction(count => levels.length >= count + 3 && levels.slice(-3).every(value => value < 0.001), mutedAt)
+  console.log('Browser audio levels, sampled instruments and master mute passed', audio)
+  await go(p, 'back')
+  await go(p, 'quit')
+  await p.close()
+  console.log(
+    'Mobile split screen, separate controller axes, triggers, item, reconnect and pause passed'
+  )
+}
+async function solo() {
+  const p = await page()
+  await go(p, 'settings')
+  await go(p, 'set-music')
+  assert.equal(await p.evaluate(() => game().settings.music), false)
+  await go(p, 'back')
+  await setup(p)
+  await p.keyboard.down('ArrowUp')
+  await p.waitForFunction(() => game().world.players[0].v > 20, null, launchWindow)
+  const [a] = await snap(p)
+  assert.equal(a.skin, 1)
+  assert.equal(a.car, 1)
+  assert.deepEqual(
+    await p.evaluate(() => {
+      const w = game().world
+      return [w.track.id, w.level, w.laps]
+    }),
+    [1, 1, 1]
+  )
+  await p.waitForFunction(() => game().world.players[0].item > 0)
+  const [pickup] = await snap(p)
+  assert.ok(pickup.boxD >= 52 && pickup.boxD <= 68 && pickup.pickup > 0)
+  await p.keyboard.press('Enter')
+  await p.waitForFunction(() => game().world.players[0].item === 0)
+  await p.keyboard.down('ArrowLeft')
+  await p.waitForFunction(() => game().world.players[0].steer < -0.6)
+  await p.keyboard.up('ArrowLeft')
+  await p.keyboard.press('Escape')
+  await wait(p, 'pause')
+  await go(p, 'again')
+  await wait(p, 'guide')
+  await p.keyboard.press('Escape')
+  await wait(p, 'pause')
+  const frozen = await snap(p)
+  await go(p, 'settings')
+  await go(p, 'language')
+  await go(p, 'language-en')
+  await wait(p, 'settings')
+  await go(p, 'back')
+  await wait(p, 'pause')
+  assert.equal(await p.locator('#modal [data-go=resume]').textContent(), 'Resume')
+  assert.deepEqual(await snap(p), frozen, 'Switching languages must not advance or restart a paused race')
+  await go(p, 'resume')
+  await p.keyboard.up('ArrowUp')
+  await p.keyboard.down('w')
+  await p.waitForFunction(() => game().screen === 'replay', null, { timeout: 80000 })
+  await wait(p, 'results')
+  const finished = await snap(p)
+  assert.equal(await p.locator('#modal [data-go=again]').textContent(), 'Race again')
+  assert.ok(finished[0].finish > 0)
+  // Dispatch both button clicks in one task so a slow software renderer
+  // cannot let the short clip expire while Playwright waits for stability.
+  await p.evaluate(() => {
+    document.querySelector('[data-go="replay-0"]').click()
+    const skip = document.querySelector('#skip')
+    if (game().screen !== 'replay' || skip.hidden) throw Error('No replay control')
+    skip.click()
+  })
+  await wait(p, 'results')
+  assert.deepEqual(await snap(p), finished)
+  assert.equal(await p.locator('.standing').count(), 6)
+  assert.equal(await p.locator('.standing.mine').count(), 1)
+  // The event handler mounts the result, the next animation frame paints
+  // the character. A fast replay skip may return before that first paint.
+  await p.locator('.podium .champion.winner canvas[data-driver].shaded').waitFor({ state: 'visible' })
+  const seed = await p.evaluate(() => game().world.seed)
+  await go(p, 'again')
+  await wait(p, 'guide')
+  await go(p, 'back')
+  await wait(p, 'results')
+  await go(p, 'again')
+  await go(p, 'race')
+  assert.notEqual(await p.evaluate(() => game().world.seed), seed)
+  await p.close()
+  console.log(
+    'Keyboard, opening bubble use, setup, paused language change, solo finish and fresh rematch passed'
+  )
+}
+async function network() {
+  const host = await page(),
+    join = await page(true)
+  await go(join, 'language')
+  await go(join, 'language-es')
+  await wait(join, 'home')
+  await go(host, 'multi')
+  await go(host, 'host')
+  await host.fill('#name', 'Loup')
+  await go(host, 'pick-laps-0')
+  await go(host, 'browse-circuit')
+  await go(host, 'pick-circuit-5')
+  await go(host, 'pick-power-2')
+  await go(host, 'launch')
+  await wait(host, 'room')
+  const code = await host.innerText('.code')
+  await go(join, 'multi')
+  await join.fill('#code', code)
+  await go(join, 'join')
+  await join.fill('#name', 'Ours')
+  await go(join, 'browse-car')
+  await go(join, 'pick-car-7')
+  await go(join, 'browse-skin')
+  await go(join, 'pick-skin-6')
+  await go(join, 'launch')
+  await wait(join, 'room')
+  assert.match(await host.innerText('.commands'), /Manette/)
+  assert.match(await join.innerText('.commands'), /Táctil/)
+  await go(host, 'start')
+  await Promise.all([wait(host, 'race'), wait(join, 'race')])
+  assert.deepEqual(await host.evaluate(() => game().local), [0])
+  assert.deepEqual(await join.evaluate(() => game().local), [1])
+  assert.equal(
+    await host.evaluate(() => game().world.seed),
+    await join.evaluate(() => game().world.seed)
+  )
+  await host.keyboard.down('ArrowUp')
+  const box = await join.locator('[data-action=gas]').boundingBox()
+  await join.mouse.move(box.x + 8, box.y + 8)
+  await join.mouse.down()
+  await join.waitForFunction(() => game().world.tick > 80, null, { timeout: 16000 })
+  for (const p of [host, join]) {
+    const [a, b] = await snap(p)
+    assert.equal(a.name, 'Loup')
+    assert.equal(b.name, 'Ours')
+    assert.equal(b.car, 7)
+    assert.equal(b.skin, 6)
+    assert.deepEqual(await p.evaluate(() => [game().world.power, game().world.track.id]), [2, 5])
+    assert.ok(a.v > 12 && b.v > 12)
+  }
+  await Promise.all(
+    [host, join].map((p) =>
+      p.waitForFunction(() => game().screen === 'results', null, { timeout: 85000 })
+    )
+  )
+  const result = await snap(host)
+  assert.ok(result[0].finish > 0 && result[1].finish > 0)
+  assert.deepEqual(result, await snap(join))
+  await join.mouse.up()
+  await host.keyboard.up('ArrowUp')
+  await go(host, 'return')
+  await go(join, 'return')
+  await go(host, 'start')
+  await wait(join, 'race')
+  await host.close()
+  await join.waitForFunction(() => game().world.players[0].bot)
+  await join.close()
+  console.log(
+    'Two browser sessions completed one room race, identical results, rematch and bot takeover passed'
+  )
+}
+async function graphics() {
+  const p = await page()
+  const results = await p.evaluate(async () => {
+    const { render, loadScene } = game().graphics
+    await loadScene()
+    const { createGame, step } = await import('/game.js')
+    const overlay = document.querySelector('#race')
+    overlay.width = 760
+    overlay.height = 440
+    overlay.hidden = false
+    document.querySelector('#home').hidden = true
+    const readings = []
+    const colors = (pixels, row, from = 0, to = row) => {
+      const shades = new Set()
+      for (let y = 0; y < pixels.length / (4 * row); y += 8)
+        for (let x = from; x < to; x += 8) {
+          const i = 4 * (y * row + x)
+          shades.add(pixels[i] * 65536 + pixels[i + 1] * 256 + pixels[i + 2])
+        }
+      return shades.size
+    }
+    const { circuits } = await import('/track.js')
+    for (const circuit of circuits.keys()) {
+      const w = createGame(102 + circuit, { circuit, power: 2 }, [
+        { skin: circuit, car: circuit },
+        { skin: 6, car: 7 },
+      ])
+      w.tick = -420
+      render(w, [0], {}, false)
+      w.tick = 260
+      for (const [i, racer] of w.players.entries()) {
+        racer.d = w.track.zones[0].d + 20 + i * 3
+        racer.v = 83
+        Object.assign(racer, {
+          item: i + 7,
+          reserve: i + 1,
+          spare: 1,
+          boost: 32,
+          magnet: 40,
+          shield: 25,
+          trail: 64,
+          storm: 30,
+        })
+      }
+      render(w, [0, 1], {}, false)
+      const canvas = document.querySelector('#world')
+      const gl = canvas.getContext('webgl2')
+      const pixels = new Uint8Array(4 * canvas.width * canvas.height)
+      gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+      const half = canvas.width / 2
+      for (let slot = 0; slot < 2; slot++)
+        readings.push([gl.getError(), colors(pixels, canvas.width, slot * half, (slot + 1) * half)])
+    }
+    const air = createGame(486, { circuit: 3, power: 2 }, [{ skin: 7, car: 7 }])
+    const launch = air.track.rings[0]
+    Object.assign(air.players[0], {
+      v: 74,
+      x: launch.x,
+      d: launch.d + 28,
+      jump: 226,
+      air: 274,
+      glide: 0,
+      rings: 1,
+      magnet: 26,
+    })
+    air.tick = 417
+    render(air, [0], {}, false)
+    if (!document.querySelector('#world')) throw Error('Gliding lost WebGL')
+    // Compare steering at a fixed tick, then advance the same driver
+    // through the pickup animation without changing the steering.
+    const { scatter } = await import('/challenges.js')
+    const race = createGame(812, { circuit: 0 }, [{}])
+    const driver = race.players[0]
+    race.tick = 546
+    Object.assign(driver, { v: 48, d: race.nextBall, x: 0 })
+    scatter(race)
+    Object.assign(race.ball, { d: driver.d + 17, x: 0.28, y: 0.85 })
+    const gl = document.getElementById('world').getContext('webgl2')
+    const capture = (steer, tick) => {
+      race.tick = tick
+      Object.assign(driver, { steer, lateral: steer * 1.4 })
+      render(race, [0], {}, false)
+      const data = new Uint8Array(160 * 180 * 4)
+      gl.readPixels(
+        Math.floor(gl.canvas.width / 2) - 80,
+        Math.floor(gl.canvas.height * 0.12),
+        160,
+        180,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        data
+      )
+      return data
+    }
+    const different = (a, b) => a.reduce((n, x, i) => n + (Math.abs(x - b[i]) > 25), 0)
+    const yaw = different(capture(-1, 546), capture(1, 546))
+    Object.assign(driver, { pickup: 546, item: 5 })
+    const pickup = different(capture(0, 546), capture(0, 562))
+    if (gl.getError() || yaw < 1000 || pickup < 400)
+      throw new Error('Unavailable chassis or pickup animation: ' + yaw + ' ' + pickup)
+    // Match pose and seed between comparisons. Read the scene without the HUD.
+    const { sky, water, glacier, express, scenic, reformTick } = await import('/branches.js')
+    const { rain, sandstorm, frost, blizzard, fire, fog } = await import('/weather.js')
+    const { cameraRoll, replayAt, showLength } = await import('/replay.js')
+    const c = overlay.getContext('2d')
+    const split = [0, 1]
+    const draw = (w, { local = [0], reel, fallback = false } = {}) => {
+      render(w, local, {}, false, false, reel)
+      if (!c.getTransform().isIdentity) throw Error('Unbalanced drawing stack')
+      if (!fallback && (!gl.canvas.isConnected || gl.canvas.hidden || gl.isContextLost()))
+        throw Error('Unexpected WebGL fallback on circuit ' + w.track.id)
+      const { width, height } = fallback ? overlay : gl.canvas
+      const stacked = width < height
+      const sw = stacked ? width : width / local.length
+      const sh = stacked ? height / local.length : height
+      return local.map((_, i) => {
+        const x = stacked ? 0 : i * sw
+        const y = stacked ? i * sh : 0
+        const pixels = fallback
+          ? c.getImageData(x, y, sw, sh).data
+          : new Uint8Array(sw * sh * 4)
+        if (!fallback) {
+          gl.readPixels(x, height - y - sh, sw, sh, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+          if (gl.getError()) throw Error('WebGL readback failed on circuit ' + w.track.id)
+        }
+        if (colors(pixels, sw) < 50) throw Error('Empty seat ' + i + ' on circuit ' + w.track.id)
+        return pixels
+      })
+    }
+    const diverge = (w) => {
+      // At the crest both slopes vanish. Pitch alone cannot pass this check.
+      const { start, end } = w.track.forks[0]
+      for (const r of w.players.slice(0, 2))
+        Object.assign(r, { d: (start + end) / 2, v: 69, x: 0, route: r.id ? scenic : express })
+    }
+    const changed = (label, a, b, fraction) => {
+      const delta = different(a, b) / a.length
+      if (a.length !== b.length || delta < fraction)
+        throw Error(label + ' had insufficient visual change (' + delta + ')')
+    }
+    const brightness = (a) => a.reduce((n, v, i) => n + (i % 4 === 3 ? 0 : v), 0) / (a.length * 0.75)
+    const { items, itemVerbs, tournis } = await import('/track.js')
+    const { tossTicks, dizzyTicks } = await import('/fizz.js')
+    function bonuses(fallback) {
+      const w = createGame(61, { circuit: 0 }, [{}, {}])
+      w.tick = 342
+      const [a, b] = w.players
+      Object.assign(a, { d: 62, v: 51, x: -.16 })
+      Object.assign(b, { d: 76, v: 51, x: .18 })
+      const single = () => draw(w, { fallback })[0]
+      const quiet = single()
+      Object.assign(a, { target: 2, lob: tossTicks / 2 })
+      changed('Flying bottle', quiet, single(), .00008)
+      const text = c.fillText
+      const labels = [new Set(), new Set()]
+      c.fillText = function (str, x, y, ...rest) {
+        const pixel = this.getTransform().transformPoint({ x, y })
+        const seat = overlay.width < overlay.height ? pixel.y >= overlay.height / 2 : pixel.x >= overlay.width / 2
+        labels[+seat].add(String(str))
+        text.call(this, str, x, y, ...rest)
+      }
+      const both = () => {
+        for (const s of labels) s.clear()
+        return draw(w, { local: split, fallback })
+      }
+      const expect = (n, ...required) => {
+        for (const str of required)
+          if (!labels[n].has(str)) throw Error('Missing bonus label for seat ' + n + ' (' + str + ')')
+      }
+      try {
+        Object.assign(a, { item: 2, reserve: tournis, spare: 3, pickup: 332, activeSince: 310 })
+        Object.assign(b, { item: 1, activeSince: 335, pickup: 335 })
+        both()
+        expect(0, items[2], itemVerbs[2], 'ENTRÉE / F', '2', '3', items[3], 'EN RÉSERVE')
+        expect(1, 'ESPACE', itemVerbs[1], 'Tournis en vue !')
+        if (labels[0].has('Tournis en vue !') || labels[1].has('EN RÉSERVE'))
+          throw Error('Crossed bonus notifications in split screen')
+        Object.assign(a, { item: tournis, reserve: 3, spare: 0, activeSince: 339 })
+        both()
+        expect(0, items[tournis], 'Patiente…')
+        if (labels[0].has(itemVerbs[tournis])) throw Error('Prompt during a throw')
+        Object.assign(a, { target: 0, lob: 0 })
+        const [, before] = both()
+        expect(0, items[tournis], itemVerbs[tournis])
+        expect(1, 'BONUS')
+        if (labels[0].has('EN RÉSERVE') || labels[1].has('Tournis en vue !'))
+          throw Error('Stale pickup or incoming bottle message')
+        if (fallback) {
+          b.dizzy = dizzyTicks(b) - .01
+          const [, start] = both()
+          if (different(before, start) > .03 * start.length)
+            throw Error('Infinitesimal sway switched the Canvas renderer')
+        }
+        b.dizzy = dizzyTicks(b) - 24
+        const [, after] = both()
+        changed('Tournis impact', before, after, .015)
+        b.dizzy = 0
+        Object.assign(a, { activeSince: 332, item: 6 })
+        both()
+        expect(0, 'DOUBLE BONUS')
+        Object.assign(a, { fx: 'reserve', stamp: a.pickup })
+        both()
+        expect(0, 'EN RÉSERVE', items[a.reserve])
+        if (labels[0].has('DOUBLE BONUS')) throw Error('Promoting an item counted as a second pickup')
+      } finally {
+        delete c.fillText
+      }
+    }
+    // Small fixed targets stay below the renderer's adaptive resolution floor.
+    for (const circuit of circuits.keys()) {
+      overlay.width = circuit < 3 ? 480 : 264
+      overlay.height = circuit < 3 ? 264 : 480
+      const w = createGame(13421 + circuit, { circuit, power: 2, laps: 3 }, [{}, {}])
+      const { weather, tunnels } = w.track
+      w.tick = 541
+      const [a, b] = w.players
+      const front = weather[0]
+      front.type = [rain, sandstorm, frost, blizzard, fire, fog][circuit] ?? front.type
+      w.track.tunnels = []
+      Object.assign(a, { d: (front.start + front.end) / 2, v: 69, x: 0 })
+      const [storm] = draw(w)
+      w.track.weather = []
+      changed('Weather ' + front.type, storm, draw(w)[0], 0.06)
+      diverge(w)
+      const [upper, lower] = draw(w, { local: split })
+      changed('Split routes on ' + circuits[circuit], upper, lower, 0.08)
+      if (circuit === 0) {
+        b.d = -12
+        const [normal] = draw(w)
+        a.rescue = reformTick + 7
+        const [falling] = draw(w)
+        a.rescue = Math.floor(reformTick / 2)
+        const [reforming] = draw(w)
+        changed('Falling kart', normal, falling, 0.004)
+        changed('Rebuilding kart', normal, reforming, 0.004)
+        changed('Recovery phases', falling, reforming, 0.004)
+        a.rescue = 0
+      }
+      const place = (p, kind, altitude, offset) => {
+        const f = w.track.voyages.find((leg) => leg.kind === kind)
+        if (!f) throw Error('Missing voyage on ' + circuits[circuit])
+        Object.assign(p, {d:offset ? f.start+offset : (f.start+f.end)/2,route:kind,altitude})
+      }
+      place(a,sky,2.3)
+      place(b,water,-1.1)
+      const [flight,dive] = draw(w, {local:split})
+      changed('Open air and submerged approaches in split screen',flight,dive,.35)
+      place(b,water,2.4)
+      const [,surfacing] = draw(w, {local:split})
+      changed('Vertical steering',dive,surfacing,.08)
+      place(a,glacier,0,78)
+      place(b,glacier,0)
+      const [ice,snow] = draw(w, {local:split})
+      changed('Glacier and flight',ice,flight,.25)
+      changed('Glacier and dive',snow,dive,.25)
+      a.altitude=b.altitude=0
+      w.track.tunnels = tunnels
+      if (!tunnels?.length) throw Error('Missing tunnel on ' + circuits[circuit])
+      const { start, end } = tunnels[0]
+      // Cross the portal in simulation. Afterglow follows the driver's clock.
+      Object.assign(a, { d: (start + end) / 2 - 10, route: 0 })
+      Object.assign(b, { d: end - 0.2, route: 0 })
+      for (let i = 0; i < 10; i++) step(w, [{ gas: 1 }, { gas: 1 }])
+      if (!b.dazzle || a.dazzle) throw Error('Exit exposure leaked between seats')
+      const [inside, outside] = draw(w, { local: split })
+      if (brightness(outside) - brightness(inside) < 18)
+        throw Error('Missing tunnel contrast on ' + circuits[circuit])
+      if (circuit === 0) {
+        b.dazzle = 0
+        const [, recovered] = draw(w, { local: split })
+        if (brightness(outside) - brightness(recovered) < 8)
+          throw Error('Missing tunnel exit bloom')
+      }
+    }
+    // Start the replay on the upper branch and finish it on the common road.
+    const last = createGame(541, { circuit: 0, laps: 1 }, [{}])
+    const tape = cameraRoll(last, [0])
+    last.tick = 310
+    Object.assign(last.players[0], { d: last.end - 92, v: 51, route: express, tether: false })
+    while (!last.done && last.tick < 510) {
+      step(last, [{ gas: 1 }])
+      tape.capture()
+    }
+    const [clip] = tape.cut()
+    if (!clip) throw Error('Missing finish clip')
+    const first = replayAt(last, clip, 0)
+    const photo = replayAt(last, clip, showLength)
+    const opening = draw(first.world, { reel: first })[0]
+    changed('Replay camera', opening, draw(first.world)[0], 0.05)
+    changed('Photo finish', opening, draw(photo.world, { reel: photo })[0], 0.08)
+    // A WebGL showroom frame has no HUD. It must erase every previous
+    // driver marker, panel and separator, then leave the overlay alone.
+    const { previewKart } = await import('/exhibit.js')
+    const preview = previewKart(null, driver, race, 0, overlay.width / overlay.height)
+    let cleared = 0
+    const clear = c.clearRect
+    c.clearRect = function (x, y, width, height) {
+      cleared += width * height
+      clear.call(this, x, y, width, height)
+    }
+    function showroom() {
+      cleared = 0
+      render(preview, [0], {}, false)
+      if (c.getImageData(0, 0, overlay.width, overlay.height).data.some(Boolean))
+        throw Error('Stale HUD on the showroom preview')
+    }
+    try {
+      render(race, [0], {}, false)
+      showroom()
+      if (!cleared || cleared >= overlay.width * overlay.height) throw Error('Expected a bounded HUD clear')
+      showroom()
+      if (cleared) throw Error('Repeated clear of an empty HUD')
+      bonuses(false)
+      showroom()
+      render(race, split, { hudScale: 125, mapScale: 140 }, false)
+      showroom()
+    } finally {
+      delete c.clearRect
+    }
+    // Simulate a driver rejecting a new target on resize. Both seats
+    // must be repainted immediately and retain a balanced drawing stack.
+    gl.checkFramebufferStatus = () => gl.FRAMEBUFFER_INCOMPLETE_ATTACHMENT
+    overlay.width = 836
+    overlay.height = 440
+    render(race, [0, 1], {}, false)
+    if (
+      document.querySelector('#world') ||
+      !c.getTransform().isIdentity ||
+      [42, 688].some((x) => c.getImageData(x, 4, 1, 1).data[3] !== 255)
+    )
+      throw Error('Lost split viewport after GPU failure')
+    const branches = createGame(14, { circuit: 0, laps: 1 }, [{}, {}])
+    branches.tick = 455
+    diverge(branches)
+    const [upper, lower] = draw(branches, { local: split, fallback: true })
+    changed('Canvas routes', upper, lower, 0.05)
+    bonuses(true)
+    draw(first.world, { reel: first, fallback: true })
+    render(air, [0], {}, false)
+    for (const circuit of circuits.keys()) {
+      const w = createGame(281, { circuit, power: 2 }, [{ skin: 7, car: 7 }])
+      for (const tick of [-331, 425]) {
+        w.tick = tick
+        w.players[0].d = 112
+        render(w, [0], {}, false)
+        if (c.getImageData(100, 100, 1, 1).data[3] !== 255) throw Error('Missing fallback image')
+      }
+    }
+    return readings
+  })
+  assert.ok(
+    results.length === 2 * circuits.length && results.every(([err, shades]) => !err && shades > 300),
+    JSON.stringify(results)
+  )
+  await p.close()
+  const fallback = await page(false,true)
+  await setup(fallback)
+  await fallback.waitForFunction(() => game().world.tick > -158)
+  assert.equal(
+    await fallback.evaluate(
+      () =>
+        !document.querySelector('#world') &&
+        document.querySelector('#race').getContext('2d').getImageData(100, 100, 1, 1).data[3] === 255
+    ),
+    true
+  )
+  await fallback.close()
+  console.log('Weather, routes, recovery, tunnels, replay, split views and Canvas fallback passed')
+}
+// Opt in on a hardware-accelerated machine. Count presented game views
+// rather than callbacks from an idle tab or a paused simulation.
+async function checkUHD() {
+  const p = await page()
+  const viewCount = await p.evaluateHandle(countViews)
+  const first = process.argv.indexOf('--4k') + 1
+  const choices =
+    process.argv.length > first ? process.argv.slice(first).map(Number) : [...circuits.keys()]
+  for (const circuit of choices)
+    for (const seats of [1, 2]) {
+      assert.ok(circuits[circuit])
+      if (seats === 2) await go(p, 'multi')
+      await go(p, seats === 2 ? 'split' : 'quick')
+      await go(p, 'pick-power-2')
+      await go(p, 'browse-circuit')
+      await go(p, 'pick-circuit-' + circuit)
+      await go(p, 'launch')
+      await go(p, 'race')
+      await wait(p,'race')
+      await p.keyboard.down('ArrowUp')
+      if (seats === 2) await p.keyboard.down('w')
+      await p.waitForFunction(() => game().world.tick >= 60)
+      const stats = await p.evaluate(measureFrames, { seats, ms: 6500, viewCount })
+      console.log(circuits[circuit], seats, 'seats at 3840x2160', stats)
+      assert.equal(stats.shadowViews[shadowEdge], stats.frames * seats, 'Compact shading at UHD')
+      assert.ok(stats.fps >= 59, 'Below the 60 Hz target')
+      await p.keyboard.up('ArrowUp')
+      if (seats === 2) await p.keyboard.up('w')
+      await p.keyboard.press('Escape')
+      await go(p, 'quit')
+    }
+  await p.close()
+}
+async function setupChecks() {
+  await sessionBrowser({ page, go })
+  await loadingBrowser({page,go,wait})
+  await selectionBrowser({page,go,wait})
+  await raceRulesBrowser({page,go,wait})
+}
+async function settingsChecks() {
+  const api = { page, go, wait }
+  await preferencesBrowser(api)
+  await bindingBrowser(api)
+}
+try {
+  if (uhd) await checkUHD()
+  else if (process.argv.includes('--setup')) await setupChecks()
+  else if (process.argv.includes('--pad')) await padBrowser({ page, go, wait })
+  else if (process.argv.includes('--preferences')) await settingsChecks()
+  else {
+    await graphics()
+    await orbitCanvasBrowser({ page })
+    if (!process.argv.includes('--graphics')) {
+      // Each scenario owns one software GPU. The multiplayer scenario runs both
+      // browsers together and verifies that the server and both clients agree.
+      await padBrowser({ page, go, wait })
+      await settingsChecks()
+      await setupChecks()
+      await split()
+      await solo()
+      await network()
+    }
+  }
+  assert.deepEqual(errors, [])
+} finally {
+  await close()
+}

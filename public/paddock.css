@@ -1,0 +1,1180 @@
+/* Paddock views share the race panoramas and driver portraits. */
+dialog:is([data-screen='multi'], [data-screen='rooms'], [data-screen='room']) {
+  --gap: clamp(10px, 2.3vmin, 22px);
+  --pad: clamp(12px, 3vmin, 30px);
+  width: min(930px, 95vw);
+  background:
+    radial-gradient(ellipse 80% 140% at 10% -25%, #087bb7bd, transparent),
+    radial-gradient(ellipse 105% 114% at 100% 100%, #123e7977, transparent), #081a3c;
+}
+dialog[data-screen='room'] {
+  width: min(1130px, 96vw);
+}
+.meet {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(335px, 1.12fr);
+  gap: var(--gap);
+}
+.pitTile {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 0.8em;
+  padding: 1em;
+  min-height: 6.2em;
+  border-radius: 19px;
+  border: 1px solid #bfe9ff80;
+  box-shadow: var(--rim);
+  background: var(--glass);
+  text-shadow: 0 2px 5px #071936;
+  font-size: clamp(13px, 2.2vmin, 18px);
+}
+.pitTile > span:first-of-type {
+  margin-right: auto;
+}
+.pitTile b,
+.emptyGrid b {
+  display: block;
+  font: var(--bold);
+  font-size: clamp(17px, 2.52vw, 29px);
+}
+.pitTile small {
+  display: block;
+  margin-top: 0.3em;
+  color: #d7efff;
+  font-weight: 650;
+  font-size: 0.92em;
+}
+.pitTile > .icon:first-child {
+  font-size: 1.8em;
+  color: var(--sun);
+}
+.pitTile > .icon:last-child,
+.rowPilot .pitIcon {
+  color: var(--ice);
+}
+.couch {
+  grid-row: span 3;
+  align-items: end;
+  padding: 1.4em;
+  background:
+    linear-gradient(transparent 48%, #0a2651cc 76%, #041537),
+    linear-gradient(112deg, #ffb80a, #ff5c26 47%, #fff 47.3% 49.3%, #3276ff 49.5%, #7b33e2);
+}
+.couch::after,
+.privateTile::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  opacity: 0.16;
+  background: repeating-conic-gradient(#fff 0 25%, transparent 0 50%) center/2.7em 2.7em;
+  mask-image: linear-gradient(140deg, #000, transparent 92%);
+}
+.couch i {
+  position: absolute;
+  z-index: -1;
+  width: 72%;
+  top: 5%;
+  aspect-ratio: 1;
+  filter: drop-shadow(0 7px 18px #08174470);
+  mask-image: linear-gradient(black 72%, transparent 95%);
+  animation: gridIntro 620ms var(--curve) backwards;
+}
+.couch i:first-child {
+  left: -13%;
+  rotate: -7deg;
+}
+.couch i + i {
+  right: -13%;
+  rotate: 8deg;
+  animation-delay: 105ms;
+}
+@keyframes gridIntro {
+  from {
+    translate: 0 12%;
+    opacity: 0;
+  }
+}
+.couch b {
+  text-transform: uppercase;
+  font-size: clamp(20px, 3vw, 34px);
+}
+.couch small {
+  color: var(--sun);
+}
+.publicTile,
+.publicRace,
+.emptyGrid,
+.ballot {
+  background:
+    linear-gradient(97deg, #071b44e8 5%, #05163750 80%),
+    var(--panorama) var(--focus, 50%) var(--view, 0%) / var(--sky-width, auto) 306%;
+}
+.publicRace,
+.emptyGrid {
+  --sky-width: max(100%, 27em);
+}
+.privateTile {
+  background: linear-gradient(132deg, #174580, #163772 73%, #081933);
+}
+.pitCode {
+  align-self: end;
+}
+.pitCode h3,
+.paddock h3 {
+  font: 850 clamp(12px, 2vmin, 16px) Outfit;
+  text-transform: uppercase;
+  color: var(--ice);
+  letter-spacing: 0.07em;
+}
+.pitCode > div,
+.pitActions,
+.pitRadio,
+.pitLink,
+.rowPilot {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+}
+.pitCode > div {
+  margin-top: 7px;
+}
+.pitCode .entry {
+  width: 0;
+  flex: 1;
+  height: 50px;
+  text-align: center;
+  padding: 0.38em 0.22em;
+  font-size: 21px;
+}
+.pitCode .action {
+  font-size: clamp(15px, 2.36vmin, 21px);
+  height: 50px;
+}
+.pitIcon,
+.keycap {
+  background: #193966;
+  border: var(--line);
+  min-width: 2.6em;
+  height: 2.6em;
+  border-radius: 12px;
+  flex-shrink: 0;
+}
+.pitIcon:is(:hover, [aria-expanded='true']),
+.keycap:hover,
+.pitTab[aria-pressed='true'],
+.pitView:is(:hover, [aria-pressed='true']) {
+  background: var(--ice);
+  color: var(--ink);
+}
+.pitIcon .icon {
+  width: 1.5em;
+  height: 1.5em;
+}
+#keys {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 6px;
+}
+#keys .keycap {
+  min-width: 0;
+}
+#keys :nth-last-child(-n + 2) {
+  grid-column: span 4;
+}
+#keys > :last-child {
+  color: var(--ink);
+  background: var(--gold);
+}
+.pitActions {
+  justify-content: space-between;
+}
+.pitActions .action {
+  font-size: clamp(16px, 2.3vmin, 21px);
+}
+.pitNote {
+  margin: 0.8em 0;
+  font-size: clamp(13px, 2vmin, 16px);
+}
+.emptyGrid {
+  min-height: 11em;
+  border-radius: 19px;
+  display: grid;
+  align-content: center;
+  padding: 1.5em;
+}
+.emptyGrid p {
+  margin-top: 0.36em;
+  max-width: 25em;
+  text-shadow: 0 1px 3px #031534;
+}
+.pitStack {
+  display: flex;
+  padding-left: 1em;
+}
+.pitStack .avatar {
+  margin-left: -1em;
+}
+.publicRace {
+  min-height: 5em;
+}
+.publicRace > span:first-of-type {
+  min-width: 0;
+  white-space: normal;
+}
+.gridCount i {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6em;
+  letter-spacing: 0.08em;
+  font-style: normal;
+  color: var(--sun);
+}
+.gridCount i span {
+  color: white;
+  font-size: 0.84em;
+  letter-spacing: normal;
+}
+.gridCount {
+  flex: none;
+  text-align: center;
+  background: var(--ink);
+  padding: 0.42em 0.6em;
+  border-radius: 9px;
+}
+
+.race-line.raceBanner {
+  gap: 12px;
+  min-height: clamp(66px, 13vh, 117px);
+  background: #0d3f76;
+}
+.raceBanner::before {
+  width: 85%;
+  background-size: max(100%, 23em) 306%;
+}
+.raceBanner b {
+  margin: 0.05em 0.54em 0.05em 0;
+  text-shadow: 0 2px 4px #010732;
+}
+.raceBanner div small {
+  display: block;
+  text-transform: uppercase;
+  font-size: 0.74em;
+  color: var(--sun);
+  font-weight: 850;
+  letter-spacing: 0.06em;
+}
+.ticket {
+  padding: 0.48em 0.8em;
+  background: #051530da;
+  border: 1px solid #b9dbff91;
+  border-radius: 13px;
+}
+.ticket .code {
+  color: var(--sun);
+}
+@media (min-width: 671px) {
+  .raceBanner::before {
+    background-size: 100% auto;
+    background-position: center calc(12% + var(--view, 0%) * 0.76);
+  }
+}
+.pitMosaic {
+  position: absolute;
+  display: flex;
+  z-index: -1;
+  inset: 0 -3% 0 7%;
+  transform: skewX(-13deg);
+  mask-image: linear-gradient(90deg, transparent, black 36%);
+}
+.pitMosaic i {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+  border-left: 3px solid #d9f9ffb8;
+}
+.pitMosaic i::before {
+  content: '';
+  position: absolute;
+  inset: 0 -24%;
+  transform: skewX(13deg);
+  background: var(--panorama) var(--focus, 50%) var(--view, 0%) / max(100%, 21em) 306%;
+}
+.paddock {
+  display: grid;
+  grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr);
+  gap: var(--gap);
+}
+.paddock section {
+  min-width: 0;
+}
+.pitRoster h3 {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  margin-bottom: 0.67em;
+  flex-wrap: wrap;
+}
+.pitView {
+  font: inherit;
+  color: inherit;
+  text-transform: inherit;
+  border: var(--line);
+  background: var(--glass);
+  border-radius: 10px;
+  padding: 0.27em 0.48em;
+}
+/* The segments represent real grid positions, including seats kept for a reconnect. */
+.pitCount {
+  --unit: calc(100% / var(--size));
+  --active: calc(var(--online) * var(--unit));
+  --held: calc((var(--online) + var(--reserved)) * var(--unit));
+  display: flex;
+  position: relative;
+  justify-content: space-between;
+  gap: 0.75em;
+  margin-left: auto;
+  padding-bottom: 0.62em;
+  font: 800 clamp(11px, 1.88vmin, 15px)/1.15 Outfit;
+  text-transform: none;
+  letter-spacing: normal;
+  color: #4ef4ff;
+  white-space: nowrap;
+}
+.pitCount::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 0.34em;
+  border-radius: 0.35em;
+  background: linear-gradient(
+    90deg,
+    currentColor var(--active),
+    var(--sun) var(--active) var(--held),
+    #9db8dd8a var(--held)
+  );
+  mask: linear-gradient(90deg, #000 calc(100% - 2px), transparent 0) 0 0 / var(--unit) 100%;
+}
+.pitCount .held {
+  color: var(--sun);
+}
+.pitCount span:last-child {
+  color: #d7e3f6;
+}
+.gridCount .pitCount {
+  margin-top: 0.24em;
+}
+.pitRoster h3 .pitCount {
+  flex: 1;
+  max-width: 15rem;
+  min-width: max-content;
+}
+.pitRoster > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  max-height: calc(42dvh - 4px);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.rowPilot {
+  background: #081832a8;
+  padding: 0.31em 0.59em;
+  border-radius: 13px;
+  border: 1px solid #77d3ff1a;
+  font-size: clamp(13px, 2vmin, 17px);
+}
+.rowPilot.self {
+  background: linear-gradient(111deg, #194b89, #173756);
+  border-color: #69d7ff9c;
+}
+.pitPair {
+  position: relative;
+  flex: none;
+}
+.pitPair i + i {
+  display: none;
+}
+.pitPair em,
+.raceBanner em {
+  font: 850 max(10px, 0.74em)/1.16 Outfit;
+  font-style: normal;
+  padding: 0.15em 0.48em;
+  border-radius: 0.6em;
+  color: var(--ink);
+  background: #4ef4ff;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.pitPair em {
+  position: absolute;
+  right: -0.39em;
+  bottom: -0.18em;
+  box-shadow: 0 1px 3px #051633ac;
+}
+.rowPilot.self .pitPair em,
+.raceBanner em[data-kind='self'],
+.raceBanner em[data-kind='waiting'] {
+  background: var(--sun);
+}
+.raceBanner em[data-kind='ai'] {
+  background: #d7e3f6;
+}
+.raceBanner div em:first-of-type {
+  margin-right: 0.36em;
+}
+.pitTotals .rowPilot[data-kind='ai'] small {
+  color: #d7e3f6;
+}
+.rowPilot .host,
+.pitTotals .rowPilot[data-kind='player'] small {
+  color: #4ef4ff;
+}
+.pitTotals .rowPilot[data-kind='waiting'] small,
+.pitTotals .rowPilot.self small {
+  color: var(--sun);
+}
+.pitTotals + .cup-points {
+  margin-top: 0.42em;
+  font-size: clamp(11px, 1.84vmin, 16px);
+}
+@media (min-width: 840px) and (min-height: 580px) {
+  .pitRoster:not(:has(.rowPilot:nth-child(4))) > div {
+    overflow: visible;
+  }
+  .pitRoster:not(:has(.rowPilot:nth-child(4))) .rowPilot {
+    min-height: clamp(55px, 10.8dvh, 104px);
+    background: linear-gradient(130deg, #153565 28%, #0d2345 63%);
+    box-shadow:
+      inset 0 1px #86b9f042,
+      0 5px 10px #00103722;
+  }
+  .pitRoster:not(:has(.rowPilot:nth-child(4))) .rowPilot.self {
+    background: linear-gradient(130deg, #2461a2 29%, #103764 66%);
+  }
+  .pitRoster:not(:has(.rowPilot:nth-child(4))) .pitPair {
+    width: min(8.3vw, 14dvh, 114px);
+    aspect-ratio: 1.52;
+    filter: drop-shadow(0 3px 6px #03214aa1);
+  }
+  .pitPair .avatar {
+    border: none;
+    background-color: transparent;
+  }
+  .pitRoster:not(:has(.rowPilot:nth-child(4))) .pitPair .avatar {
+    border-radius: 0;
+    width: 66%;
+    position: absolute;
+    left: -5%;
+    bottom: 0;
+  }
+  .pitRoster:not(:has(.rowPilot:nth-child(4))) .pitPair i + i {
+    display: block;
+    position: absolute;
+    width: 64%;
+    right: -4%;
+    bottom: -13%;
+    aspect-ratio: 1;
+    background: var(--fleet) var(--corner, left top) / 200% 200%;
+  }
+}
+.rowPilot > span {
+  margin-right: auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rowPilot b,
+.rowPilot small {
+  display: block;
+}
+.rowPilot small {
+  color: #bfddff;
+  font-weight: 680;
+}
+.rowPilot strong {
+  display: flex;
+  gap: 0.25em;
+  align-items: center;
+  font-size: 0.86em;
+  white-space: nowrap;
+}
+.rowPilot .pitIcon {
+  min-width: 2.1em;
+  height: 2.1em;
+  border-radius: 50%;
+  font-size: 0.86em;
+  background: transparent;
+  border-color: transparent;
+}
+.rowPilot .pitIcon:hover {
+  color: #ff98a8;
+  background: #803156;
+}
+.rowPilot .green {
+  color: #9dffd4;
+}
+.rowPilot .amber {
+  color: #ffd84f;
+}
+.pitRadio {
+  flex-wrap: wrap;
+  margin-top: 0.65em;
+}
+.pitRadio .pitIcon {
+  font-size: clamp(13px, 2vmin, 16px);
+  color: #ffe56c;
+}
+.pitRadio .pitIcon:nth-child(3) {
+  color: #ff965f;
+}
+.pitRadio .pitIcon:hover {
+  background: #3469ac;
+}
+#radio {
+  font-size: clamp(13px, 1.9vmin, 16px);
+  font-weight: 700;
+  color: #c8f5ff;
+  overflow-wrap: anywhere;
+}
+.paddock .pitTabs {
+  grid-template-columns: 1.44fr 1fr 1fr 1fr;
+}
+@media (max-width: 935px) {
+  .paddock .pitTab .icon {
+    display: none;
+  }
+}
+.pitTabs {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.raceBanner .pitLeader {
+  min-width: 0;
+  max-width: 48%;
+  margin-right: 0;
+  display: flex;
+  gap: 0.4em;
+  align-items: center;
+  border-radius: 1em;
+  padding: 0.45em 0.7em;
+  background: #081832c9;
+  color: var(--sun);
+  font-weight: 850;
+  overflow-wrap: anywhere;
+  font-size: clamp(13px, 2.1vmin, 17px);
+}
+.pitLeader span {
+  color: inherit;
+}
+.pitTotals {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  margin: 0.5em 0 0;
+  padding: 0;
+}
+.pitTotals small {
+  white-space: nowrap;
+}
+.pitTotals .rowPilot {
+  padding-block: 0.22em;
+  gap: 0.35em;
+  font-size: clamp(12px, 1.8vmin, 16px);
+}
+.pitTotals .rowPilot:first-child {
+  border-color: #ffc94299;
+  color: var(--sun);
+}
+.pitTotals .avatar {
+  width: 1.85em;
+}
+.pitTotals strong {
+  color: var(--sun);
+}
+@media (max-width: 420px), (max-height: 570px) {
+  .pitTotals .avatar {
+    display: none;
+  }
+}
+.pitTab {
+  height: 2.62em;
+  font-size: clamp(13px, 2.1vmin, 17px);
+  border: var(--line);
+  border-radius: 12px;
+  background: var(--glass);
+}
+.paddock .commands {
+  font-size: clamp(12px, 2.13vmin, 17px);
+}
+.paddock .commands :is(th, td) {
+  padding-block: 0.35em;
+}
+.ballots {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(4px, 0.8dvh, 8px);
+}
+.ballot {
+  position: relative;
+  border-radius: 3em;
+  overflow: hidden;
+  gap: 0.4em;
+  min-height: clamp(38px, 7.4dvh, 68px);
+  padding: 0.24em 0.64em 0.24em 0.35em;
+  border: 1px solid #94baf0;
+  text-shadow: 0 1px 4px #001542;
+  background-image: linear-gradient(97deg, #031536ac, #051838a8 60%, #06183854), var(--panorama);
+  font-size: clamp(12px, 1.83vmin, 16px);
+}
+.ballot[aria-pressed='true'] {
+  color: var(--sun);
+  border-color: var(--sun);
+  box-shadow: inset 0 0 0 1px var(--sun);
+}
+.ballot b {
+  flex: 1;
+  text-align: left;
+  white-space: normal;
+  line-height: 1.04;
+  text-wrap: balance;
+}
+.ballot small,
+.ballot .icon {
+  flex: none;
+  background: var(--ink);
+  padding: 0.21em;
+  width: 1.73em;
+  height: 1.73em;
+  border-radius: 50%;
+  font-size: 0.96em;
+}
+.ballot small {
+  order: -1;
+  display: grid;
+  place-items: center;
+}
+.ballot .icon {
+  width: 1.35em;
+  height: 1.35em;
+  background: var(--sun);
+  color: var(--ink);
+}
+.pitLink {
+  margin-top: 12px;
+}
+.pitLink .entry {
+  font-size: 14px;
+  text-transform: none;
+  letter-spacing: normal;
+}
+@media (max-width: 810px) {
+  .meet {
+    grid-template-columns: minmax(0, 1fr) minmax(302px, 1.16fr);
+  }
+  .couch {
+    padding: 1em;
+  }
+  .pitTile {
+    font-size: 13px;
+    gap: 0.56em;
+  }
+  .pitTile > .icon:first-child {
+    font-size: 1.47em;
+  }
+  .pitCode .action,
+  .pitActions :is(.soft, .action) {
+    font-size: 14px;
+    min-height: 39px;
+    padding-inline: 0.65em;
+  }
+  .ticket .code {
+    font-size: 22px;
+  }
+  .paddock .commands,
+  .pitTab {
+    font-size: 12px;
+  }
+  .pitRadio {
+    gap: 6px;
+  }
+  .pitRadio .pitIcon {
+    font-size: 12px;
+  }
+  .pitRadio .pitIcon .icon {
+    width: 1.3em;
+    height: 1.3em;
+  }
+  .ballots {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 670px) {
+  .paddock,
+  .meet {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .couch {
+    min-height: clamp(135px, 26dvh, 207px);
+    grid-row: auto;
+  }
+  .couch i {
+    width: min(66%, 224px);
+    top: -7%;
+  }
+  .couch i:first-child {
+    left: 0;
+  }
+  .couch i + i {
+    right: 0;
+  }
+  .meet .pitTile {
+    gap: 0.7em;
+  }
+  .pitTile b,
+  .emptyGrid b {
+    font-size: clamp(16px, 5.66vw, 23px);
+  }
+  .couch b {
+    font-size: 24px;
+  }
+  .pitStack,
+  .pitActions .icon {
+    display: none;
+  }
+  .pitActions {
+    gap: 6px;
+  }
+  .pitActions :is(.soft, .action) {
+    font-size: clamp(12px, 3.12vw, 14px);
+    padding-inline: 5px;
+  }
+  .pitTab {
+    font-size: 13px;
+  }
+  .pitRadio .pitIcon {
+    font-size: 14px;
+  }
+  .pitRadio .pitIcon .icon {
+    width: 1.4em;
+    height: 1.4em;
+  }
+  .pitRoster > div {
+    max-height: 20dvh;
+  }
+  .pitCode .action {
+    font-size: 14px;
+  }
+  .pitCode .entry {
+    font-size: 16px;
+    letter-spacing: 0.09em;
+  }
+  .raceBanner > div {
+    min-width: 0;
+  }
+  .raceBanner b {
+    font-size: 18px;
+  }
+  .raceBanner div span {
+    font-size: 12px;
+  }
+  .raceBanner .ticket {
+    padding: 0.35em 0.6em;
+  }
+  .paddock .commands :is(th, td) {
+    padding-block: 0.22em;
+    padding-inline: 0.16em;
+  }
+}
+@media (max-height: 570px) and (min-width: 671px) {
+  .paddock .commands {
+    font-size: 11px;
+  }
+  .paddock .commands :is(td, th) {
+    padding-block: 0.14em;
+  }
+  .race-line.raceBanner {
+    min-height: 50px;
+    padding-block: 5px;
+    font-size: 13px;
+  }
+  .raceBanner::before,
+  .pitMosaic {
+    mask-image: linear-gradient(90deg, transparent, #0003 48%, #000 76%);
+  }
+  .raceBanner div small {
+    display: inline;
+    margin-right: 10px;
+  }
+  .pitTab {
+    height: 2.24em;
+    font-size: 12px;
+  }
+  .pitActions :is(.soft, .action),
+  .pitCode .action {
+    font-size: 13px;
+    min-height: 34px;
+    padding: 0.5em;
+  }
+  .pitCode .entry,
+  .pitCode .action {
+    height: 40px;
+  }
+  .pitRoster > div {
+    max-height: 28dvh;
+  }
+  .pitTile {
+    min-height: 5em;
+  }
+  .couch i {
+    width: min(72%, 51dvh);
+    top: -2%;
+  }
+  .couch i:first-child {
+    left: -4%;
+  }
+  .couch i + i {
+    right: -4%;
+  }
+  .ballots {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .ballot {
+    min-height: 35px;
+  }
+  .pane-vote h3,
+  .pane-invite h3 {
+    display: none;
+  }
+  .paddock .pitNote {
+    font-size: 12px;
+    margin: 6px 0;
+  }
+}
+@media (max-width: 670px) {
+  .race-line.raceBanner {
+    min-height: clamp(58px, 9dvh, 78px);
+  }
+  .pitMosaic {
+    opacity: 0.62;
+  }
+  .pitRoster:has(.rowPilot:nth-child(4)) .rowPilot {
+    padding-block: 0.12em;
+  }
+  .ballot {
+    min-height: clamp(38px, 5.55dvh, 58px);
+  }
+  .pane-vote h3 {
+    display: none;
+  }
+  .paddock .pitNote {
+    margin: 6px 0;
+    font-size: 12px;
+  }
+}
+@media (max-height: 740px) and (max-width: 670px) {
+  dialog[data-screen='room'] {
+    --gap: 7px;
+    --pad: 8px;
+  }
+  .pitRoster h3 {
+    margin-bottom: 5px;
+  }
+  .pitRoster > div {
+    max-height: 15dvh;
+  }
+  .paddock .commands {
+    font-size: 11px;
+  }
+  .paddock .commands :is(th, td) {
+    padding-block: 0.11em;
+  }
+  .pitActions {
+    flex-wrap: nowrap;
+  }
+  .pitRadio {
+    margin-top: 5px;
+  }
+  .pitRadio .pitIcon {
+    font-size: 12px;
+  }
+  .ballot {
+    min-height: 32px;
+    padding-block: 0.1em;
+  }
+  .race-line.raceBanner {
+    padding-block: 4px;
+  }
+  .raceBanner .ticket {
+    padding-inline: 0.4em;
+  }
+  .raceBanner .ticket .code {
+    font-size: 17px;
+  }
+}
+@media (max-width: 670px) and (max-height: 620px) {
+  dialog[data-screen='room'] {
+    --gap: 4px;
+    --pad: 6px;
+  }
+  [data-screen='room'] header [data-go='back'] {
+    font-size: 13px;
+  }
+  .race-line.raceBanner {
+    min-height: 45px;
+    padding-block: 2px;
+  }
+  .raceBanner div small {
+    display: inline;
+    letter-spacing: 0;
+  }
+  .raceBanner b {
+    display: inline;
+    margin-left: 4px;
+    font-size: 15px;
+  }
+  .raceBanner div span {
+    display: block;
+  }
+  .rowPilot {
+    padding-block: 1px;
+  }
+  .pitRoster > div {
+    max-height: 71px;
+  }
+  .pitRoster h3 {
+    margin-bottom: 2px;
+  }
+  .pitTabs {
+    margin-bottom: 4px;
+  }
+  .pitTab {
+    height: 2.2em;
+  }
+  .pitActions :is(.soft, .action) {
+    min-height: 32px;
+  }
+}
+@media (min-width: 520px) and (max-width: 670px) and (max-height: 470px) {
+  .meet {
+    grid-template-columns: minmax(0, 1fr) minmax(267px, 1.24fr);
+  }
+  .meet .pitTile {
+    min-height: 5em;
+    padding: 0.8em;
+  }
+  .meet .couch {
+    grid-row: span 3;
+  }
+  .meet .couch i {
+    width: 69%;
+    top: 6%;
+  }
+  .meet .couch i:first-child {
+    left: -11%;
+  }
+  .meet .couch i + i {
+    right: -11%;
+  }
+  .meet .pitTile b {
+    font-size: 17px;
+  }
+  .meet .pitTile small {
+    white-space: normal;
+  }
+  .meet .pitTile .icon:last-child {
+    display: none;
+  }
+  .pitCode .entry,
+  .pitCode .action {
+    height: 39px;
+  }
+  .paddock {
+    grid-template-columns: minmax(0, 0.77fr) minmax(304px, 1.23fr);
+  }
+  .paddock .commands th .icon {
+    display: none;
+  }
+  .paddock .commands :is(th, td) {
+    padding-inline: 0.08em;
+  }
+  .ballots {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .ballot {
+    font-size: 11px;
+    gap: 0.22em;
+    padding-inline: 0.29em;
+  }
+  .pitRoster .avatar {
+    display: none;
+  }
+  .pitRoster .pitPair em {
+    position: static;
+  }
+  .pitRoster .rowPilot {
+    font-size: 12px;
+  }
+  .pitRadio {
+    gap: 3px;
+  }
+  .rowPilot {
+    gap: 4px;
+    padding-inline: 4px;
+  }
+}
+@media (min-width: 520px) and (max-height: 570px) {
+  .pitTotals {
+    gap: 3px;
+    margin-top: 0;
+  }
+  .pitTotals .rowPilot {
+    padding: 2px 4px;
+    gap: 4px;
+  }
+  .pitTotals .rowPilot span {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+  }
+  .pitTotals + .cup-points {
+    margin-top: 0.2em;
+    font-size: 10px;
+  }
+}
+@media (max-width: 670px) and (max-height: 740px) {
+  .pitTotals .rowPilot {
+    padding-block: 1px;
+  }
+  .pitTotals {
+    gap: 3px;
+  }
+}
+@media (min-width: 520px) and (max-height: 410px) {
+  body:not(.blocked) dialog[open][data-screen='room'] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 6px;
+    --pad: 7px;
+    --gap: 0px;
+  }
+  [data-screen='room'] header {
+    align-self: center;
+  }
+  [data-screen='room'] h2 {
+    font-size: 18px;
+  }
+  .paddock,
+  .pitActions {
+    grid-column: 1/-1;
+  }
+  .paddock {
+    gap: 8px;
+  }
+  .paddock .reserve {
+    margin-top: 0.23em;
+    font-size: 11px;
+  }
+}
+
+/* The roster tab makes every seat visible without a mouse or a scroll gesture. */
+.paddock.expanded {
+  grid-template-columns: minmax(0, 1fr);
+}
+.expanded .pitRoster > div {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  overflow: visible;
+  max-height: none;
+}
+.expanded .pitTabs {
+  margin-bottom: 0;
+}
+.expanded .pitRoster h3 .pitCount {
+  max-width: 28rem;
+}
+.expanded .pitRadio {
+  margin-top: 0.4em;
+}
+@media (max-width: 940px) {
+  .expanded .pitRoster > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 519px) {
+  .expanded .pitRoster > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+  }
+}
+@media (max-height: 640px) and (min-width: 520px) {
+  .expanded .pitRoster > div {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 3px;
+  }
+}
+@media (max-height: 570px),
+  (max-width: 839px) and (max-height: 640px),
+  (max-width: 519px) and (max-height: 780px) {
+  .expanded .rowPilot {
+    font-size: 12px;
+    padding: 1px 4px;
+    gap: 4px;
+  }
+  .expanded .rowPilot small:not([class]),
+  .expanded .pitPair .avatar {
+    display: none;
+  }
+  .expanded .pitPair em {
+    position: static;
+  }
+}
+@media (min-width: 520px) and (max-height: 345px) {
+  [data-screen='room'] h2 {
+    font-size: 15px;
+  }
+  [data-screen='room'] h2 .icon {
+    display: none;
+  }
+  .race-line.raceBanner {
+    min-height: 37px;
+  }
+  .expanded .pitRadio {
+    margin-top: 2px;
+  }
+  .pane-vote .pitNote {
+    font-size: 11px;
+    margin: 4px 0;
+  }
+}
+
+@media (max-width: 519px) and (max-height: 620px) {
+  .expanded .pitRoster > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .expanded .rowPilot {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: 0;
+  }
+  .expanded .rowPilot > span {
+    margin-right: 0;
+  }
+  .expanded .rowPilot > small {
+    grid-area: 2 / 1 / 3 / -1;
+    justify-self: end;
+  }
+  .expanded .rowPilot strong {
+    grid-area: 2 / 1 / 3 / 3;
+  }
+  .expanded .rowPilot:has(.keycap) {
+    grid-column: 1 / -1;
+    display: flex;
+  }
+}

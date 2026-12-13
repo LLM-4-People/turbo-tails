@@ -1,0 +1,199 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { glacier, sky, junction } from '../public/branches.js'
+import { cameraFor, chaseFrame, projector, rigs } from '../public/camera.js'
+import { environment, labelVisibility, objectVisibility, viewBounds, visibility } from '../public/environment.js'
+import { createGame } from '../public/game.js'
+import { createVehicle } from '../public/vehicle.js'
+import { drawActors, surroundings } from '../public/gpu.js'
+import { sight, visibleObjects } from '../public/track.js'
+
+const rear = Math.PI, side = rear / 2
+const orientation = yaw => ({ orbit: true, rear: 9, cos: Math.cos(yaw), sin: Math.sin(yaw) })
+
+test('turning the camera transfers sight between directions without drawing two full tracks', () => {
+  const d = -7.9
+  const neutral = viewBounds(d)
+  assert.equal(neutral.start, Math.floor((d - 12) / 3) * 3)
+  assert.equal(neutral.end, Math.ceil((d + sight) / 3) * 3)
+  const front = viewBounds(d, orientation(0))
+  const back = viewBounds(d, orientation(rear))
+  assert.equal(back.behind, sight)
+  assert.equal(back.ahead, front.behind)
+  for (let i = 0; i <= 90; i++) {
+    const yaw = rear * i / 90
+    const view = { ...viewBounds(d, orientation(yaw)), orbit: true }
+    assert.equal(view.start, viewBounds(d, orientation(-yaw)).start)
+    assert.equal(view.end, viewBounds(d, orientation(-yaw)).end)
+    assert.ok(view.end - view.start < sight * 1.4)
+    assert.ok(view.start <= d - view.behind && view.end >= d + view.ahead)
+    assert.equal(visibility(view.end - d, sight, view), 0)
+    assert.equal(visibility(view.start - d, sight, view), 0)
+    assert.equal(visibility(-9, sight, view), 1)
+    assert.equal(visibility(9, sight, view), 1)
+    if (i === 45) assert.ok(Math.min(view.ahead, view.behind) > sight / 2)
+  }
+})
+
+test('a rear look includes live rows behind the kart while forward planning and pickups stay unchanged', () => {
+  const w = createGame(299, { circuit: 1 }, [{}])
+  const [p] = w.players
+  Object.assign(p, { d: 120, boxD: 102, boxX: .4 })
+  w.track.objects = [{ type: 'cone', d: 84, x: .2 }, { type: 'box', d: 102, x: .4 }, { type: 'box', d: 193, x: .1 }]
+  w.track.rings = [{ type: 'ring', d: 96, x: .17 }]
+  w.traps = [{ type: 'gum', d: 78, x: .31 }]
+  w.event = -1
+  const view = { ...orientation(rear), ...viewBounds(p.d, orientation(rear)) }
+  const rows = world => {
+    const seen = []
+    visibleObjects(w, p, obj => seen.push(obj.d), sight, world)
+    return seen.sort((a, b) => a - b)
+  }
+  assert.deepEqual(rows(), [193])
+  assert.deepEqual(rows(view), [78, 84, 96])
+  assert.deepEqual(rows(), [193])
+  assert.equal(objectVisibility(w.track.rings[0], p, view), 1)
+  assert.equal(labelVisibility({ ...p, d: 102 }, p, 60, 1, 18), 1)
+  assert.equal(labelVisibility({ ...p, d: 102 }, p, 60, 0, 18), 0)
+})
+
+// Use the actual renderer entry points with a small in-memory drawing
+// target. Both a split view and a second lap reuse the same course caches.
+const tiles = Array(9).fill([0, 0, .09, .12])
+const atlas = { life: tiles, foliage: tiles, gate: tiles, props: tiles, places: tiles, wilds: tiles, icons: {} }
+function scene(w, yaw, simple = false) {
+  const [p] = w.players
+  const camera = cameraFor(w.track, p)
+  const width = 960
+  const rig = chaseFrame({ mix: rigs[0], x: yaw, y: .1, field: 1 }, width, 600, 9, 250, 294, camera)
+  const world = projector(w, p, camera, rig.lens, width, 0, undefined, rig)
+  world.layout = environment(w.track, w.seed)
+  world.sideLimit = width * .54 / rig.lens
+  world.compact = simple
+  const sections = [], racers = [], lamps = [], cliffs = [], bridges = [], ice = []
+  const road = Symbol('road')
+  let faces = 0, skyline
+  const draw = {
+    atlas, simple, vehicle: createVehicle(),
+    backdrop() {
+      skyline = faces
+      return skyline
+    },
+    corners: Array.from({ length: 4 }, () => [0, 0, 0]),
+    material(track, z) { sections.push(z); return road },
+    distance(gap, limit) { return visibility(gap, limit, world) > 0 },
+    coverage() {},
+    fade() {},
+    driver(body, actor) { racers.push(actor.id) },
+    billboard() {},
+    quad(a, b, c, d, tint, material, uv, alpha, local) {
+      // Only the distant outcrops can precede the light passes.
+      if (skyline === undefined) assert.equal(material, -47)
+      faces++
+      if (material === road && !junction(w.track, uv[1])) {
+        const [left, z, right, end] = uv
+        assert.deepEqual([a, b, c, d],
+          [world.at(z, left), world.at(z, right), world.at(end, right), world.at(end, left)])
+      }
+      if (material === -27) lamps.push(a[2])
+      if (material === 12) ice.push(uv[1])
+      if (material === -61 && uv?.[0] === -2) bridges.push(a[2])
+      if (material === -61 && uv?.[0] === -1 && local?.every(v => v === 0)) cliffs.push(a[2])
+      if (!Number.isFinite(a[0] + b[1] + c[2] + d[0])) assert.fail('non-finite geometry')
+    },
+  }
+  const castStart = surroundings(draw, world, w, p, 151)
+  assert.equal(castStart, skyline)
+  assert.ok(castStart >= 0 && castStart < faces)
+  const labels = drawActors(draw, world, w, p, 151, camera, width, rig.horizon, 0)
+  return { sections, racers, lamps, labels, bridges, cliffs, ice }
+}
+
+test('a tunnel behind the driver and a following rival appear in both rendering paths', () => {
+  const w = createGame(38, { circuit: 0, laps: 2 }, [{}, {}])
+  const [p, follower] = w.players
+  w.players.length = 2
+  const exit = w.track.tunnels[0].end
+  Object.assign(p, { d: exit + 50, x: 0 })
+  Object.assign(follower, { d: p.d - 17, x: .28 })
+  const front = scene(w, 0)
+  assert.deepEqual(front.racers, [p.id])
+  for (const simple of [true, false]) {
+    const back = scene(w, rear, simple)
+    assert.ok(back.lamps.some(z => z > 45))
+    assert.ok(back.sections.includes(exit - 9))
+    assert.deepEqual(back.racers, [follower.id, p.id])
+    assert.ok(back.labels.some(label => label.driver === follower && Number.isFinite(label.x + label.y)))
+    const across = scene(w, side, simple)
+    assert.ok(across.sections.some(z => z < p.d - 30))
+    assert.ok(across.sections.some(z => z > p.d + 30))
+  }
+  assert.deepEqual(scene(w, 0), front)
+})
+
+test('a rear view sees the takeoff cliff, the valley turns with the lens and snow extends back across the lane', () => {
+  const w = createGame(333, { circuit: 8, laps: 3 }, [{}])
+  const [p] = w.players
+  w.players.length = 1
+  const lift = w.track.voyages.find(f => f.kind === sky)
+  const slope = w.track.voyages.find(f => f.kind === glacier)
+  for (const simple of [true, false]) {
+    Object.assign(p, { d: lift.start + 82, route: sky })
+    const front = scene(w, 0, simple)
+    const back = scene(w, rear, simple)
+    assert.ok(back.cliffs.some(z => z > 55))
+    assert.ok(front.bridges.length > 0 && back.bridges.length > 0)
+    assert.ok(front.bridges.every(z => z > 0))
+    assert.ok(back.bridges.every(z => z < 0))
+    Object.assign(p, { d: slope.end + 35, route: 0 })
+    assert.ok(scene(w, rear, simple).ice.includes(slope.end - 72))
+    assert.equal(scene(w, 0, simple).ice.length, 0)
+  }
+})
+
+test('both shoulders share their profile, lighting and fixed anchors through detail changes', () => {
+  const w = createGame(12345, { circuit: 5, laps: 3 }, [{}])
+  const [p] = w.players, start = 156
+  const layout = environment(w.track, w.seed)
+  function section(compact, direction, depth) {
+    const z = d => depth + direction * (d - start)
+    const world = {
+      compact, start, end: start + 6, layout, sea: -2, sideLimit: Infinity,
+      frame: d => ({ z: z(d) }),
+      at: (d, x, y = 0) => [x, y, z(d)],
+    }
+    const near = new Set(), far = new Set()
+    let strips = 0, post = 0
+    const draw = {
+      simple: true, atlas, billboard() {}, material() { return 0 },
+      corners: Array.from({ length: 4 }, () => [0, 0, 0]),
+      distance(gap, limit) { return limit === undefined },
+      quad(a, b, c, d, color, material, uv) {
+        if (color === 0xffbf45) post = Math.abs(a[0] - b[0])
+        if (material !== -11 || uv[3] - uv[1] !== 3) return
+        const front = uv[1] === start
+        const side = front ? near : far
+        for (const pt of front ? [d, c] : [a, b]) side.add(pt.slice(0, 2).join())
+        assert.deepEqual([a[1], b[1], c[1], d[1]], [uv[0], uv[2], uv[5] ?? uv[2], uv[4] ?? uv[0]])
+        if (front) strips++
+      },
+    }
+    surroundings(draw, world, w, p, 0, 0, null)
+    assert.deepEqual(near, far)
+    return { near, strips, post }
+  }
+  for (const compact of [false, true]) for (const direction of [-1, 1]) {
+    const { near: anchors, strips } = section(compact, direction, 170)
+    assert.equal(strips, 6)
+    let previous = section(compact, direction, 55)
+    assert.equal(previous.strips, 18)
+    assert.ok(previous.post > .3)
+    for (let d = 56; d <= 170; d++) {
+      const current = section(compact, direction, d)
+      for (const anchor of anchors) assert.ok(current.near.has(anchor))
+      assert.ok(Math.abs(current.post - previous.post) < .02)
+      previous = current
+    }
+    assert.equal(previous.post, 0)
+  }
+})

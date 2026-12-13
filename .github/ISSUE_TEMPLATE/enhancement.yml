@@ -1,0 +1,41 @@
+name: Suggest an improvement
+description: Tell us what would make Turbo Tails better for players.
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part of the game would change?
+      options:
+        - Racing, tracks or items
+        - Controls or accessibility
+        - Multiplayer
+        - Menus and settings
+        - Graphics, sound or performance
+        - Other or unsure
+    validations:
+      required: true
+
+  - type: textarea
+    id: need
+    attributes:
+      label: What are you trying to do?
+      description: >-
+        Describe a specific moment and who would benefit.
+        Leave out personal details, room codes and invite links.
+      placeholder: >-
+        When two players use similar karts on a split screen,
+        I lose track of which half is mine after a restart.
+    validations:
+      required: true
+
+  - type: textarea
+    id: change
+    attributes:
+      label: What would improve that moment?
+      description: How would you know the change worked?
+      placeholder: >-
+        Briefly show the player number on each half before the countdown.
+        We could each find our kart before the lights change.
+    validations:
+      required: true

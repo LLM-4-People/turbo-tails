@@ -1,0 +1,282 @@
+import * as words from './dictionary.js'
+import { labels } from './i18n.js'
+import { clamp, mix, mod, sectionAt, smooth } from './math.js'
+import { curve, hoverHeight, roadHalfWidth, sight } from './track.js'
+import { archFloor, guardRail, viewBounds } from './environment.js'
+import { cameraCenter, chaseMotion, linePan, pitchOffset, recoveryPan, riderLine, stabilizeChase } from './channels.js'
+import { bendRadians } from './catalog.js'
+import { depth } from './branches.js'
+import { deckLift } from './gaps.js'
+import { runnerRadius } from './alpine.js'
+import { elevation } from './exposure.js'
+import { conditions } from './weather.js'
+import { visualDefaults } from './visual-options.js'
+import { instance } from './instance.js'
+
+const lateral = (p, line) => p.x * roadHalfWidth * (line?.scale ?? 1) * recoveryPan(p)
+// Grade each corner by its location. A wider split needs a longer radius
+// so the inside road and its shoulder always point in the same direction.
+// Neither the viewer's road nor the distance to the lens changes a bend.
+export const deckSpread = (fork, d) => fork ? smooth(depth(fork, d) / 36) : 0
+export const projectedBend = (bend, spread) => bend * (bendRadians * 2 / 3) * (1 - .65 * spread)
+const angles = Symbol('camera angles')
+function turnAngles({ bend }) {
+  const angle = new Float64Array(bend.length + 1)
+  for (let i = 0; i < bend.length; i++) angle[i + 1] = angle[i] + bend[i] * 1.93
+  return angle
+}
+export const cameraMotion = options => (options?.cameraMotion ?? visualDefaults.cameraMotion) / 100
+const openingDistance = 60
+export function cameraFor(track, p, settings = visualDefaults, seat) {
+  const { d } = p
+  const line = riderLine(track, p)
+  const { bend } = track
+  const { length } = bend
+  const angle = instance(track, angles, turnAngles)
+  const heightAt = u => elevation(track, u)
+  const pitch = (heightAt(d + 16) - heightAt(d - 10)) / 26 + (line?.slope ?? 0) * .86
+  // Add the arm's local heading to the panorama. Its tangent vanishes
+  // at either mouth, so the skyline rejoins the main road in phase.
+  const turn = angle[mod(Math.floor(d), length)] + Math.floor(d / length) * angle[length] +
+    (d - Math.floor(d)) * curve(track, d) * 1.93 +
+    (line?.extra ? Math.atan(line.yaw) * 140 : 0)
+  return {
+    // Follow the pack over the timing beam. The blend travels with this
+    // driver, so a late launch or a split screen needs no shared clock.
+    opening: seat != null && d < openingDistance
+      ? smooth(1 - d / openingDistance) * cameraMotion(settings.view?.[seat]) : 0,
+    heightAt, pitch, turn, line, steer: p.steer, lateral: lateral(p, line), range: conditions(track, d, 0, p.x, p.dazzle).range,
+    nameplates: settings.nameplates ?? visualDefaults.nameplates,
+    speedEffects: (settings.speedEffects ?? visualDefaults.speedEffects) / 100,
+    flashes: settings.flashes ?? visualDefaults.flashes,
+    visor: settings.visor ?? visualDefaults.visor,
+  }
+}
+
+// Stabilize the horizon while preserving the actual grade of the road.
+const pitchShift = camera => camera.pitch * 156 * (camera.chase?.movement ?? 1) * Math.cos(camera.chase?.x || 0)
+export const raceHorizon = (camera, rise) => 249 + pitchShift(camera) - 90 * rise
+
+// Relative lens length and trailing distance, then where the horizon and
+// tyre contact should sit on a 720-unit viewport. Keep the latter independent
+// so a low chase view still shows the approaching road over the driver.
+export const rigs = [
+  [words.gameCameraChase, 1, 1, 0, 0],
+  [words.gameCameraLow, 0.985, 0.77, 83, -2],
+  [words.gameCameraWide, 0.72, 0.975, -14, -18],
+  [words.gameCameraHigh, 1.095, 1.21, -118, -61],
+]
+const neutral = { mix: rigs[0], field: 1 }
+export const cameraNames = labels(rigs.map(rig => rig[0]))
+export const cameraIndex = (i) => (Number.isInteger(i) && i >= 0 && i < rigs.length ? i : 0)
+
+export const trailing = (lens, pace) =>
+  Math.min((6 * lens) / (294 + pace * 30), 6.85 + (lens - 317) * 0.008 + pace * 0.77)
+
+// A lens and a horizontal arm are shared by the two renderers. The
+// straight-ahead view keeps its original framing, including during a cut
+// between presets. Rotate about the driver once the player takes control.
+export function chaseFrame(view, width, focal, boom, skyline, ground, camera) {
+  const opening = camera?.opening ?? 0
+  const wobble = camera?.sway ?? 0
+  const ski = camera?.line?.ski ?? 0
+  const steer = Math.abs(camera?.steer || 0)
+  if (!view) {
+    // Below this width a front wheel at full lock can already reach
+    // the edge before the first look. Match both sides of recentering.
+    if (!opening && !wobble && (!camera || camera.exhibit || camera.replay || camera.flyover || (!ski && width >= 1.3 * focal))) return
+    view = neutral
+  }
+  const [, zoom, range, tilt, drop] = view.mix
+  const room = smooth((width - 320) / 340)
+  const near = range < 1 ? 1 + (range - 1) * (0.12 + 0.88 * room) : range
+  const yaw = (view.x || 0) + .045 * wobble
+  const sin = Math.sin(yaw), cos = Math.cos(yaw)
+  const lift = clamp(view.y || 0, -1, 1)
+  const dolly = clamp(view.zoom || 0, -1, 1)
+  const orbit = !!(yaw || lift || dolly)
+  const turn = 2 * Math.abs(yaw) + Math.abs(lift)
+  const weight = smooth(turn + Math.abs(dolly))
+  const follow = opening * (1 - weight)
+  const base = clamp(boom * near * (1 + .20 * follow), Math.min(5.6, boom), 11.95)
+  const preset = Math.min(focal * zoom / view.field, width * (base - 1) / 4.15)
+  const contact = ground + drop
+  const clearance = Math.max(archFloor - 0.96, (ground * boom) / focal)
+  let height = clamp((contact - tilt) / (preset / base), 2.93, clearance)
+  // Look over the nearest helmet while staying below the gantry. Reserve
+  // sky even on a low preset and give manual orbit control priority.
+  if (follow) {
+    const above = Math.min(clearance, (contact + 96) * base / preset)
+    height += follow * Math.max(0, above - height)
+  }
+  const target = skyline + contact - lift * 45
+  const eye = lift ? clamp(height + lift * 3, 1.85, clearance) : height
+  let rear = base, lens = preset, horizon = target - eye * (lens / rear)
+  // Fit the wheels and fully deployed runners, then follow their eased
+  // transition. Fitting intermediate bounds made the horizon reverse
+  // as the limiting constraint switched between headroom and width.
+  const first = orbit || steer ? Math.floor(ski) : 1
+  for (let deployed = first; deployed <= Math.ceil(ski); deployed++) {
+    // Reserve room for the nearest tyre and both ears at every angle.
+    // Stop the dolly before the lens would have to zoom back out. The
+    // quadratic solves lens * (foot - head) = available screen height.
+    const low = eye + .31 + .36 * deployed, high = eye - 4.13 - .11 * deployed
+    const tyre = deployed ? runnerRadius : 2.27, ears = high < 0 ? -1.28 : 1.28
+    const margin = 35, available = 720 - 2 * margin
+    const ratio = preset / available
+    const a = (tyre - ears + ratio * (low - high)) * .5
+    const vertical = a + Math.sqrt(a * a + tyre * ears + ratio * (low * ears + high * tyre))
+    // Seen diagonally, the outer front wheel extends past the rear axle.
+    const extent = deployed ? runnerRadius + .3 : 2.18 + .51 * smooth(3 * Math.abs(yaw) + steer)
+    const horizontal = extent * Math.hypot(1, 2 * preset / width)
+    const nearest = Math.max(4.95 + deployed, vertical, horizontal)
+    const rest = Math.max(base, nearest + .39 * (deployed || smooth(turn)))
+    const reach = dolly > 0 ? rest + dolly * (nearest - rest) : Math.min(15, rest * Math.exp(-dolly * .41))
+    // Retract before the barrier without magnifying the driver. At
+    // the very edge leave room for the chassis and fade foreground walls.
+    const space = guardRail - .55 + Math.sign(sin) * (camera?.lateral ?? 0)
+    const arm = Math.min(reach, Math.max(5.4 + deployed, space / Math.max(.001, Math.abs(sin))))
+    const foot = low / (arm - tyre)
+    const head = high / (arm + ears)
+    const focalLength = Math.min(preset * arm / reach, available / (foot - head),
+      width * Math.sqrt(arm * arm - extent * extent) / (2 * extent))
+    const axis = eye * (focalLength / arm)
+    const top = margin + axis - head * focalLength
+    const bottom = 720 - margin + axis - foot * focalLength
+    const row = mix(target, clamp(target, top, bottom), deployed || weight) - axis
+    if (deployed && ski < 1) {
+      // Let the skis take their first load before pulling the camera.
+      // This keeps the horizon still at the edge of the ice.
+      const progress = ski * ski / (ski + .05 * (1 - ski))
+      rear = mix(rear, arm, progress)
+      lens = mix(lens, focalLength, progress)
+      horizon = mix(horizon, row, progress)
+    } else {
+      rear = arm
+      lens = focalLength
+      horizon = row
+    }
+  }
+  if (!follow && view === neutral && !ski && !orbit && rear === base && preset === focal) return
+  // Pitch by the same amount as the crane descends to keep the local
+  // axle on its mark through the last shot and the first starting light.
+  if (camera?.flyover?.grid) horizon = skyline + (horizon - skyline + pitchShift(camera)) * camera.flyover.land
+  return { lens, rear, horizon, eye, yaw, sin, cos, orbit, weight }
+}
+
+// Accumulate bends in both directions from the kart, then transform each
+// road cross-section into camera space once. All renderers, props and
+// vehicles sample the same banked ribbon, including behind the start line.
+export function projector(w, p, camera, lens, viewport, rise, view, rig) {
+  view ??= stabilizeChase(chaseMotion(p), camera.chase?.movement)
+  const { track } = w
+  const { heightAt, pitch, line } = camera
+  const { yaw = 0, sin = 0, cos = 1, orbit = false, weight = 0 } = rig ?? {}
+  const base = heightAt(p.d) + (line?.y ?? 0) + deckLift(track, p.d)
+  const radius = camera.exhibit?.rear ?? camera.replay?.rear ?? rig?.rear ?? trailing(lens, view.pace)
+  const rear = radius * cos
+  const bounds = viewBounds(p.d, rig, rear)
+  const metre = Math.floor(p.d)
+  const first = orbit ? bounds.start - 25 : metre - 14
+  const points = new Array(orbit ? bounds.end + 27 - first : sight + 40)
+  const pan = view.pan * (1 - weight)
+  const height = camera.exhibit?.eye ?? camera.replay?.eye ?? rig?.eye ?? radius * (294 + view.pace * 30) / lens
+  const chase = height + (hoverHeight(p) + (line?.lift ?? 0)) * (.79 + .21 * weight) + radius / lens * 100 * rise * (1 - weight)
+  const eye = camera.flyover ? camera.flyover.eye + (chase - camera.flyover.eye) * (camera.flyover.land ?? 0) : chase
+  const center = cameraCenter(p, line, camera.exhibit, camera.replay, lens, viewport,
+    camera.flyover && !camera.flyover.grid ? undefined : radius)
+  // Keep the kart on the same depth plane throughout the transition.
+  // Follow its original lateral framing until the orbit takes over.
+  const anchor = orbit ? (line?.center ?? 0) + (camera.lateral ?? lateral(p, line)) : center
+  const bias = (anchor - center) * (1 - weight)
+  const bankLimit = 10
+  const banking = .094
+  const start = curve(track, p.d)
+  const bend = start + (p.d - metre) * (curve(track, p.d + 1) - start)
+  const bank = bend * banking
+  const shift = bank * clamp(anchor - bias, -bankLimit, bankLimit)
+  const origin = orbit ? metre : first
+  for (let direction = 1; direction >= (orbit ? -1 : 1); direction -= 2) {
+    let x = 0, z = 0, angle = 0
+    const backwards = direction < 0
+    // Long courses can show two forks at once. Keep each shoulder
+    // aligned to its own deck, advancing only at the next boundary.
+    let fork, boundary = origin
+    for (let i = origin - first; i >= 0 && i < points.length; i += direction) {
+      const d = first + i
+      if (d === boundary) {
+        fork = sectionAt(track.forks, track.length, d, backwards ? 0 : points.length - 1 - i, backwards ? i : 0)
+        if (fork) boundary = backwards ? Math.ceil(fork.start) - 1 : Math.ceil(fork.end)
+      }
+      const delta = d - p.d
+      const gap = direction * delta
+      const spread = deckSpread(fork, d)
+      const curvature = curve(track, d)
+      // Admit only the leading fraction of a bend on each new metre.
+      // This keeps distant scenery steady as the origin advances.
+      const k = clamp(gap, 0, 1) * projectedBend(curvature, spread) *
+        (backwards ? -weight : 1)
+      const a = angle + .5 * k
+      const u = x - anchor - pan * delta - direction * linePan(line, gap, weight)
+      const v = z + origin - p.d
+      const extra = line?.extra?.(d) ?? 0
+      const depthAt = v + extra
+      points[i] = {
+        x: orbit ? u * cos - depthAt * sin + bias : u,
+        y: heightAt(d) - base - pitchOffset(pitch * direction, gap) - eye + shift,
+        z: orbit ? u * sin + depthAt * cos + radius : v + rear + extra,
+        spread,
+        s: Math.sin(angle - yaw),
+        c: Math.cos(angle - yaw),
+        slope: curvature * banking,
+      }
+      x += direction * Math.sin(a)
+      z += direction * Math.cos(a)
+      angle = clamp(angle + k, -1.29, 1.29)
+    }
+  }
+  function frame(d, out) {
+    const t = clamp(d - first, 0, points.length - 2)
+    const i = Math.floor(t),
+      a = points[i],
+      b = points[i + 1],
+      k = t - i
+    if (!k) return a
+    out ??= {}
+    out.x = a.x + (b.x - a.x) * k
+    out.y = a.y + (b.y - a.y) * k
+    out.z = a.z + (b.z - a.z) * k
+    out.spread = a.spread + (b.spread - a.spread) * k
+    out.s = a.s + (b.s - a.s) * k
+    out.c = a.c + (b.c - a.c) * k
+    out.slope = a.slope + (b.slope - a.slope) * k
+    return out
+  }
+  // Wide mountains and the outer deck can exceed a bend's turning
+  // radius. Rotate just their shoulder with the road, and rotate the
+  // remaining span with the camera alone.
+  function offset(q, x, arm, out) {
+    out[0] = q.x + x * cos + arm * (q.c - cos)
+    out[2] = q.z + x * sin - arm * (q.s + sin)
+    return out
+  }
+  const scratch = {}
+  function at(d, x, y = 0, out = [0, 0, 0]) {
+    const q = frame(d, scratch)
+    const banked = clamp(x, -bankLimit, bankLimit)
+    const arm = x + (banked - x) * q.spread
+    out[1] = q.y + y - banked * q.slope
+    return offset(q, x, arm, out)
+  }
+  // The reflection pass evaluates the local pavement height as a
+  // function of camera-space x and z. Rotate its gradient as well.
+  const grade = pitch * .24
+  const across = orbit ? -bank * cos - grade * sin : -bank
+  const along = orbit ? grade * cos - bank * sin : grade
+  return {
+    ...bounds, at, frame, offset, bend, bankLimit, extra: line?.extra,
+    lens, rear, radius, eye, yaw, sin, cos, orbit,
+    plane: [-eye - along * radius - (bank + across) * bias, across, along],
+    sea: -base - eye + shift - 1.56,
+  }
+}

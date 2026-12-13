@@ -1,0 +1,253 @@
+import {outerShore, visibility, visibleSites} from './environment.js'
+import {junction} from './branches.js'
+import {gapAt} from './gaps.js'
+import { fromSeed, mod, sides, smooth, tau } from './math.js'
+import { instance } from './instance.js'
+import { vectorAt } from './mesh.js'
+
+// Haze, key light, driver balance and, for the evening routes, the
+// track lights, asphalt and verge. The last three vectors control sky
+// exposure, the light scattered in the air and local foliage lighting.
+export const daylight = [
+  [0xb9eaff, 0xffecc1, 0xfff9f7],
+  [0xffb27b, 0xffb256, 0xffeee1],
+  [0x6955bb, 0x70ceff, 0xddd6ff],
+  [0x95bfff, 0x9bdffa, 0xe8f6ff],
+  [0xf27958, 0xff802a, 0xffddd3],
+  [0x86e6bc, 0xffec92, 0xfdfdff],
+  [0xffb5b9,0xffb089,0xffe9e1,0xff7886,0x765f6f,0x48b9b9,[1.04,.74,.8],[.21,.08,.073],[1.1,.82,.87]],
+  [0xf0c58b,0xffdc91,0xfff8df,0xffcf51,0x806041,0xe7aa5c,[.85,.94,.61],[.27,.38,.08],[1.07,1.12,.89]],
+  [0x4d337d,0xffba62,0xf3dafe,0xffb536,0x271740,0x392159,[.65,.39,.83],[.092,.027,.054],[.89,.59,.93]],
+  [0x51c7cc,0x83ffed,0xe2ffff,0x74fff4,0x24496b,0x8edeed,[.53,.83,.91],[.01,.32,.03],[.69,1.09,1]],
+  [0xc95856,0xff9429,0xffd9c1,0xff7932,0x311d32,0x6d2b45,[.81,.65,.92],[.31,.093,.03],[1,.81,.87]],
+  [0x7453a2,0xb2a2ff,0xded8ff,0xc2fc4f,0x33284b,0x342555,[.37,.23,.66],[.056,.061,.23],[.46,.35,.79]],
+].map(([haze,sun,grade,trim,road,verge,skyTone,scatter,flora]) => ({
+  haze,sun,grade,trim,road,verge,skyTone,scatter,flora,
+}))
+
+// Profiles are (height, radius) pairs. The first ring is buried under
+// the actual shoreline, even where a cliff straddles a change of grade.
+const ranges = [
+  [0xb1b89c, 31, [[0,1],[.1,.86],[.68,.66],[.94,.38],[1,0]]],
+  [0xe7874b, 39, [[0,1],[.26,.61],[.84,.43],[.94,.45],[1,0]]],
+  [0x294196, 54, [[0,1],[.76,1],[.93,.74],[1,.74],[1,0]]],
+  [0x629bd5, 48, [[0,1],[.36,.74],[.78,.29],[1,0]]],
+  [0x4f304d, 34, [[0,1],[.31,.73],[.85,.27],[1,0]]],
+  [0x578e53, 31, [[0,1],[.14,.83],[.64,.91],[.92,.63],[1,0]]],
+  [0xe3867e, 21, [[0,1],[.16,.69],[.65,.61],[.87,.69],[1,0]]],
+  [0xf8bc58, 15, [[0,1],[.28,.63],[.81,.28],[1,0]]],
+  [0x43227f, 68, [[0,1],[.58,1],[.59,.74],[.91,.74],[.92,.35],[1,0]]],
+  [0x35ffdd, 53, [[0,1],[.12,.61],[.76,.46],[1,0]]],
+  [0x2c183d, 49, [[0,1],[.15,.68],[.84,.52],[.92,.41],[1,.22],[.92,0]]],
+  [0x582578, 48, [[0,1],[.15,.58],[.52,.35],[.73,.96],[.94,.83],[1,0]]],
+]
+const skylineKey = Symbol('skyline')
+
+// One chain per side, with runs of secondary summits and gaps for the
+// painted skyline. Seed the mesh once and keep both local views in sync.
+function plan(layout,{track:{id,circuit=id,length},seed}){
+  const random=fromSeed(seed^0x82dfb71e)
+  const city=id===2
+  const [color,peak,profile]=ranges[circuit]
+  const list=[]
+  for(const side of sides){
+    const count=Math.round(length/(city?149:162))
+    for(let i=0;i<count;i++){
+      const site=(i+.16+random()*.68)*length/count
+      const group=1+Math.floor(random()*(city?2.31:1.75))
+      for(let j=0;j<group;j++){
+        const d=mod(Math.round(site+j*(city?25:35)),length)
+        const h=peak*(.63+random()*.5)*(j?.59:1)
+        const width=(city?8:circuit===7?23:circuit===9?11:17)*(1+random()*.34)*(j?.81:1)
+        const depth=city?width:width*1.54
+        const center=62+width*1.15+random()*6
+        const shift=city?0:(random()-.5)*depth*.61
+        const n=city||j?8:12
+        const phase=random()
+        const rim=Array.from({length:n},(_,k)=>{
+          const a=tau*((k+(city?.5:random()*.52))/n+phase)
+          return {x:Math.cos(a),z:Math.sin(a),r:city?1:.70+random()*.45,rise:city?1:.77+random()*.37}
+        })
+        const vertices=[],faces=[]
+        let last
+        for(const [v,r] of profile){
+          const row=rim.map(({x,z,r:spread,rise})=>{
+            const vertex={
+              x:side*(center+width*x*r*spread),
+              dz:Math.round(depth*z*r*spread+shift*v),
+              y:h*v*(1+(rise-1)*r),
+              normal:[side*x,v,z], index:vertices.length
+            }
+            vertices.push(vertex)
+            return vertex
+          })
+          if(last)for(let k=0;k<n;k++){
+            const l=(k+1)%n
+            faces.push({a:last[k],b:last[l],c:row[l],e:row[k],uv:[phase+k/n,last[k].normal[1],phase+(k+1)/n,v]})
+          }
+          last=row
+        }
+        list.push({side,d,depth:depth*1.15,color,vertices,faces})
+      }
+    }
+  }
+  return {sites:list.sort((a,b)=>a.d-b.d)}
+}
+
+export function vista({quad,vectors=[]},world,w,p,alpha=1){
+  if(alpha<.008)return
+  const {length}=w.track
+  const edge=world.layout.edge
+  const skyline=instance(world.layout,skylineKey,plan,w)
+  const floor=(q,s)=>edge.seaLevel?world.sea:q.y+edge.shelf-s*10*q.slope
+  const visible=[]
+  visibleSites(skyline,length,world.start,world.end,(site,z)=>{
+    const {depth,side}=site
+    const gap=z-p.d
+    const span=gap < 0 ? gap-depth : gap+depth
+    const range=world.orbit ? world.at(z,side*outerShore)[2] : gap+12
+    const reach=42+(world.orbit ? outerShore*Math.abs(world.sin) : 0)
+    const fade=alpha*visibility(span,undefined,world)*smooth(range/reach)
+    if(fade<.008 || gapAt(w.track,z))return
+    // Leave the long outside road unobstructed. Voyages remove the floor
+    // beneath both shores, so omit any outcrop rooted across their edge.
+    const fork=junction(w.track,z,depth,depth)
+    if(fork && (fork.kind || side===-fork.side))return
+    visible.push({site,z,fade,range})
+  })
+  if(world.orbit)visible.sort((a,b)=>a.range-b.range)
+  // A draw consumes each site immediately. Reuse the renderer's vectors
+  // for the next one without storing any view coordinates on the track.
+  const clip=[]
+  for(let i=visible.length-1;i>=0;i--){
+    const {site,z,fade}=visible[i]
+    const {side,vertices,faces,color}=site
+    const ground=floor(world.frame(z),side)
+    for(const vertex of vertices){
+      const {x,y,dz,normal,index}=vertex
+      const point=vectorAt(vectors,index)
+      const q=world.frame(z+dz)
+      // Rotate around the shoulder on tight inside turns. At the summit
+      // the hill can be wider than the turn radius.
+      const offset=side*52+x*.1
+      const v=normal[1]
+      world.offset(q,x,offset,point)
+      point[1]=floor(q,side)*(1-v)+ground*v+y-(v?0:2.5)
+      const limit=world.sideLimit*Math.max(0,point[2])+.1*Math.abs(point[1])+1
+      clip[index]=point[0]>limit?1:point[0]<-limit?2:0
+    }
+    for(const {a,b,c,e,uv} of faces){
+      if(clip[a.index]&clip[b.index]&clip[c.index]&clip[e.index])continue
+      quad(vectors[a.index],vectors[b.index],vectors[c.index],vectors[e.index],
+        color,-47,uv,fade,a.normal,b.normal,c.normal,e.normal)
+    }
+  }
+}
+
+// Continue into the lower part of the painted panorama without ever
+// pinning a row of texels to the bottom of the screen. A little moving
+// refraction breaks up the reflected lights below the waterline.
+export const vistaMaterial = `
+// @glsl
+// A second, slower cloud layer sits behind the skyline. Reuse the
+// weather atlas so no new panorama needs to load at a course change.
+vec3 evening(vec3 land,vec2 p){
+  float u=p.x,v=p.y;
+  vec2 drift=vec2(u+clock*.000026,v);
+  if(course==8){
+    float beam=abs(mod(u*4.8+(.64-v)*sin(.006*clock)*.6,1.)-.5);
+    float shine=.36*(1.-smoothstep(.0,.16,beam))*smoothstep(.12,.61,v)*(1.-smoothstep(.58,.65,v));
+    return land+shine*trimLight+vec3(.055,.012,.15)*(1.-smoothstep(.36,.84,v));
+  }
+  if(course==11){
+    float light=texture(weatherField,vec2((u+v*.13)*3.,clock*.00022)).g;
+    vec4 sparks=texture(weatherField,drift*vec2(5.,1.36));
+    float firefly=(1.-smoothstep(.0,.14,sparks.b))*(.52+.48*sin(sparks.a*26.+clock*.036));
+    return land+vec3(.22,.09,.34)*light*light+trimLight*firefly;
+  }
+  vec2 n=texture(weatherField,drift*vec2(2.,1.)).rg-.5;
+  float row=course==6?4.:course==7?2.:course==9?3.:0.;
+  vec2 sky=vec2(mirror(1.+drift.x),clamp(v*(course==7?.63:1.24)+.02*n.r,.016,.96));
+  vec3 cloud=texture(tempest,vec2(sky.x,(row+sky.y)/6.)).rgb;
+  if(course==6){
+    float sunbeam=length((p-vec2(.367,.346))*vec2(3.8,1.));
+    vec3 pink=cloud*vec3(.93,.68,.62)+vec3(.36,.095,.085);
+    pink+=sun*(.39*exp(-3.45*sunbeam)+.59*(1.-smoothstep(.058,.062,sunbeam)));
+    return mix(pink,land,smoothstep(.29,.59,v+.27*n.g));
+  }
+  if(course==7){
+    float dune=v+.075*sin(19.*u+.34)+.029*sin(33.*u)+.024*n.r;
+    float crest=v+.078*sin(11.*u)+.039*sin(22.*u)+.04*n.g;
+    float slope=.51+.47*cos(19.*u+.34);
+    vec3 ridge=mix(vec3(.64,.27,.087),sun*.95,slope);
+    vec3 sand=mix(ridge,land,smoothstep(.61,.84,dune)*.53);
+    vec3 farBank=mix(cloud*vec3(.79,1.03,1.07),haze*.93,smoothstep(.48,.50,crest));
+    return mix(farBank,sand,smoothstep(.564,.573,dune));
+  }
+  if(course==9){
+    float fold=v-.28-.17*sin(11.*u+clock*.0043)-n.g*.19;
+    float rays=texture(weatherField,vec2(u*9.+clock*.00026,v*.17)).g;
+    vec3 veil=trimLight*exp(-8.*abs(fold))*rays;
+    return mix(cloud,land,smoothstep(.27,.56,v+.18*n.g))+veil;
+  }
+  float plume=abs(u-.784);
+  float ridge=v+.29*n.r+.32*exp(-12.*plume);
+  return mix(cloud*vec3(.89,.67,.93),land,smoothstep(.24,.59,ridge));
+}
+
+vec3 panorama(vec2 p){
+  float y=max(0.,p.y-.78);
+  float depth=smoothstep(.01,.42,y);
+  vec2 q=p;
+  q.y+=y/(1.+5.4*y)-y;
+  if(y>.01 && circuit!=1){
+    vec2 wave=texture(weatherField,p*vec2(3.,5.)+clock*vec2(.0004,.0008)).rg-.5;
+    q+=wave*vec2(.009,.021)*depth;
+  }
+  vec3 art=skyline(q);
+  if(course>=6)art=evening(art,q);
+  return mix(art,haze,depth*.31);
+}
+
+// @endglsl
+`
+
+export const outcropMaterial = `
+// @glsl
+// Project local fragments of the same painted rock, water and glass
+// onto the relief. Keep the light direction independent of the texture.
+vec3 outcrop(vec3 base){
+  vec2 grain=texture(weatherField,uv).rg-.5;
+  float key=.81+.37*dot(normal.xz,lightDir.xz)+.24*normal.y;
+  if(course==7)return base*key*(.86+.12*grain.y);
+  vec4 zone=circuit==0 ? vec4(.221,.149,.209,.238):
+            circuit==1 ? vec4(.007,.196,.208,.476):
+            circuit==2 ? vec4(.321,.071,.039,.235):
+            circuit==3 ? vec4(.765,.149,.132,.324):
+            circuit==4 ? vec4(.713,.441,.163,.159):
+                         vec4(.239,.278,.218,.418);
+  vec2 sampleAt=vec2(mirror(uv.x*2.),1.-uv.y);
+  if(circuit!=2)sampleAt+=grain*.18;
+  vec3 art=skyline(zone.xy+sampleAt*zone.zw);
+  vec3 rock=mix(art,base,.19)*key;
+  if(course==9){
+    float plane=abs(fract(uv.x*8.)-.5);
+    return mix(rock,base,.48)*key+trimLight*(.3*smoothstep(.4,.5,plane)+.57*pow(normal.y,4.));
+  }
+  if(circuit==2){
+    vec2 panel=abs(fract(uv*vec2(48.,30.))-.5);
+    float window=1.-smoothstep(.19,.45,max(panel.x,panel.y));
+    float crown=smoothstep(.941,.962,normal.y)*(1.-smoothstep(.971,.992,normal.y));
+    rock+=mix(sun,vec3(1.,.39,.73),smoothstep(.1,.27,grain.x))*(window*.27+crown*.91);
+    if(course==8)rock+=trimLight*window*step(.45,fract(uv.y*7.+.14*grain.r));
+  }else{
+    float grit=texture(weatherField,uv*vec2(5.,2.7)+grain*.34).r-.5;
+    rock*=1.+.66*grit+.36*grain.y;
+    if(circuit==1)rock+=vec3(.055,.071,.046)*sin(77.*(normal.y+.054*grain.y+.02*grit));
+    if(circuit==3)rock+=vec3(.67,.51,.6)*smoothstep(.61,.95,normal.y+grit*.42);
+    if(circuit==4)rock+=art*art*.55*(.86+.14*sin(clock*.037+grain.y*8.));
+  }
+  return mix(rock,haze,.067+.18*(1.-smoothstep(.0,.31,normal.y)));
+}
+// @endglsl
+`

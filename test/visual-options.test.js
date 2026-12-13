@@ -1,0 +1,161 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { createChaseView } from '../public/orbit.js'
+import { cameraFor, cameraNames, chaseFrame, raceHorizon } from '../public/camera.js'
+import { chaseMotion, stabilizeChase } from '../public/channels.js'
+import { archFloor, labelVisibility } from '../public/environment.js'
+import { createGame } from '../public/game.js'
+import { hudLayout, inventoryScale } from '../public/hud-layout.js'
+import { hz } from '../public/track.js'
+import { visualDefaults } from '../public/visual-options.js'
+
+test('each seat keeps its field of view through preset changes and the starting flyover', () => {
+  const chaseView = createChaseView()
+  const w = { track: {}, tick: -3 * hz }
+  const settings = {
+    cameras: [0, 0],
+    view: [{ fov: 120, cameraMotion: 100 }, { fov: 90, cameraMotion: 0 }],
+  }
+  const frame = seat => chaseFrame(chaseView(w, seat, settings), 1280, 600, 9.2, 249, 324)
+  assert.equal(frame(0).lens, 600)
+  const right = frame(1)
+  assert.ok(right.lens > 600)
+  w.tick += 9
+  const between = frame(0)
+  assert.ok(between.lens > 500 && between.lens < 600)
+  assert.deepEqual(frame(0), between)
+  w.tick += hz
+  assert.equal(frame(0).lens, 500)
+  settings.cameras[0] = 2
+  assert.equal(frame(0).lens, 500)
+  w.tick += hz
+  assert.equal(frame(0).lens, 360)
+  assert.deepEqual(frame(1), right)
+  settings.cameras[0] = 0
+  settings.view[0] = visualDefaults
+  assert.equal(frame(0).lens, 360)
+  w.tick += hz
+  assert.equal(chaseView(w, 0, settings), undefined)
+})
+
+test('camera stabilization leaves steering, manual look and the speed effect source independent', () => {
+  const chaseView = createChaseView()
+  const p = { v: 72, lateral: -1, boost: 30 }
+  const live = Object.freeze(chaseMotion(p))
+  assert.equal(stabilizeChase(live, 1), live)
+  assert.deepEqual(stabilizeChase(live, 0), { pace: .62, zoom: 0, pan: 0, roll: 0 })
+  const half = stabilizeChase(live, 0.5)
+  for (const key of ['pan', 'zoom', 'roll']) assert.equal(half[key], live[key] / 2)
+  assert.ok(half.pace > 0.62 && half.pace < live.pace)
+  const rig = chaseView({ track: {}, tick: hz }, 0, { view: [{ cameraMotion: 0 }] },
+    { axes: [0, 0, 1, -1] })
+  assert.ok(chaseFrame(rig, 1280, 600, 9.2, 249, 324).yaw > 0)
+  assert.equal(raceHorizon({ pitch: 0.22, chase: rig }, 0), 249)
+  assert.ok(raceHorizon({ pitch: 0.22 }, 0) > 249)
+})
+
+test('both chase lenses preserve wheel and arch clearance at the extreme fields of view', () => {
+  const w = { track: {}, tick: hz }
+  for (const [width, lens, boom, ground] of [
+    [260, 330, 6.4, 324], [320, 318, 6.5, 330], [720, 525, 8.7, 324],
+    [1280, 600, 9.2, 330], [2560, 634, 9.9, 324],
+  ]) for (const preset of cameraNames.keys()) for (const fov of [90, 120]) {
+    const settings = { cameras: [preset], view: [{ fov }] }
+    const base = createChaseView()(w, 0, settings)
+    for (const y of [-1, 0, 1]) {
+      const view = { ...base, y }
+      const rig = chaseFrame(view, width, lens, boom, 249, ground)
+      assert.ok(rig.eye > 1.8 && rig.eye < archFloor && rig.rear < 12)
+      const tyre = 1.7 * rig.lens / (rig.rear - 1)
+      assert.ok(tyre < width / 2)
+      const contact = rig.horizon + rig.eye * rig.lens / rig.rear
+      assert.ok(contact > (y ? 320 : 460) && contact < (y ? 640 : 610))
+    }
+  }
+})
+
+test('cosmetic preferences never extend sight through a front or a tunnel', () => {
+  const { track, players: [p] } = createGame(512, { circuit: 0 }, [{}])
+  const quiet = { flashes: false, visor: false, speedEffects: 0, nameplates: 2 }
+  for (const section of [track.weather[0], track.tunnels[0]]) {
+    p.d = (section.start + section.end) / 2
+    const full = cameraFor(track, p)
+    const reduced = cameraFor(track, p, quiet)
+    assert.ok(full.range < 80)
+    assert.equal(reduced.range, full.range)
+    assert.equal(reduced.flashes, false)
+    assert.equal(reduced.visor, false)
+    assert.equal(reduced.speedEffects, 0)
+    const rival = { ...p, d: p.d + 4 }
+    const alpha = (mode) => labelVisibility(rival, p, reduced.range, mode)
+    assert.equal(alpha(0), 0)
+    assert.equal(alpha(1), 1)
+    assert.equal(alpha(2), 1)
+    rival.bot = true
+    assert.equal(alpha(2), 0)
+    assert.equal(alpha(3), 1)
+    rival.d = p.d + full.range + 1
+    for (const mode of [0, 1, 2, 3]) assert.equal(alpha(mode), 0)
+  }
+})
+
+test('the map, lap panel and inventory share available space across aspect ratios and touch insets', () => {
+  for (const [width, height, right, touch] of [
+    [320, 568, 102, 67], [568, 320, 102, 60], [844, 390, 104, 62], [160, 320, 42, 0],
+    [390, 422, 0, 0], [615, 360, 102, 61], [480, 600, 48, 0], [1280, 720, 56, 0], [3440, 1440, 96, 0],
+  ]) for (const hudScale of [80, 100, 125]) {
+    const layout = extra => hudLayout(width * 720 / height, height, right, touch, { hudScale, ...extra })
+    const small = layout({ mapScale: 60 })
+    const large = layout({ mapScale: 140 })
+    const hidden = layout({ minimap: false })
+    assert.ok(small.mapWidth < large.mapWidth)
+    assert.equal(hidden.mapWidth, 0)
+    assert.equal(hidden.belt, hidden.bottom)
+    for (const q of [small, large, hidden]) {
+      assert.ok(q.W >= 599.99 && q.edge >= 399.99)
+      assert.ok(q.mapX >= 0 && q.mapX + q.mapWidth <= q.W)
+      assert.ok(q.mapTop >= 114 && q.mapTop + q.mapWidth / 2 <= q.bottom + 1e-6)
+      assert.ok(q.belt - 148 > 106)
+      const unit = q.scale * height / 720
+      assert.ok(q.edge * unit < width - right && q.bottom * unit < height - touch)
+    }
+  }
+})
+
+test('the active bonus clears the clock, two-way signs and pickup banner on small seats', () => {
+  for (const [width, height, right, touch] of [
+    [320, 280, 102, 59], [420, 360, 102, 61], [568, 320, 102, 60], [800, 600, 56, 0], [600, 480, 96, 65], [512, 440, 52, 0],
+    [390, 342, 0, 0], [390, 844, 100, 70], [960, 1080, 70, 0], [1280, 720, 56, 0],
+  ]) for (const hudScale of [80, 100, 125]) for (const mapScale of [60, 100, 140]) {
+    const q = hudLayout(width * 720 / height, height, right, touch, { hudScale, mapScale })
+    const header = q.overhead ? q.mapTop + q.mapWidth / 2 + 42 : q.narrow ? 150 : 49
+    const k = inventoryScale(q.W, q.belt, header, q.narrow)
+    assert.ok(k > .6 && k <= 1)
+    assert.ok(q.belt - k * (q.narrow ? 190 : 158) >= 116 - 1e-6)
+    if (!q.narrow) {
+      assert.ok(q.edge - q.W / 2 >= 415)
+      continue
+    }
+    const left = q.W / 2 - 16 - k * 190
+    const top = q.belt - header - k * 190
+    assert.ok(left >= 219.99 || top >= 77.99)
+    assert.ok(left >= 123.99 || top >= 151.99)
+  }
+})
+
+test('the overhead map clears the camera or pause button only on the affected seat', () => {
+  for (const [width, height, right, touch, toolsBottom] of [
+    [320, 568, 102, 67, 53], [160, 320, 42, 0, 46],
+  ]) for (const hudScale of [80, 100, 125]) for (const mapScale of [60, 140]) {
+    const layout = (inset, top) =>
+      hudLayout(width * 720 / height, height, inset, touch, { hudScale, mapScale }, false, top)
+    const base = layout(right)
+    const q = layout(right, toolsBottom)
+    const unit = q.scale * height / 720
+    assert.ok(q.overhead)
+    assert.deepEqual(q, { ...base, mapTop: q.mapTop })
+    if ((q.mapX + q.mapWidth) * unit > width - right) assert.ok(q.mapTop * unit > toolsBottom)
+    else assert.equal(q.mapTop, base.mapTop)
+    assert.deepEqual(layout(0, toolsBottom), layout(0))
+  }
+})

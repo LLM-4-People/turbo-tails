@@ -1,0 +1,406 @@
+.course-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.lap-marker {
+  animation: trace-lap 8s linear infinite;
+}
+.lap-preview .lap-marker {
+  animation-duration: 6s;
+}
+.lap-plan .course-chart {
+  animation: trace-in 0.36s var(--ease);
+}
+@keyframes trace-lap {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: -1000;
+  }
+}
+@keyframes trace-in {
+  from {
+    transform: translateY(0.4em) scale(0.96);
+    opacity: 0.55;
+  }
+}
+.map-sample {
+  padding: 0.32em 0.72em;
+  border-radius: 1em;
+  background: #ffdf63;
+  color: #091d41;
+  font:
+    750 clamp(11px, 2.14vmin, 44px) / 1.12 Outfit,
+    sans-serif;
+  letter-spacing: 0;
+  text-align: center;
+  text-shadow: none;
+  text-transform: none;
+  text-wrap: balance;
+}
+.exhibit.circuit .display {
+  display: grid;
+  grid-template-columns: 42fr 58fr;
+  grid-template-rows: minmax(0, 1fr);
+  gap: 3vmin;
+  align-items: center;
+  padding: 0 4vw;
+}
+.exhibit.circuit .cyclorama:after {
+  background:
+    linear-gradient(0deg, #041430 3%, #041430e8 17%, transparent 47%),
+    linear-gradient(180deg, #021535aa, transparent 25%),
+    radial-gradient(ellipse at 52% 48%, #071940c9, #04153750 73%, transparent);
+}
+.exhibit.circuit .legend {
+  grid-area: 1/1;
+  align-items: flex-start;
+  text-align: left;
+}
+.exhibit.circuit .legend b {
+  font-size: min(6.6vw, 12dvh);
+  text-wrap: balance;
+}
+.lap-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  grid-area: 1/2;
+  width: 100%;
+  height: min(63dvh, 96%);
+  container-type: inline-size;
+  align-items: center;
+  cursor: pointer;
+  gap: 0.9vmin;
+}
+.lap-plan {
+  display: contents;
+}
+.lap-preview .course-chart {
+  height: 100%;
+  filter: drop-shadow(0 0.6vmin 1.35vmin #00163885);
+}
+.lap-key,
+.lap-strip {
+  justify-self: center;
+  align-items: center;
+  color: white;
+  background: #041a3dde;
+  border-radius: 3em;
+  font:
+    720 clamp(10px, min(2.58cqw, 2.4dvh), 44px)/1.16 Outfit,
+    sans-serif;
+  white-space: nowrap;
+}
+.lap-key {
+  padding: 0.42em 1em;
+  text-align: center;
+}
+.lap-fork {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 0.65em;
+}
+.lap-fork strong {
+  width: 1.4em;
+  border-radius: 50%;
+  background: #285285;
+  line-height: 1.4;
+}
+.lap-key.multi {
+  display: grid;
+  gap: 0.18em;
+  border-radius: 1.42em;
+}
+.multi .lap-direction {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.6em;
+}
+.lap-key.multi .lap-direction b {
+  line-height: 1.16;
+  margin: 0;
+}
+.multi .lap-direction:last-child {
+  flex-direction: row-reverse;
+}
+.multi .lap-direction em {
+  display: none;
+}
+.lap-key.multi .lap-features {
+  display: flex;
+  justify-content: center;
+  gap: 1.15em;
+  border-inline: 0;
+  border-top: 1px solid #8fb4e076;
+  padding: 0.29em 0 0;
+  margin-top: 0.08em;
+}
+.lap-features {
+  display: grid;
+  gap: 0.18em;
+  border-inline: 1px solid #8fb4e076;
+  padding: 0 0.65em;
+  text-align: left;
+}
+.lap-direction small {
+  font: inherit;
+}
+.lap-direction b {
+  display: block;
+  color: var(--mark);
+  font: var(--bold);
+  font-size: 1.2em;
+  margin-bottom: 0.06em;
+}
+.lap-direction:first-child b::before,
+.lap-direction:last-child b::after {
+  content: '';
+  display: inline-block;
+  width: 0.52em;
+  height: 0.7em;
+  vertical-align: -0.04em;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+.lap-direction:first-child b::before {
+  transform: rotate(180deg);
+  margin-right: 0.3em;
+}
+.lap-direction:last-child b::after {
+  margin-left: 0.3em;
+}
+.lap-key i {
+  font-style: normal;
+  color: var(--mark);
+}
+.lap-strip {
+  display: flex;
+  gap: 0.34em;
+  padding: 0.28em 0.92em;
+  font-size: clamp(11px, min(3.1cqw, 2.74dvh), 44px);
+  cursor: default;
+}
+.lap-strip b {
+  font: var(--bold);
+  text-transform: uppercase;
+  margin-right: 0.15em;
+}
+.lap-strip button {
+  width: clamp(25px, min(9cqw, 5.8dvh), 3em);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #234574;
+  font: var(--bold);
+  font-size: 1.12em;
+}
+.lap-strip button[aria-pressed='true'] {
+  color: #04183b;
+  background: var(--sun);
+}
+.forecast {
+  margin-left: 0.35em;
+  width: 9.65em;
+  text-align: center;
+  border-left: 1px solid #8fb4e076;
+  padding-left: 0.45em;
+}
+.lap-preview span:not(:has(svg))::before {
+  content: '';
+  display: inline-block;
+  vertical-align: 0.09em;
+  width: 0.64em;
+  height: 0.64em;
+  margin-right: 0.32em;
+  border-radius: 50%;
+  background: var(--mark);
+}
+.lap-features svg {
+  width: 1.12em;
+  height: 1.12em;
+  vertical-align: -0.19em;
+  margin: 0 0.22em 0 -0.18em;
+}
+@container (max-width: 640px) {
+  .multi .lap-features i {
+    display: none;
+  }
+}
+@container (max-width: 417px) {
+  .lap-fork {
+    gap: 0.46em;
+  }
+  .lap-key {
+    padding-inline: 0.76em;
+    font-size: min(3.72cqw, max(10px, 2.75dvh));
+  }
+  .lap-key.multi {
+    font-size: min(3.12cqw, 11px);
+  }
+  .lap-direction em,
+  .lap-key i {
+    display: none;
+  }
+}
+@container (max-width: 355px) {
+  .lap-strip:has(button) b {
+    display: none;
+  }
+  .lap-strip {
+    padding-inline: 0.4em;
+    gap: 0.22em;
+  }
+}
+@container (max-width: 268px) {
+  .lap-strip:has(button) {
+    max-width: 100%;
+    font-size: 10px;
+    gap: 0.15em;
+  }
+  .lap-strip button {
+    width: 24px;
+    flex-shrink: 0;
+  }
+  .forecast {
+    white-space: normal;
+    margin-left: 0.1em;
+  }
+  .lap-key.multi {
+    font-size: min(4.1cqw, 10px);
+  }
+  .lap-key.multi .lap-features {
+    gap: 0.5em;
+  }
+  .multi .lap-direction {
+    justify-content: center;
+  }
+  .multi .lap-direction small {
+    display: none;
+  }
+  .multi .lap-direction em {
+    display: inline;
+  }
+  .lap-key.multi .lap-direction b {
+    font-size: 1.05em;
+  }
+}
+@media (aspect-ratio < 1/1), (max-width: 474px) {
+  .exhibit.circuit .display {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 2dvh;
+    padding: 1.5dvh 0 3dvh;
+  }
+  .exhibit.circuit .legend {
+    grid-area: 2/1;
+    align-items: center;
+    text-align: center;
+  }
+  .exhibit.circuit .legend b {
+    font-size: min(11vw, 7dvh);
+  }
+  .lap-preview {
+    grid-area: 1/1;
+    height: 100%;
+  }
+}
+@media (aspect-ratio < 1/1) and (max-height: 690px), (max-width: 474px) and (max-height: 690px) {
+  .exhibit.circuit .display {
+    padding: 0 0 1.7dvh;
+    gap: 1dvh;
+  }
+  .exhibit.circuit .legend b {
+    font-size: min(9vw, 6dvh);
+  }
+  .exhibit.circuit .legend p {
+    font-size: clamp(13px, 3.8vw, 16px);
+  }
+  .exhibit.circuit .legend > span {
+    font-size: 12px;
+  }
+}
+/* Short portrait windows leave little vertical space above the catalog.
+   Put the chart beside its key and share the lap buttons across both. */
+@media (3/4 <= aspect-ratio < 1/1) and (max-height: 570px), (max-width: 474px) and (aspect-ratio >= 1/1) {
+  .lap-preview {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .lap-strip {
+    grid-column: 1/-1;
+    font-size: clamp(10px, 2.9cqw, 13px);
+  }
+  .lap-key {
+    font-size: min(1.95cqw, 10px);
+    padding-inline: 0.65em;
+  }
+  .lap-key.multi {
+    font-size: min(2.4cqw, 10px);
+  }
+  .lap-key.multi .lap-features {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.15em 0.5em;
+  }
+  .multi .lap-direction {
+    justify-content: center;
+  }
+  .lap-key i,
+  .lap-direction em,
+  .multi .lap-direction small {
+    display: none;
+  }
+}
+@media (max-width: 474px) and (max-height: 420px) {
+  .exhibit.circuit .display {
+    padding-bottom: 2px;
+    gap: 1px;
+  }
+  .exhibit.circuit .legend {
+    flex-flow: row wrap;
+    justify-content: center;
+    gap: 0 1.4vw;
+  }
+  .exhibit.circuit .legend > span {
+    font-size: min(2.85vw, 3.12dvh);
+  }
+  .exhibit.circuit .legend b {
+    font-size: min(3.75vw, 4.375dvh);
+  }
+  .exhibit.circuit .legend p,
+  .exhibit.circuit .legend .course-grade {
+    font-size: min(3.125dvh, 12px);
+    flex-basis: 100%;
+  }
+  .lap-preview {
+    gap: 1px;
+  }
+  .lap-key.multi {
+    font-size: min(2.1cqw, 8px);
+    gap: 0;
+  }
+  .lap-key.multi .lap-features {
+    gap: 0 0.45em;
+  }
+}
+@media (475px <= width < 520px) and (max-height: 360px) {
+  .exhibit.circuit .legend b {
+    font-size: min(5.4vw, 8dvh);
+  }
+  .exhibit.circuit .legend p {
+    font-size: 12px;
+  }
+  .lap-preview {
+    height: 100%;
+    gap: 1px;
+  }
+  .lap-key.multi {
+    font-size: 8px;
+    gap: 0;
+  }
+}
