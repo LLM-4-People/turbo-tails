@@ -99,8 +99,9 @@ function directions(c, pens, fork, p, compact = false) {
     c.restore()
 
     const x = side * (short ? 91 : 96)
+    const width = short ? 140 : 152
     if (compact) {
-      label(c, brief, x, -1, 18, face, 'center', 0, false)
+      label(c, brief, x, -1, 18, face, 'center', 0, false, width)
       continue
     }
     c.save()
@@ -108,27 +109,29 @@ function directions(c, pens, fork, p, compact = false) {
     c.scale(0.72, 0.72)
     if (short) fill(c, cone, face)
     else if (fork.noBoxes) fill(c, chevron, face)
-    else label(c, '?', 0, 2, 35, face)
+    else label(c, '?', 0, 2, 35, face, 'center', 0, true, 30)
     c.restore()
-    label(c, distance, x + (short ? 13 : 0), -12, 27, face)
-    if (!short) label(c, marker, x + 55, -12, 24, face)
-    label(c, detail, x, 11, 18, lit ? ink : 'white', 'center', 0, false)
+    label(c, distance, x + (short ? 13 : 0), -12, 27, face, 'center', 0, true, short ? 88 : 78)
+    if (!short) label(c, marker, x + 55, -12, 24, face, 'center', 0, true, 22)
+    label(c, detail, x, 11, 18, lit ? ink : 'white', 'center', 0, false, width)
   }
 }
 
 function meter(c, pens, title, ratio, hue, icon, angle) {
   const { plate, label, stripe, glint } = pens
-  plate(c, -163, -24, 306, 48, hue)
-  label(c, title, -100, 0, 21, 'white', 'left', 0, false)
-  stripe(c, 25, -6, 104, 12, '#061232')
+  // Reserve the pointer's full rotation even while the kart is aligned.
+  const start = 78, width = 104
+  plate(c, -186, -24, 376, 48, hue)
+  label(c, title, -48, 0, 21, 'white', 'center', 0, false, 158)
+  stripe(c, start, -6, width, 12, '#061232')
   if (ratio > 0) {
-    stripe(c, 25, -6, 104 * ratio, 12, hue)
-    if (ratio >= 0.9) glint(c, 25 + 104 * ratio, 0, 7)
+    stripe(c, start, -6, width * ratio, 12, hue)
+    if (ratio >= 0.9) glint(c, start + width * ratio, 0, 7)
   }
-  badge(c, pens, -145, hue, icon)
+  badge(c, pens, -168, hue, icon)
   if (angle !== undefined) {
     c.save()
-    c.translate(1, 0)
+    c.translate(54, 0)
     c.rotate(angle)
     c.scale(0.79, 0.79)
     fill(c, chevron, hue)
@@ -167,8 +170,8 @@ function warning(c, pens, danger, exposure) {
     c.stroke()
   }
   const name = title.toUpperCase()
-  label(c, distance > 0 ? tr(words.weatherHazardDistance, name, Math.ceil(distance)) : name, 0, -9, 20, hue)
-  label(c, hint, 0, 11, 20, 'white', 'center', 0, false)
+  label(c, distance > 0 ? tr(words.weatherHazardDistance, name, Math.ceil(distance)) : name, 0, -9, 20, hue, 'center', 0, true, 250)
+  label(c, hint, 0, 11, 20, 'white', 'center', 0, false, 250)
   // Keep the hazard icon on the unsafe shoulder and point away from it.
   c.save()
   c.scale(-side, 1)
@@ -185,24 +188,24 @@ function controls(c, pens, voyage, d, touch, slot, pad) {
   const frozen = voyage.kind === glacier
   const hue = routeColor(voyage.kind)
   const distance = voyage.start - d
-  plate(c, -201, -29, 389, 58, hue)
-  badge(c, pens, -185, hue, icon)
-  label(c, title.toUpperCase(), -93, -9, 22, hue)
+  plate(c, -204, -29, 403, 58, hue)
+  badge(c, pens, -188, hue, icon)
+  label(c, title.toUpperCase(), -88, -9, 22, hue, 'center', 0, true, 122)
   const detail = distance > 0 ? tr(words.weatherPassageAhead, Math.ceil(distance))
     : frozen ? tr(words.weatherSlipperyRoad) : voyage.kind === sky ? tr(words.weatherFollowGold) : voyage.noBoxes ? tr(words.weatherAimForBoost) : tr(words.weatherItemBoxes)
-  label(c, detail, -93, 11, 18, 'white', 'center', 0, false)
+  label(c, detail, -88, 11, 18, 'white', 'center', 0, false, 122)
   for (const action of ['drift', 'brake']) {
     const drift = action === 'drift'
-    const x = drift ? 20 : 130
-    if (frozen) label(c, drift ? tr(words.driftAction).toUpperCase() : tr(words.weatherSurfaceGrip).toUpperCase(), x, -9, 18, hue)
+    const x = drift ? 31 : 141
+    if (frozen) label(c, drift ? tr(words.driftAction).toUpperCase() : tr(words.weatherSurfaceGrip).toUpperCase(), x, -9, 18, hue, 'center', 0, true, 102)
     else {
       c.save()
-      c.translate(x - 45, -10)
+      c.translate(x - 43, -10)
       c.rotate(drift ? -Math.PI / 2 : Math.PI / 2)
       c.scale(0.56, 0.56)
       fill(c, chevron, hue)
       c.restore()
-      label(c, drift ? tr(words.weatherClimbControl) : tr(words.weatherDiveControl), x + 9, -9, 18, hue)
+      label(c, drift ? tr(words.weatherClimbControl) : tr(words.weatherDiveControl), x + 10, -9, 18, hue, 'center', 0, true, 78)
     }
     const key = touch ? touchKeys[action] : pens.raceLabel(slot === 2 ? 1 : 0, action, pad, !!slot)
     label(c, key, x, 11, 18, 'white', 'center', 0, false, 102)
@@ -218,9 +221,9 @@ function surface(c, pens, voyage, p) {
   const { center, radius } = frozenLane(voyage, p.d)
   plate(c, -165, -26, 319, 52, hue)
   badge(c, pens, -148, hue, passages[glacier].icon)
-  label(c, packed ? tr(words.weatherSnow) : tr(words.weatherIce), -62, -9, 21, packed ? 'white' : hue)
+  label(c, packed ? tr(words.weatherSnow) : tr(words.weatherIce), -62, -9, 21, packed ? 'white' : hue, 'center', 0, true, 92)
   const effect = p.frost ? tr(words.weatherSurfaceSlip) : packed ? tr(words.weatherSurfaceGrip) : tr(words.speed)
-  label(c, effect, -62, 10, 17, p.frost ? yellow : 'white', 'center', 0, false)
+  label(c, effect, -62, 10, 17, p.frost ? yellow : 'white', 'center', 0, false, 92)
   c.save()
   c.translate(71, -1)
   stripe(c, -75, -10, 146, 20, ink)
@@ -234,11 +237,12 @@ function surface(c, pens, voyage, p) {
 
 function advice(c, pens, title, line, hue, icon) {
   const { plate, label } = pens
-  const half = Math.max(122, title.length * 7.5 + 36, line.length * 4.65 + 42)
-  plate(c, -half - 6, -29, half * 2, 58, hue)
-  badge(c, pens, -half + 3, hue, icon)
-  label(c, title.toUpperCase(), 14, -9, 24, hue)
-  label(c, line, 14, 11, 18, 'white', 'center', 0, false)
+  const half = clamp(Math.max(title.length * 7.5 + 36, line.length * 4.65 + 42), 122, 197)
+  const width = half * 2 - 60
+  plate(c, 5 - half, -29, half * 2, 58, hue)
+  badge(c, pens, 14 - half, hue, icon)
+  label(c, title.toUpperCase(), 25, -9, 24, hue, 'center', 0, true, width)
+  label(c, line, 25, 11, 18, 'white', 'center', 0, false, width)
 }
 
 // An urgent sign may occupy the onset of a front. Keep enough time to
@@ -301,7 +305,7 @@ export function routeCard(c, w, p, header, H, W, touch, pens, slot = 0, pad) {
     const hue = p.rescue > reformTick ? '#ff8795' : ice
     const timer = decimal(Math.ceil((10 * p.rescue) / hz) / 10)
     meter(c, pens, tr(words.weatherRespawnTimer, timer), pct, hue)
-    label(c, tr(words.weatherKnockout), -145, 2, 23, ink)
+    label(c, tr(words.weatherKnockout), -168, 2, 23, ink, 'center', 0, true, 46)
   } else if (danger && (!jump || danger.distance < gap.start - p.d)) {
     warning(c, pens, danger, p.exposure)
   } else if (jump) {
@@ -312,10 +316,11 @@ export function routeCard(c, w, p, header, H, W, touch, pens, slot = 0, pad) {
     if (!choose) enter((jumpLead - distance) / 12)
     plate(c, -190, -28, 368, 56, hue)
     badge(c, pens, -174, hue, ramp)
-    label(c, ready ? tr(words.mapJump).toUpperCase() : p.v >= target ? tr(words.weatherJumpStraight) : tr(words.weatherJumpAccelerate), -55, -7, 25, hue)
-    label(c, tr(words.weatherJumpTargetSpeed, Math.ceil(target * 3.6)), -55, 12, 19, 'white', 'center', 0, false)
+    const title = ready ? tr(words.mapJump).toUpperCase() : p.v >= target ? tr(words.weatherJumpStraight) : tr(words.weatherJumpAccelerate)
+    label(c, title, -55, -7, 25, hue, 'center', 0, true, 158)
+    label(c, tr(words.weatherJumpTargetSpeed, Math.ceil(target * 3.6)), -55, 12, 19, 'white', 'center', 0, false, 158)
     stripe(c, 41, -27, 119, 52, hue)
-    label(c, tr(words.meters, Math.ceil(distance)), 106, 0, 29, ink)
+    label(c, tr(words.meters, Math.ceil(distance)), 106, 0, 29, ink, 'center', 0, true, 100)
   } else if (choose) {
     enter((p.d + lead - fork.start) / 14)
     directions(c, pens, fork, p)

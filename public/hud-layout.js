@@ -1,14 +1,28 @@
 import { clamp } from './math.js'
 import { visualDefaults } from './visual-options.js'
 
+// Reserve the same center column before, during and after an event. This
+// keeps long split-screen names still when the event description appears.
+export const eventWidth = 420
+export const inventoryHeight = stack => stack ? 190 : 158
+export const inventoryWidth = stack => stack ? 197 : 334
+
 // On short split views, fit the stack next to or below both the fork
 // arrows and the pickup callout. Hold its size even when the signs leave.
 export function inventoryScale(width, belt, header, stack) {
-  if (!stack) return Math.min(1, (belt - 116) / 158)
+  const height = inventoryHeight(stack)
+  if (!stack) return Math.min(1, (belt - 116) / height)
   const right = width / 2 - 16, below = belt - header
   const arrows = Math.max(right - 220, below - 78)
   const award = Math.max(right - 124, below - 152)
-  return Math.min(190, belt - 116, arrows, award) / 190
+  return Math.min(height, belt - 116, arrows, award) / height
+}
+
+// Allow full-size feedback above the items. Beside them, leave space
+// for the entire plate, its animated disc and the text outline.
+export function cueWidth({ W, belt, narrow }, k, y) {
+  if (!k || y + 26 <= belt - k * inventoryHeight(narrow)) return
+  return W - 2 * (24 + k * inventoryWidth(narrow))
 }
 
 // Measure the controls in CSS pixels and lay out the HUD in the same
@@ -35,6 +49,9 @@ export function hudLayout(width, cssHeight, right, controls, settings, lesson = 
   const narrow = W < 1000 || edge - W / 2 < 415
   const showMap = !lesson && (settings.minimap ?? visualDefaults.minimap)
   const overhead = showMap && H > W * 1.26
+  // A wide route badge reaches 18 + 220 × 1.05 units left of center.
+  // Leave six more for the name outline and tall accents.
+  const nameEnd = narrow || overhead ? edge - 182 : W / 2 - 255
   let mapWidth = 0
   if (showMap) {
     // Reserve the whole item stack even with an empty inventory. The
@@ -50,5 +67,5 @@ export function hudLayout(width, cssHeight, right, controls, settings, lesson = 
     ? Math.max(114, mapX * unit < right ? toolsBottom / unit + 8 : 0)
     : bottom - mapWidth / 2
   const belt = !mapWidth || overhead ? bottom : mapTop - 12
-  return { scale, W, H, edge, bottom, narrow, overhead, mapX, mapTop, mapWidth, belt }
+  return { scale, W, H, edge, nameEnd, bottom, narrow, overhead, mapX, mapTop, mapWidth, belt }
 }
