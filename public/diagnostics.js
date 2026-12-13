@@ -7,7 +7,8 @@ import { reportJournal } from './report-journal.js'
 // values, raw controls or traces. Only fixed-size counters survive a frame.
 export function raceDiagnostics(window, session, touch, localPlay, signal) {
   const { document, performance } = window
-  let record, meter, started, waiting, allowed, error, slot, firstDraw
+  let record, meter, allowed, error, slot
+  let requested, started, active, holding, waiting
   function restrict(limit) {
     // Turning on sharing is prospective. Turning it off also covers an
     // attempt in progress, even if the player changes their mind again.
@@ -31,14 +32,26 @@ export function raceDiagnostics(window, session, touch, localPlay, signal) {
   window.addEventListener('unhandledrejection', () => fault('promiseErrors'), { signal })
   document.addEventListener('webglcontextlost', () => count('contextLosses'), { signal, capture: true })
 
-  function begin(online, cup, requestedAt) {
+  function visible() {
+    return !document.hidden && document.hasFocus()
+  }
+
+  // A departure can wait for the circuit before it owns a race meter.
+  // Discard this timestamp on any interruption, even during that wait.
+  function request() {
+    requested = visible() ? performance.now() : undefined
+  }
+
+  function begin(online, cup, requestedAt = requested) {
+    requested = undefined
     allowed = journal.mode
     if (!allowed) return
     const { world, local } = session
-    started = requestedAt
+    active = visible()
+    started = active ? requestedAt : undefined
     slot = local[0]
     waiting = undefined
-    firstDraw = true
+    holding = false
     error = false
     record = newReport()
     record.mode = online ? 'online' : world.lesson ? 'tutorial' : local.length > 1 ? 'split' : 'solo'
@@ -49,35 +62,60 @@ export function raceDiagnostics(window, session, touch, localPlay, signal) {
     meter = raceMeter(record, world, slot)
   }
 
-  function confirm(world, rebase) {
-    meter?.confirm(world, rebase)
+  function mark() {
+    if (record) return performance.now()
+  }
+  function confirm(world, rebase, now) {
+    if (holding) network(false, now)
+    meter?.confirm(world, rebase, now)
   }
 
+  // An interruption stops the visible clock without splitting one
+  // prediction hold into several incidents. Only accepted updates end it.
+  function stopWait(now) {
+    if (waiting === undefined) return
+    if (record) count('networkWaitMs', Math.max(0, Math.round((now ?? performance.now()) - waiting)))
+    waiting = undefined
+  }
   function interrupt() {
+    requested = started = undefined
+    active = false
+    stopWait()
     meter?.interrupt()
   }
-  function network(stalled) {
-    if (!record || record.mode !== 'online' || stalled === (waiting !== undefined)) return
-    if (stalled) {
-      waiting = performance.now()
-      count('networkStalls')
-      interrupt()
-    } else {
-      count('networkWaitMs', Math.max(0, Math.round(performance.now() - waiting)))
-      waiting = undefined
+  function resume(recovering) {
+    if (record?.mode !== 'online' || session.screen !== 'race' || !visible()) return
+    active = true
+    // A reconnect freezes paints until rebase. Resume its visible wait
+    // immediately while leaving the frame clock for the next live draw.
+    if (recovering && session.paused) network(true)
+  }
+  function network(stalled, now) {
+    if (!record || record.mode !== 'online') return
+    if (!stalled) {
+      stopWait(now)
+      holding = false
+    } else if (active && waiting === undefined) {
+      waiting = now ?? performance.now()
+      if (!holding) count('networkStalls')
+      holding = true
+      started = undefined
+      meter.interrupt()
     }
   }
 
   // Sample the primary local seat only. Its confirmed finish and race
   // position always come from the simulation, never a replay camera.
-  function draw(input, pad, stalled, focused) {
+  function draw(input, pad, stalled, focused, entry, stepped, rendering, steps, surface) {
     if (!record) return
-    network(stalled)
-    if (firstDraw) {
-      firstDraw = false
-      count('loadMs', Math.max(0, Math.round(performance.now() - started)))
+    if (!focused) return interrupt()
+    active = true
+    const now = performance.now()
+    if (stalled) return network(true, now)
+    if (started !== undefined) {
+      count('loadMs', Math.max(0, Math.round(now - started)))
+      started = undefined
     }
-    if (!focused || stalled) return interrupt()
     const status = touch.status
     if (status === 'stale' && record.tilt !== 'stale') count('tiltDrops')
     record.tilt = status
@@ -85,7 +123,7 @@ export function raceDiagnostics(window, session, touch, localPlay, signal) {
       touch.visible(session.local.length > 1) ? 'touch' : 'keys'
     record.autoGas = Number(!!(touch.automatic || !session.world.lesson && session.settings.aids[0].autoGas))
     error = false
-    meter.sample(performance.now(), session.world, input)
+    meter.sample(now, session.world, input, entry, stepped, rendering, steps, surface)
   }
 
   function end(reason) {
@@ -102,5 +140,5 @@ export function raceDiagnostics(window, session, touch, localPlay, signal) {
     journal.append(results, allowed)
   }
 
-  return { journal, begin, end, interrupt, confirm, count, network, draw }
+  return { journal, request, begin, end, interrupt, resume, confirm, count, network, mark, draw }
 }

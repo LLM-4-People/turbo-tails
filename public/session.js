@@ -1219,7 +1219,6 @@ export function createSession(window, locale, seedSource = newSeed) {
         confirmedAt = performance.now()
         if (resuming) {
           diagnostics.count('reconnects')
-          diagnostics.network(false)
           retiring?.close(closeCode.normal)
           retiring = null
           controls.consumeItems()
@@ -1282,8 +1281,9 @@ export function createSession(window, locale, seedSource = newSeed) {
     const config = series ? { ...options, circuit: series.courses[series.played] } : options
     begin(seed, config, profiles.slice(0, mode === 'split' ? 2 : 1), undefined, series)
   }
-  function begin(seed, config, drivers, slot, series, requestedAt = performance.now()) {
-    if (loading.wait(config.circuit, drivers[0], () => begin(seed, config, drivers, slot, series, requestedAt))) return
+  function begin(seed, config, drivers, slot, series, pending = false) {
+    if (!pending) diagnostics.request()
+    if (loading.wait(config.circuit, drivers[0], () => begin(seed, config, drivers, slot, series, true))) return
     diagnostics.end('restart')
     reset()
     silence()
@@ -1297,12 +1297,15 @@ export function createSession(window, locale, seedSource = newSeed) {
     lastDrift = false
     online = slot !== undefined
     session.local = online ? [slot] : drivers.map((_, i) => i)
-    diagnostics.begin(online, cup, requestedAt)
+    diagnostics.begin(online, cup)
     assists = session.local.map(createAssist)
     session.paused = false
     film = session.world.lesson ? null : cameraRoll(session.world, session.local)
     prediction = online
-      ? predictRace(session.world, slot, film, () => notice(tr(words.menuUnstableConnection)), diagnostics.confirm)
+      ? predictRace(session.world, slot, film, () => {
+        diagnostics.network(true)
+        notice(tr(words.menuUnstableConnection))
+      }, (world, rebase) => diagnostics.confirm(world, rebase, confirmedAt))
       : null
     clips = []
     playback = null
@@ -1644,6 +1647,7 @@ export function createSession(window, locale, seedSource = newSeed) {
     else if (session.screen === 'pause') {
       session.paused = !!resumeBy
       closeDialog()
+      diagnostics.resume(!!resumeBy)
       last = performance.now()
     } else closeDialog()
   }
@@ -2089,7 +2093,10 @@ export function createSession(window, locale, seedSource = newSeed) {
         releaseInputs()
       }
     },
-    resume: sonyPads.resume,
+    resume() {
+      diagnostics.resume(!!resumeBy)
+      return sonyPads.resume()
+    },
     menu: () => session.screen !== 'race',
     menuOwner,
     players: () => session.world && !session.world.done ? session.local.length : 0,
@@ -2172,6 +2179,7 @@ export function createSession(window, locale, seedSource = newSeed) {
   let exhibit
   let lastDrift = false
   function frame(now) {
+    const entry = diagnostics.mark()
     const pads = poll(now)
     if (session.screen === 'test') showPads(pads)
     if (session.screen === 'pair') showPairing(pads)
@@ -2220,10 +2228,12 @@ export function createSession(window, locale, seedSource = newSeed) {
       const showTouch = touch.visible(split)
       touch.show(showTouch && !modal.open)
       const focused = !modal.open && !document.hidden && document.hasFocus()
+      let stepped, steps
       if (!document.hidden || online) {
         const elapsed = Math.min(catchUpSeconds, Math.max(0, now - last) / 1000)
         acc += elapsed
-        let count=frameSteps(elapsed*hz,acc*hz)
+        steps = frameSteps(elapsed * hz, acc * hz)
+        let count = steps
         if (online) prediction.flush()
         const active = (online || count > 0) && focused && !prediction?.stalled()
         const auto = active && touch.automatic
@@ -2250,6 +2260,7 @@ export function createSession(window, locale, seedSource = newSeed) {
           if (!online) controls.consumeItems()
           acc -= 1 / hz
         }
+        stepped = diagnostics.mark()
         if (!modal.open && !document.hidden) {
           if (session.controllers && settings.rumble && document.hasFocus()) {
             for (let i = 0; i < session.local.length; i++)
@@ -2272,8 +2283,10 @@ export function createSession(window, locale, seedSource = newSeed) {
       if (!document.hidden) {
         if (showTouch) touch.bonus(scene.players[session.local[0]])
         const stalled = online && prediction.stalled()
-        render(interpolate(scene, acc * hz, stalled), session.local, settings, showTouch, online, null, pads)
-        if (!session.paused) diagnostics.draw(inputs[session.local[0]], controls.padDriving, stalled, focused)
+        const rendering = diagnostics.mark()
+        const surface = render(interpolate(scene, acc * hz, stalled), session.local, settings, showTouch, online, null, pads)
+        if (!session.paused) diagnostics.draw(inputs[session.local[0]], controls.padDriving, stalled, focused,
+          entry, stepped, rendering, steps, surface)
         if (!modal.open && !session.paused) cadence.draw(now)
       }
     }

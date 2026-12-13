@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { request } from 'node:http'
 import { connect, createServer } from 'node:http2'
 import { test } from 'node:test'
-import { newReport, reportBytes, reportPath } from '../public/race-report.js'
+import { newReport, reportBytes, reportPath, reportSchema, validReport } from '../public/race-report.js'
 import { serve } from '../scripts/delivery.js'
 import { localServer } from '../scripts/local-server.js'
 import { runtimeLimits } from '../scripts/runtime.js'
@@ -57,6 +57,48 @@ test('only the exact report schema enters the sink, once and in canonical order'
   for (const method of ['GET', 'HEAD', 'OPTIONS', 'PUT']) assert.equal(await post('', {}, method), 404)
   assert.equal(await post(body, {}, 'POST', reportPath + '?extra'), 404)
   assert.equal(entries.length, 1)
+})
+
+test('older clients keep their exact schema and cannot mix fields between versions', async t => {
+  const { entries, post } = await fixture(t)
+  const old = newReport(1)
+  old.frames = 210
+  old.slowFrames = 12
+  const send = record => post(JSON.stringify(record))
+  assert.equal(await send(old), 204)
+  assert.equal(await send({ ...old, measuredFrames: 0 }), 400)
+  assert.equal(await send({ ...old, version: 2 }), 400)
+  assert.equal(await send({ ...newReport(), version: 1 }), 400)
+  assert.deepEqual(entries, [{ turboTails: old, build: 'development' }])
+})
+
+test('timing counters are bounded by the frames and updates they describe', () => {
+  const sample = {
+    ...newReport(), frames: 10, measuredFrames: 8, slowFrames: 2, stalls: 1, slowGap: 2,
+    stallGap: 1, catchupFrames: 4, canvasFrames: 3, reducedFrames: 5, totalGapMs: 170, worstGapMs: 104,
+  }
+  assert.ok(validReport(sample))
+  for (const change of [
+    { frames: 7 }, { catchupFrames: 9 }, { reducedFrames: 6 }, { slowRender: 1 }, { stalls: 0 },
+    { slowGap: 0 }, { slowFrames: 1 }, { stallMixed: 1 }, { worstGapMs: 171 }, { totalRenderMs: 1.5 },
+    { stateGaps: 1 }, { mode: 'online', maxStateGapMs: 4 }, { totalUpdateMs: reportSchema.totalUpdateMs + 1 },
+    { slowGap: -1 }, { stallGap: '1' }, { measuredFrames: Infinity },
+  ]) assert.equal(validReport({ ...sample, ...change }), false)
+  assert.equal(validReport({ ...newReport(), totalFeedbackMs: 1 }), false)
+  assert.ok(validReport({ ...sample, mode: 'online', stateGaps: 15, maxStateGapMs: 110 }))
+  assert.throws(() => newReport(0), RangeError)
+})
+
+test('missing v2 stage counts fit the unmeasured intervals, including stalls as a subset', () => {
+  const row = { ...newReport(), frames: 20, measuredFrames: 20, slowFrames: 15, stalls: 10 }
+  assert.equal(validReport(row), false)
+  const partial = { ...row, measuredFrames: 18, slowFrames: 10, stalls: 4, slowRender: 7, stallRender: 1 }
+  assert.equal(validReport(partial), false)
+  assert.equal(validReport({ ...partial, stallRender: 4 }), false)
+  assert.equal(validReport({ ...partial, slowRender: 8 }), false)
+  assert.equal(validReport({ ...partial, slowRender: 9, stallRender: 2 }), false)
+  assert.ok(validReport({ ...partial, slowRender: 8, stallRender: 2 }))
+  assert.ok(validReport({ ...newReport(1), frames: 2, slowFrames: 3 }))
 })
 
 test('reports require the browser origin and preserve the public authority through HTTPS termination', async t => {

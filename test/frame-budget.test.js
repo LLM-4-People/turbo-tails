@@ -57,7 +57,8 @@ function driver({ texture = 8192, viewport = [8192, 8192], backing = viewport } 
   })
   return {
     draw(w, h, across = 1, down = 1, budget = pixels) {
-      resize(w, h, budget, across, down)
+      const reduced = resize(w, h, budget, across, down)
+      assert.equal(reduced, canvas.width < w || canvas.height < h)
       return [canvas.width, canvas.height]
     },
     reads: () => reads,

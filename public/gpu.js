@@ -625,7 +625,7 @@ export function raceSurface(gl) {
   const [x, y] = gl.getParameter(gl.MAX_VIEWPORT_DIMS)
   if (side < size || Math.min(x, y) < shadowEdge) throw Error('Scene exceeds WebGL limits')
   const maxW = Math.min(side, x), maxH = Math.min(side, y)
-  let width, height, budget, cols, rows
+  let width, height, budget, cols, rows, reduced
   function fit(w, h, limit, a, b) {
     const ratio = Math.min(1, (a & ~1) / w, (b & ~1) / h)
     if (!(ratio > 0)) return false
@@ -633,7 +633,7 @@ export function raceSurface(gl) {
     return matchesBuffer(gl)
   }
   return (w, h, limit, across, down) => {
-    if (w === width && h === height && budget === limit && cols === across && rows === down) return
+    if (w === width && h === height && budget === limit && cols === across && rows === down) return reduced
     if (!fit(w, h, limit, across * maxW, down * maxH) &&
         !fit(w, h, limit, gl.drawingBufferWidth, gl.drawingBufferHeight))
       throw Error('Drawing buffer unavailable')
@@ -642,6 +642,8 @@ export function raceSurface(gl) {
     budget = limit
     cols = across
     rows = down
+    reduced = gl.canvas.width < w || gl.canvas.height < h
+    return reduced
   }
 }
 
@@ -744,8 +746,9 @@ export async function createRenderer(canvas, art, images, progress, studio, sign
   }
   const { drawView, install, preparePilots } = scene
   const budget = frameBudget()
-  let limit
+  let limit, reduced
   return {
+    get reduced() { return reduced },
     install,
     preparePilots,
     interrupt: budget.interrupt,
@@ -761,7 +764,7 @@ export async function createRenderer(canvas, art, images, progress, studio, sign
     dispose,
     view(i, split, horizontal, ...args) {
       const cols = split && !horizontal ? 2 : 1, rows = horizontal ? 2 : 1
-      if (!i) resize(canvas.width, canvas.height, limit, cols, rows)
+      if (!i) reduced = resize(canvas.width, canvas.height, limit, cols, rows)
       const width = surface.width / cols
       const height = surface.height / rows
       return drawView(...args, limit < 420000, [

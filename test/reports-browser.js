@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { reportHistory, reportPath, reportSchema, validBuild, validReport } from '../public/race-report.js'
+import { frameGroups, reportHistory, reportPath, reportSchema, validBuild, validReport } from '../public/race-report.js'
 
 export async function reportsBrowser({ page, go, wait }) {
   const p = await page(false, true)
@@ -105,6 +105,10 @@ export async function reportsBrowser({ page, go, wait }) {
       assert.equal(report.renderer, 'canvas')
       assert.equal(report.locale, 'fr')
       assert.ok(report.frames > 0 && report.frameMs95 > 0)
+      assert.equal(report.measuredFrames, report.frames)
+      assert.equal(report.canvasFrames, report.frames)
+      for (const [prefix, count] of [['slow', report.slowFrames], ['stall', report.stalls]])
+        assert.equal(frameGroups.reduce((n, group) => n + report[prefix + group], 0), count)
       assert.ok(report.frameMs50 <= report.frameMs95 && report.frameMs95 <= report.frameMs99)
     }
     const [local, shared] = rows.map(row => row.turboTails)

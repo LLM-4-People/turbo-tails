@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { getEventListeners } from 'node:events'
 import { test } from 'node:test'
 import { raceDiagnostics } from '../public/diagnostics.js'
+import { predictRace } from '../public/prediction.js'
+import { snapshot } from '../public/protocol.js'
 import { validReport } from '../public/race-report.js'
 import { inputSession } from './input-session.js'
 import { itemRoad } from './item-fixture.js'
@@ -14,6 +16,7 @@ function fixture(t, local = [0]) {
   session.local = local
   session.audio = { audioState: () => 'running' }
   const touch = { status: 'off', visible: () => false }
+  document.hasFocus = () => true
   document.getElementById = id => id === 'world' ? { hidden: false } : null
   const data = new Map(), posts = []
   let now = 100
@@ -32,17 +35,21 @@ function fixture(t, local = [0]) {
     },
   })
   const diagnostics = raceDiagnostics(window, session, touch, false, signal)
-  function draw(ms, focused = true, pad = false, stalled = false) {
+  function mark(ms) {
+    now += ms
+    return diagnostics.mark()
+  }
+  function draw(ms, focused = true, pad = false, stalled = false, ...timing) {
     now += ms
     world.tick++
-    diagnostics.draw(gas, pad, stalled, focused)
+    diagnostics.draw(gas, pad, stalled, focused, ...timing)
   }
   function last() {
     const report = diagnostics.journal.records.at(-1).turboTails
     assert.ok(validReport(report))
     return report
   }
-  return { diagnostics, draw, last, posts, session, touch, world }
+  return { diagnostics, draw, last, mark, posts, session, touch, world }
 }
 
 test('only active time and the first local seat enter one report for a shared race', t => {
@@ -77,7 +84,7 @@ test('only active time and the first local seat enter one report for a shared ra
 })
 
 test('interrupted online attempts count each hold once, including the final disconnect', t => {
-  const { diagnostics, draw, last, posts, world } = fixture(t, [1])
+  const { diagnostics, draw, last, mark, posts, world } = fixture(t, [1])
   const { begin, confirm, count, end, journal, network } = diagnostics
   assert.ok(journal.setMode(2))
   world.players[1].car = 2
@@ -86,9 +93,10 @@ test('interrupted online attempts count each hold once, including the final disc
   count('socketDrops')
   network(true)
   network(true)
-  draw(3100)
+  mark(3100)
   count('reconnects')
-  confirm(world, true)
+  confirm(world, true, mark(0))
+  draw(0)
   draw(16)
   network(true)
   draw(280, true, false, true)
@@ -105,6 +113,177 @@ test('interrupted online attempts count each hold once, including the final disc
   assert.equal(report.networkWaitMs, 3380)
   assert.equal(report.frames, 1)
   assert.equal(report.worstMs, 16)
+})
+
+test('interrupted departures never report the time spent away as startup work', t => {
+  for (const when of ['request', 'loading', 'before paint', 'focus', 'stalled', 'active']) {
+    const { diagnostics, draw, last, mark, session, world } = fixture(t)
+    const { begin, confirm, end, interrupt, request } = diagnostics
+    session.document.hidden = when === 'request'
+    request()
+    session.document.hidden = false
+    mark(8)
+    if (when === 'loading') interrupt()
+    begin(true, null)
+    if (when === 'before paint') interrupt()
+    mark(59992)
+    draw(16, when !== 'focus', false, when === 'stalled')
+    confirm(world, false, mark(0))
+    draw(10)
+    end('left')
+    assert.equal(last().loadMs, when === 'active' ? 60016 : 0, when)
+  }
+})
+
+test('a prediction wait ends on the accepted arrival before a late or hidden next paint', t => {
+  const { diagnostics, draw, last, mark, world } = fixture(t)
+  const { begin, confirm, end, interrupt } = diagnostics
+  begin(true, null, 100)
+  const race = predictRace(world, 0, { capture() {} }, undefined, (w, reset) => confirm(w, reset, mark(0)))
+  const stale = snapshot(world)
+  draw(10)
+  draw(13)
+  draw(17, true, false, true)
+  mark(5)
+  race.receive(stale)
+  mark(20)
+  race.receive(snapshot(world))
+  draw(175)
+  interrupt()
+  draw(60000)
+  end('left')
+  assert.equal(last().networkStalls, 1)
+  assert.equal(last().networkWaitMs, 25)
+  assert.equal(last().frames, 1)
+  assert.equal(last().stateGaps, 0)
+})
+
+test('one wait spans submission and visible segments without counting hidden time twice', t => {
+  const { diagnostics, draw, last, mark, world } = fixture(t)
+  const { begin, confirm, end, interrupt, network } = diagnostics
+  begin(true, null, 100)
+  draw(10)
+  network(true)
+  draw(17, true, false, true)
+  mark(3)
+  interrupt()
+  network(true)
+  draw(60000, false, false, true)
+  draw(5, true, false, true)
+  confirm(world, false, mark(25))
+  interrupt()
+  network(true)
+  confirm(world, true, mark(10000))
+  end('left')
+  assert.equal(last().networkStalls, 1)
+  assert.equal(last().networkWaitMs, 45)
+})
+
+test('a reconnect resumes timing on focus without waiting for a paint or counting a retry', t => {
+  const { diagnostics, draw, last, mark, session, world } = fixture(t)
+  const { begin, confirm, end, interrupt, network, resume } = diagnostics
+  session.screen = 'race'
+  begin(true, null, 100)
+  draw(10)
+  network(true)
+  session.paused = true
+  mark(20)
+  interrupt()
+  session.document.hidden = true
+  resume(true)
+  mark(100)
+  session.document.hidden = false
+  resume(true)
+  mark(400)
+  resume(true)
+  network(true)
+  mark(500)
+  session.paused = false
+  confirm(world, true, mark(0))
+  draw(200)
+  draw(16)
+  end('left')
+  assert.equal(last().networkStalls, 1)
+  assert.equal(last().networkWaitMs, 920)
+  assert.equal(last().frames, 1)
+  assert.equal(last().worstMs, 16)
+})
+
+test('a loss while away is timed only after returning to the visible race', t => {
+  for (const outcome of ['recovered', 'disconnect', 'manual']) {
+    const { diagnostics, draw, last, mark, session, world } = fixture(t)
+    const { begin, confirm, end, interrupt, network, resume } = diagnostics
+    begin(true, null, 100)
+    draw(10)
+    interrupt()
+    const lost = outcome !== 'manual'
+    session.paused = lost
+    session.screen = 'pause'
+    if (lost) network(true)
+    mark(500)
+    resume(lost)
+    mark(500)
+    if (outcome === 'recovered') {
+      session.paused = false
+      confirm(world, true, mark(0))
+    }
+    session.screen = 'race'
+    session.document.hasFocus = () => false
+    resume(session.paused)
+    mark(150)
+    session.document.hasFocus = () => true
+    resume(session.paused)
+    mark(900)
+    if (!session.paused) draw(20)
+    end(session.paused ? 'disconnect' : 'left')
+    assert.equal(last().networkStalls, outcome === 'disconnect' ? 1 : 0, outcome)
+    assert.equal(last().networkWaitMs, outcome === 'disconnect' ? 900 : 0, outcome)
+    assert.equal(last().frames, 0)
+  }
+})
+
+test('only visible active attempts time each stage and accepted online update', t => {
+  const { diagnostics, draw, last, mark, posts, world } = fixture(t)
+  const { begin, confirm, end, journal } = diagnostics
+  assert.equal(mark(10), undefined)
+  journal.setMode(2)
+  begin(true, null, 100)
+  draw(2)
+  function frame(focused, stalled, surface) {
+    draw(40, focused, false, stalled, mark(1), mark(2), mark(3), 2, surface)
+    confirm(world, false, mark(0))
+  }
+  frame(true, false, 'reduced')
+  frame(true, false, 'canvas')
+  frame(false, false, 'canvas')
+  mark(60000)
+  frame(true, false, 'canvas')
+  frame(true, true, 'reduced')
+  mark(3000)
+  frame(true, false, 'reduced')
+  frame(true, false, 'full')
+  end('left')
+  const result = last()
+  assert.deepEqual(posts, [result])
+  assert.equal(result.frames, 3)
+  assert.equal(result.measuredFrames, 3)
+  assert.equal(result.catchupFrames, 3)
+  assert.equal(result.reducedFrames, 1)
+  assert.equal(result.canvasFrames, 1)
+  assert.equal(result.totalGapMs, 3)
+  assert.equal(result.totalUpdateMs, 6)
+  assert.equal(result.totalFeedbackMs, 9)
+  assert.equal(result.totalRenderMs, 120)
+  assert.equal(result.slowRender, 3)
+  assert.equal(result.stateGaps, 2)
+  assert.equal(result.maxStateGapMs, 46)
+  assert.equal(mark(10), undefined)
+  journal.setMode(0)
+  begin(true, null, 0)
+  assert.equal(mark(10), undefined)
+  frame(true, false, 'full')
+  end('finish')
+  assert.deepEqual(posts, [result])
 })
 
 test('stale motion, graphics, audio and runtime faults are counters without payloads', t => {
