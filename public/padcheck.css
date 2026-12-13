@@ -147,6 +147,7 @@
     no-repeat;
 }
 .pad-pressure em {
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
   color: white;
   font-style: normal;

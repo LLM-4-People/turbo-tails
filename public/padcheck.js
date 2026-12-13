@@ -167,7 +167,8 @@ export function createPadcheck({ window, controls, connectionIssue }) {
     const source = card.querySelector('.pad-source')
     const picture = card.querySelector('.pad-picture')
     const controls = card.querySelectorAll('[data-action]')
-    const triggers = card.querySelectorAll('[data-trigger]')
+    const triggers = Array.from(card.querySelectorAll('[data-trigger]'), gauge =>
+      ({ gauge, index: Number(gauge.dataset.trigger), value: -1 }))
     const steering = card.querySelector('.pad-steering')
     let last, keys, alt, lastSteer, route, motor
     return (pads) => {
@@ -197,8 +198,7 @@ export function createPadcheck({ window, controls, connectionIssue }) {
         keys = [...picture.querySelectorAll('[data-key]')].map((el) => [el, Number(el.dataset.key)])
         // The pressure bars identify physical triggers. The action lights
         // below them follow this player's current race bindings.
-        for (const gauge of triggers)
-          gauge.firstChild.textContent = buttonLabel(Number(gauge.dataset.trigger), pad)
+        for (const { gauge, index } of triggers) gauge.firstChild.textContent = buttonLabel(index, pad)
         for (const el of controls)
           el.previousElementSibling.textContent = actionLabel(slot, 'buttons', el.dataset.action, pad)
         steering.firstElementChild.textContent = axis >= 0 && invert ? tr(words.padInvertedAxis, axes[axis]) : axes[axis]
@@ -250,19 +250,19 @@ export function createPadcheck({ window, controls, connectionIssue }) {
       if (steer !== lastSteer) {
         lastSteer = steer
         steering.lastElementChild.textContent =
-          (steer < 0 ? '← ' : steer > 0 ? '→ ' : '') + Math.abs(steer) + '%'
+          (steer < 0 ? '← ' : steer > 0 ? '→ ' : '') + tr(words.percent, Math.abs(steer))
         steering.style.setProperty('--steer', 50 + steer / 2 + '%')
       }
       for (const action of controls) {
         const active = !!inputs[action.dataset.action]
         if (action.classList.contains('active') !== active) action.classList.toggle('active', active)
       }
-      for (const gauge of triggers) {
-        const value = Math.round(trigger(pad, Number(gauge.dataset.trigger), slot) * 100) + '%'
-        if (gauge.lastChild.textContent !== value) {
-          gauge.style.setProperty('--pressure', value)
-          gauge.lastChild.textContent = value
-        }
+      for (const meter of triggers) {
+        const value = Math.round(trigger(pad, meter.index, slot) * 100)
+        if (meter.value === value) continue
+        meter.value = value
+        meter.gauge.style.setProperty('--pressure', value + '%')
+        meter.gauge.lastChild.textContent = tr(words.percent, value)
       }
       return test
     }

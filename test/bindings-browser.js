@@ -122,7 +122,7 @@ export async function bindingBrowser({ page, go, wait }) {
     devices[2].axes[2] = 1
   })
   await p.waitForFunction(() => document.querySelector('.padcheck:nth-child(2) [data-action=gas].active'))
-  assert.deepEqual(await p.locator('.pad-steering b').allTextContents(), ['0%', '← 100%'])
+  assert.deepEqual(await p.locator('.pad-steering b').allTextContents(), ['0 %', '← 100 %'])
   await p.evaluate(() => {
     devices[2].buttons[3].pressed = false
     devices[2].axes[2] = 0
