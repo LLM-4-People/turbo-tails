@@ -3,12 +3,14 @@ import { browserSession } from '../scripts/browser-session.js'
 import { buildClient } from '../scripts/client.js'
 import { regionFor, scenery } from '../public/artwork.js'
 import { circuitNames } from '../public/playlist.js'
+import { demoBrowser } from './demo-browser.js'
 import { languageBrowser } from './language-browser.js'
 import { frenchPage, waitForLanguage } from './page-session.js'
 
 // Exercise the exact compiled page and worker. No source imports or game
 // references are available in this browser, including on a cold selection.
-const { browser, url, close } = await browserSession({ client: await buildClient() })
+const client = await buildClient()
+const { browser, url, close } = await browserSession({ client })
 const gate = Promise.withResolvers()
 try {
   const page = await frenchPage(browser, { viewport: { width: 844, height: 390 } })
@@ -125,6 +127,7 @@ try {
   console.log('Bundled cold selection, repeated circuit changes, race launch and teardown passed')
   await page.close()
   await languageBrowser(browser, url)
+  await demoBrowser(browser, url, client)
 } finally {
   gate.resolve()
   await close()

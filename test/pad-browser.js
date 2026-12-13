@@ -523,12 +523,12 @@ async function bluetooth(p, go, wait) {
   assert.equal(await motor.isDisabled(), false)
   await hold('trigger')
   await p.waitForFunction(
-    () => document.querySelector('.padcheck [data-trigger="7"] em').textContent === '75%'
+    () => document.querySelector('.padcheck [data-trigger="7"] em').textContent === '75 %'
   )
   // A quiet Bluetooth link must release a latched throttle.
   await hold(null)
   await p.waitForFunction(
-    () => document.querySelector('.padcheck [data-trigger="7"] em').textContent === '0%'
+    () => document.querySelector('.padcheck [data-trigger="7"] em').textContent === '0 %'
   )
   await hold('trigger')
   await p.evaluate(async () => {

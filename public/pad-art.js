@@ -1,6 +1,6 @@
 // Pairing and live diagnostics share the same physical landmarks. A seat scopes
 // SVG paint servers so the two controllers can move and disconnect independently.
-export function diagram(xbox, { cable, key, seat }) {
+export function diagram(xbox, { cable, key, caption, seat }) {
   const live = seat !== undefined
   const id = live ? 'pad' + seat : 'pair'
   const input = (i) => (live ? 'data-key="' + i + '"' : '')
@@ -65,6 +65,6 @@ export function diagram(xbox, { cable, key, seat }) {
         )
         .join('')}
     </g>
-    ${live ? '<path class="motor-light" opacity="0" d="M10 117Q1 141 5 165M301 117Q310 141 306 165M310 119Q319 144 315 165M19 117Q10 141 14 165" stroke="#ffdc2b" stroke-width="4" stroke-linecap="round" fill="none"/>' : cable ? mark(160, 44, 222, 16, 'USB') : mark(xbox ? 125 : 95, xbox ? 42 : 57, xbox ? 69 : 62, 16, key) + mark(160, xbox ? 65 : 110, 160, 166, xbox ? 'Xbox' : 'PS')}
+    ${live ? '<path class="motor-light" opacity="0" d="M10 117Q1 141 5 165M301 117Q310 141 306 165M310 119Q319 144 315 165M19 117Q10 141 14 165" stroke="#ffdc2b" stroke-width="4" stroke-linecap="round" fill="none"/>' : cable ? mark(160, 44, 222, 16, caption) : mark(xbox ? 125 : 95, xbox ? 42 : 57, xbox ? 69 : 62, 16, key) + mark(160, xbox ? 65 : 110, 160, 166, caption)}
   </svg>`
 }

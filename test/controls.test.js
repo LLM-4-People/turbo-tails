@@ -439,7 +439,7 @@ function tester(session, sony) {
   }
   function panel() {
     const gas = { ...node(), dataset: { action: 'gas' }, previousElementSibling: {} }
-    const gauge = { ...node(), dataset: { trigger: '6' }, firstChild: {}, lastChild: {} }
+    const gauge = { ...node(), dataset: { trigger: '6' }, firstChild: {}, lastChild: status() }
     const steering = { ...node(), firstElementChild: {}, lastElementChild: {} }
     const model = {}, motor = node(), source = status(), access = node()
     return {
@@ -541,7 +541,7 @@ test('the pause tester keeps the second motor on J2 and uses the solo race bindi
   xbox.buttons[6].value = 0.2
   xbox.vibrationActuator = { playEffect() {} }
 
-  const { cards } = tester(session)
+  const { cards, showPads } = tester(session)
   const { model, motor, gas, gauge, steering } = cards[1]
   assert.equal(cards[0].motor.disabled, true)
   assert.equal(model.textContent, xbox.id)
@@ -550,8 +550,14 @@ test('the pause tester keeps the second motor on J2 and uses the solo race bindi
   assert.equal(gas.previousElementSibling.textContent, 'Y / A')
   assert.ok(gas.classList.contains('active'))
   assert.equal(steering.firstElementChild.textContent, 'Stick droit inversé')
-  assert.equal(steering.lastElementChild.textContent, '← 100%')
-  assert.equal(gauge.lastChild.textContent, '0%')
+  assert.equal(steering.lastElementChild.textContent, '← 100 %')
+  assert.equal(gauge.lastChild.textContent, '0 %')
+  for (let i = 0; i < 8; i++) showPads(frame())
+  assert.equal(gauge.lastChild.writes, 1)
+  xbox.buttons[6].value = 0.75
+  showPads(frame())
+  assert.equal(gauge.lastChild.textContent, '75 %')
+  assert.equal(gauge.lastChild.writes, 2)
 })
 
 test('simulation and camera reads each use one fresh button list per device', t => {

@@ -17,6 +17,13 @@ export function metaFields(html) {
   )
 }
 
+// Keep game assets relative at every deployment path. Only the canonical
+// and social links need absolute URLs, with no room query string.
+export function previewLinks(template, base) {
+  const links = /(<(?:meta [^>]+ content|link rel="canonical" href)=")\.\//g
+  return Buffer.from(template.replace(links, (_, prefix) => prefix + base))
+}
+
 // Expand the authored title, description and artwork once for both the
 // bundled and source pages, before rendering absolute URLs for each host.
 export function previewPage(html) {

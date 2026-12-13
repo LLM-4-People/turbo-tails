@@ -19,6 +19,7 @@
     "docs:check": "node scripts/docs.js --check",
     "gallery": "node scripts/gallery.js",
     "build": "node scripts/build.js",
+    "export:site": "node scripts/export-site.js",
     "start": "node server.js",
     "dev": "node --watch server.js",
     "test": "node --test test/*.test.js && npm run verify:code",

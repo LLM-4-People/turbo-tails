@@ -41,6 +41,9 @@ const branch = node => node.type === 'TemplateLiteral' || node.type === 'Conditi
 function checkLabels({ ast, scopes }, keys, dictionary) {
   // Resolve one local const by binding, including shadows in menu helpers.
   const aliases = new Map(), seen = new Set()
+  const names = new Map()
+  for (const [key, value] of Object.entries(dictionary))
+    if (typeof value === 'string') names.set(value, key)
   for (const scope of scopes.scopes) for (const ref of scope.references) {
     const def = ref.resolved?.defs[0]
     if (def?.parent?.kind === 'const' && def.node.id.type === 'Identifier')
@@ -70,6 +73,10 @@ function checkLabels({ ast, scopes }, keys, dictionary) {
     if (shown || text.includes('<') || text.includes('=')) checkHTML(text, node, shown)
   }
   walk(ast, (node, parent) => {
+    // Shared labels may reach the UI indirectly, such as from a model list.
+    const literal = node.type === 'TemplateLiteral' && !node.expressions.length
+      ? node.quasis[0].value.cooked : node.value
+    if (names.has(literal)) throw Error(location(node) + ' use words.' + names.get(literal) + ' for this name')
     if (node.type === 'AssignmentExpression' && node.left.type === 'MemberExpression') {
       const key = member(node.left)
       const childText = key === 'data' && node.left.object.type === 'MemberExpression' &&

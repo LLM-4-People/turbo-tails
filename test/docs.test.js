@@ -4,7 +4,33 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
+import manifest from '../package.json' with { type: 'json' }
 import { documents, produceDocs } from '../scripts/docs.js'
+
+test('the README opens the Pages demo before offering the full server', () => {
+  const [, render] = documents.find(([file]) => file === 'README.md')
+  const [lead, play, , host] = render(join(import.meta.dirname, '..')).split(/^## (?:Play|Controls|Host a race|Contribute)$/m)
+  const [hero, action] = lead.matchAll(/<a href="([^"]+)">(.+?)<\/a>/g)
+  const [, owner, repo] = manifest.repository.url.match(/github\.com\/([^/]+)\/(.+)\.git$/)
+  const demo = new URL(hero[1])
+  assert.equal(demo.origin, 'https://' + owner.toLowerCase() + '.github.io')
+  assert.equal(demo.pathname, '/' + repo + '/')
+  assert.match(hero[2], /^<img /)
+  assert.equal(action[1], demo.href)
+  assert.match(action[2], /^Play/)
+  assert.match(lead, /No installation/)
+  assert.ok(play.includes('](' + demo.href + ')'))
+  assert.match(play, /Quick race.*solo/)
+  assert.match(play, /Split screen.*title screen/)
+  assert.match(play, /Tutorial/)
+  assert.match(play, /Garage/)
+  assert.match(play, /globe.*Settings → General → Language/)
+  assert.doesNotMatch(play, /Multiplayer|Docker|Node\.js/)
+  assert.match(host, /Online rooms require the full server/)
+  assert.match(host, /Multiplayer → Split screen/)
+  assert.ok(host.includes('/releases/latest/download/' + manifest.name + '.zip'))
+  assert.match(host, /docker run /)
+})
 
 test('generated pages link to real files and game screenshots in this checkout', () => {
   const root = join(import.meta.dirname, '..')

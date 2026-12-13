@@ -434,7 +434,9 @@ export function coach(w, { getBindings, raceLabel }) {
   }
 }
 
-export function lessonMenu({ dialog, action, button, stack }) {
+export function lessonMenu({ dialog, action, button, stack, localPlay }) {
+  const hint = localPlay ? words.lessonSplitHint : words.lessonMultiplayerHint
+  const mode = localPlay ? tr(words.splitScreen) : tr(words.multiplayer)
   dialog(
     'tutorial',
     tr(words.tutorial),
@@ -450,10 +452,7 @@ export function lessonMenu({ dialog, action, button, stack }) {
           action('learn', tr(words.lessonStart), 'steering-wheel', 'data-primary') +
           button('pair', tr(words.lessonConnectController), 'link-simple') +
           button('test', tr(words.testControllers), 'game-controller') +
-          '<p>' + tr(
-            words.lessonMultiplayerHint,
-            '<strong>', '</strong>'
-          ) + '</p>'
+          '<p>' + tr(hint, '<strong>' + mode + '</strong>') + '</p>'
       )
   )
 }

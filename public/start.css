@@ -48,6 +48,13 @@
   gap: 0.51em;
   font-size: calc(2.19 * var(--u));
 }
+/* Leave room for the split-screen label and the controller confirm glyph. */
+html[data-local-play] #home nav {
+  min-width: 13.7em;
+}
+html[data-local-play]:lang(es) #home nav {
+  min-width: 15.6em;
+}
 /* Only skew the enamel, keeping labels and icons sharp at odd scales. */
 #home .bar {
   position: relative;

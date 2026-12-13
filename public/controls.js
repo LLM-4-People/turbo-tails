@@ -102,7 +102,7 @@ export function padName(pad) {
 // Fixed physical names are used by the tester diagram and menu shortcuts.
 const padNames = (pad) => labels([7, 0, 6, 5, 2, 4, 9, 11], i => buttonLabel(i, pad))
 export const sony = padNames()
-export const microsoft = padNames({ id: 'Xbox' })
+export const microsoft = padNames({ id: words.nameXbox })
 
 const legendActions = ['gas', 'brake', 'drift', 'use', 'camera', 'pause']
 
@@ -945,7 +945,8 @@ export function createControls({ window, signal, settings }) {
     const first = connected(0, devices, split)
     const second = split && connected(1, devices)
     const mixed = first && second && xbox(first) !== xbox(second)
-    const heading = mixed ? 'PS · Xbox' : xbox(first || second) ? 'Xbox' : tr(words.controller)
+    const heading = mixed ? words.namePS + ' · ' + words.nameXbox
+      : xbox(first || second) ? words.nameXbox : tr(words.controller)
     const profiles = getBindings()
     const label = (action, slot, pad) => {
       if (action === 'steer') return directions(profiles[slot], 'buttons', pad)

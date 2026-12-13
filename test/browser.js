@@ -124,7 +124,9 @@ async function setup(p) {
   await wait(p,'race')
 }
 async function savedRacers() {
-  const p = await page()
+  // Exercise both profiles across reloads on the Canvas path. The split
+  // race below checks WebGL without rebuilding its context for each reload.
+  const p = await page(false, true)
   const name = p.locator('#name')
   const selected = async () => [
     await name.inputValue(),

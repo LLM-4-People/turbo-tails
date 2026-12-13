@@ -49,6 +49,8 @@ test('shared names keep a single spelling outside the per-language downloads', (
   checkMessages('const title = words.nameGame', mixed, used)
   assert.deepEqual([...used], ['nameGame'])
   assert.throws(() => checkMessages('tr(words.nameGame)', mixed, used), /directly/)
+  for (const literal of ["'A & B'", '`A & B`'])
+    assert.throws(() => checkMessages('const models = [' + literal + ']', mixed, used), /use words\.nameGame/)
   for (const nameGame of [' ', null, ['A', 'B'], 'Again {0}'])
     assert.throws(() => messageIds({ ...dictionary, nameGame }), /nameGame/)
   assert.throws(() => messageIds({ ...mixed, nameOther: mixed.nameGame }), /repeated/)

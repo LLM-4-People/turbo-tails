@@ -2,8 +2,9 @@ import { diagram } from './pad-art.js'
 import * as words from './dictionary.js'
 import { tr } from './i18n.js'
 
-const models = ['DualSense', 'DualShock 4', 'Xbox']
-const systems = ['Windows', 'iPhone / iPad', 'Android']
+const models = [words.nameDualSense, words.nameDualShock4, words.nameXbox]
+const systems = [words.nameWindows, words.nameAppleDevices, words.nameAndroid]
+const connections = [words.nameBluetooth, words.nameUSB]
 const settings = [
   words.padWindowsSettings,
   words.padIosSettings,
@@ -17,7 +18,7 @@ function pairingNote(model, system) {
   return model ? tr(words.padPcCableHint) : tr(words.padPcRumbleHint)
 }
 
-export function createPairing({ window, controls }) {
+export function createPairing({ window, controls, localPlay }) {
   const { document, navigator } = window
   const { connected, haptics: { canRumble } } = controls
 
@@ -57,17 +58,18 @@ export function createPairing({ window, controls }) {
         .join('')}</div>`
     }
     const modelBar = selector('model', tr(words.controller), models)
-    const modeBar = selector('cable', tr(words.connection), ['Bluetooth', 'USB'])
+    const modeBar = selector('cable', tr(words.connection), connections)
     const systemBar = selector('system', tr(words.padDevice), systems)
     const { model, system, cable } = choice
     const xbox = model === 2
-    const keyName = xbox ? tr(words.pairButton) : model ? 'SHARE' : tr(words.padCreateButton)
+    const powerKey = xbox ? words.nameXbox : words.namePS
+    const keyName = xbox ? tr(words.pairButton) : model ? words.nameShare : tr(words.padCreateButton)
     const strong = name => '<strong>' + name + '</strong>'
     const step = (n, title, copy, tools = '') =>
       `<li><span>${n}</span><div><h3>${title}</h3>${tools}<p>${copy}</p></div></li>`
     let details
     if (cable) {
-      const plug = xbox ? tr(words.padXboxCableTypes) : model ? 'micro-USB' : 'USB-C'
+      const plug = xbox ? tr(words.padXboxCableTypes) : model ? words.nameMicroUSB : words.nameUSBC
       details = step(
         1,
         tr(words.padPlugIn),
@@ -75,12 +77,12 @@ export function createPairing({ window, controls }) {
       ) + step(
         2,
         tr(words.padPowerOn),
-        tr(words.padPowerHint, strong(xbox ? 'Xbox' : 'PS'))
+        tr(words.padPowerHint, strong(powerKey))
       )
     } else {
       const chord = xbox
-        ? tr(words.padXboxPairingSteps, strong('Xbox'), strong(keyName))
-        : tr(words.padSonyPairingSteps, strong(keyName + ' + PS'))
+        ? tr(words.padXboxPairingSteps, strong(powerKey), strong(keyName))
+        : tr(words.padSonyPairingSteps, strong(keyName + ' + ' + powerKey))
       const path = tr(settings[system])
       details = step(1, tr(words.padStartPairing), chord) + step(
         2,
@@ -90,19 +92,21 @@ export function createPairing({ window, controls }) {
       )
     }
     const unavailable = connectionIssue()
+    const stick = tr(words.inputLeftStick).toLowerCase()
+    const split = tr(words.splitScreen)
+    const splitPath = localPlay ? split : tr(words.multiplayer) + ' → ' + split
     const content = `
       <div class="pair-content">
         <div class="pair-demo">
           ${modelBar}
-          ${diagram(xbox, { cable, key: keyName })}
+          ${diagram(xbox, { cable, key: keyName, caption: cable ? words.nameUSB : powerKey })}
           ${modeBar}
           ${!cable ? '<p>' + pairingNote(model, system) + '</p>' : ''}
         </div>
         <ol>${details}${step(
           3,
           tr(words.padReturnToGame),
-          tr(words.padRegisterPlayers,
-            '<strong>', '</strong>', '<b>', '</b>')
+          tr(words.padRegisterPlayers, strong(stick), '<b>' + splitPath + '</b>')
         )}</ol>
       </div>
       ${unavailable ? '<p class="pair-offline">' + unavailable + '</p>' : ''}
