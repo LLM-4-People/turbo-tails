@@ -25,6 +25,15 @@ const touch = [
     choices: labels([words.prefsAutomatic, words.prefsAlways, words.prefsNever]),
   },
   {
+    key: 'touchGas', label: words.touchAutoGas, hint: words.prefsAutoAccelerateHint, default: true,
+  },
+  {
+    key: 'touchTilt', label: words.touchSteer, hint: words.touchSteerHelp, default: true,
+  },
+  {
+    key: 'touchGain', label: words.touchGain, min: 50, max: 150, step: 5, unit: words.percent, default: 100,
+  },
+  {
     key: 'touchSwap', label: words.prefsSteerRight,
     hint: words.prefsSteerRightHint, default: false,
   },

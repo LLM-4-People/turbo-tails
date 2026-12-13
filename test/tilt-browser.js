@@ -1,0 +1,175 @@
+import assert from 'node:assert/strict'
+
+// Intercept only motion subscriptions. The game keeps its own animation
+// clock, input polling, calibration, permission UI and race simulation.
+function simulateMotion() {
+  const listeners = new Set()
+  const sensor = window.testMotion = {
+    allowed: false, prompts: [], angle: 0, gravity: { x: 0, y: 9.8, z: 0 },
+    get count() { return listeners.size },
+  }
+  Object.defineProperty(screen.orientation, 'angle', { get: () => sensor.angle })
+  let inGesture = false
+  window.addEventListener('click', e => {
+    inGesture = e.isTrusted && !!e.target.closest?.('[data-go=tilt]')
+  }, true)
+  window.addEventListener('click', () => { inGesture = false })
+  window.DeviceMotionEvent = class extends Event {
+    static async requestPermission() {
+      const activated = inGesture && navigator.userActivation.isActive
+      sensor.prompts.push(activated)
+      return activated && sensor.allowed ? 'granted' : 'denied'
+    }
+  }
+  // Physical sensors tick independently of painting and page frame rate.
+  let samples
+  function sample() {
+    const event = new DeviceMotionEvent('devicemotion')
+    event.accelerationIncludingGravity = sensor.gravity
+    for (const receive of listeners) receive.call(window, event)
+  }
+  const add = window.addEventListener, remove = window.removeEventListener
+  window.addEventListener = function (type, listener, options) {
+    if (type !== 'devicemotion') return add.call(this, type, listener, options)
+    if (!listeners.size) samples = setInterval(sample, 16)
+    listeners.add(listener)
+  }
+  window.removeEventListener = function (type, listener, options) {
+    if (type !== 'devicemotion') return remove.call(this, type, listener, options)
+    listeners.delete(listener)
+    if (!listeners.size) clearInterval(samples)
+  }
+}
+
+export async function tiltBrowser({ page, go, wait }) {
+  const p = await page(true, true)
+  const wheel = p.locator('#touch [data-go=tilt]')
+  const auto = p.locator('#touch [data-action=gas][data-auto]')
+  const subscriptions = async count => assert.equal(await p.evaluate(() => testMotion.count), count)
+  const rolling = () => p.waitForFunction(() => game().world.players[0].v > 5)
+  const steer = direction => p.waitForFunction(sign => {
+    const value = game().world.players[0].steer
+    return sign ? sign * value > 0.65 : Math.abs(value) < 0.05
+  }, direction)
+  const pose = (x, y, angle = 0) => p.evaluate(({ x, y, angle }) => {
+    testMotion.angle = angle
+    testMotion.gravity = { x, y, z: 0 }
+  }, { x, y, angle })
+  async function hold(key, check) {
+    const box = await p.locator('#touch [data-action=' + key + ']').boundingBox()
+    await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await p.mouse.down()
+    try { await check() } finally { await p.mouse.up() }
+  }
+  async function launch(allowed) {
+    await p.reload()
+    await p.waitForFunction(() => !!window.game)
+    await p.evaluate(value => { testMotion.allowed = value }, allowed)
+    await p.locator('[data-go=quick]:visible').tap()
+    await go(p, 'launch')
+    await wait(p, 'guide')
+    const enable = p.locator('.commands [data-go=tilt]')
+    await enable.waitFor()
+    assert.deepEqual(await p.evaluate(() => testMotion.prompts), [])
+    if (allowed) {
+      await enable.tap()
+      await enable.waitFor({ state: 'hidden' })
+    }
+    await subscriptions(0)
+    await go(p, 'race')
+    await wait(p, 'race')
+    await auto.waitFor()
+    if (!allowed) await wheel.tap()
+    await wheel.waitFor({ state: allowed ? 'visible' : 'hidden' })
+    assert.deepEqual(await p.evaluate(() => testMotion.prompts), [true])
+    await subscriptions(Number(allowed))
+    // Skip only the flyover and countdown. Keep bots away from the pedals
+    // and steering checks so a collision cannot move a stationary kart.
+    await p.evaluate(() => {
+      const world = game().world
+      for (const rival of world.players) if (rival.bot) rival.d += 100
+      world.tick = 0
+    })
+    await rolling()
+  }
+  async function toggle(enabled) {
+    await go(p, 'pause')
+    await wait(p, 'pause')
+    await subscriptions(0)
+    const tick = await p.evaluate(() => game().world.tick)
+    await go(p, 'settings')
+    await go(p, 'tab-controls')
+    for (const option of ['touchGas', 'touchTilt']) await p.locator('[data-go=set-' + option + ']').tap()
+    await go(p, 'back')
+    await wait(p, 'pause')
+    assert.equal(await p.evaluate(() => game().world.tick), tick)
+    assert.deepEqual(await p.evaluate(() => [game().settings.touchGas, game().settings.touchTilt]), [enabled, enabled])
+    if (!enabled) await p.evaluate(() => { game().world.players[0].v = 0 })
+    await go(p, 'resume')
+    await wait(p, 'race')
+    await p.waitForFunction(start => game().world.tick >= start + 10, tick)
+    await subscriptions(Number(enabled))
+    assert.equal(await auto.isVisible(), enabled)
+    await wheel.waitFor({ state: enabled ? 'visible' : 'hidden' })
+  }
+  try {
+    await p.addInitScript(simulateMotion)
+    await launch(false)
+    await hold('left', () => steer(-1))
+    await steer(0)
+    await go(p, 'pause')
+    await go(p, 'quit')
+    await wait(p, 'home')
+    await subscriptions(0)
+
+    await launch(true)
+    await hold('brake', () => p.waitForFunction(() => {
+      const kart = game().world.players[0]
+      return kart.brake > 0.8 && kart.v < 0.1
+    }))
+    await rolling()
+    await pose(-5, 8)
+    await steer(1)
+    await wheel.tap()
+    await steer(0)
+    await pose(0, 9.8)
+    await steer(-1)
+    await pose(9.8, 0, 90)
+    await steer(0)
+    await wheel.waitFor()
+    await pose(8, 5, 90)
+    await steer(1)
+
+    await toggle(false)
+    assert.ok(await p.evaluate(() => game().world.players[0].v < 1))
+    await hold('gas', rolling)
+    await toggle(true)
+    await steer(0)
+    await pose(8, -5, 90)
+    await steer(-1)
+    assert.deepEqual(await p.evaluate(() => testMotion.prompts), [true])
+
+    // Use real trusted touch and keyboard events on the same device.
+    await p.keyboard.down('ArrowLeft')
+    await auto.waitFor({ state: 'hidden' })
+    await p.locator('#tools [data-go=camera]').tap()
+    await p.keyboard.up('ArrowLeft')
+    await steer(0)
+    assert.equal(await auto.isVisible(), false)
+    await subscriptions(0)
+    await p.locator('#touch [data-action=right]').tap()
+    await auto.waitFor()
+    await wheel.waitFor()
+    await subscriptions(1)
+    await p.evaluate(() => { devices[0] = pad(0) })
+    await p.locator('#touch').waitFor({ state: 'hidden' })
+    assert.equal(await p.locator('#tools [data-go=camera]').isVisible(), false)
+    await subscriptions(0)
+    await p.evaluate(() => game().dispose())
+    await subscriptions(0)
+    assert.equal(await p.locator('#touch').isVisible(), false)
+    console.log('Mobile auto-gas, braking, tilt permission, rotation, centering and touch fallback passed')
+  } finally {
+    await p.close()
+  }
+}

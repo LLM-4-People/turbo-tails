@@ -1,7 +1,7 @@
 import { circuitNames, courseFacts, courseTools, cupEditor, lineup as itinerary } from './playlist.js'
 import { raceEditor, hasRaceRules } from './race-editor.js'
 import { routeMap, prepareMap } from './map-preview.js'
-import { itemArt, itemTip, paintBottle, touchBonus } from './bonus.js'
+import { itemArt, itemTip, paintBottle } from './bonus.js'
 import { celebrate, podium } from './ceremony.js'
 import { bindTransitions, animateDialog, revealStage, revealHome, holdsPreview, revealGrid } from './transitions.js'
 import { createStudio } from './studio.js'
@@ -36,6 +36,7 @@ import { predictRace } from './prediction.js'
 import { createInterpolation } from './interpolation.js'
 import { raceProtocol, createPacketReader, readPacket } from './wire.js'
 import { createAssist } from './assists.js'
+import { createMobile } from './mobile.js'
 import { createInputEncoder } from './command.js'
 import { codeSize, roomCode, loopback } from './paddock.js'
 import {
@@ -161,9 +162,7 @@ export function createSession(window, locale) {
   const $ = (s) => document.querySelector(s)
   const modal = $('#modal'),
     home = $('#home'),
-    canvas = $('#race'),
-    touch = $('#touch'),
-    touchCamera = $('#tools [data-go=camera]')
+    canvas = $('#race')
   const localPlay = document.documentElement.hasAttribute('data-local-play')
   homeText(document, localPlay)
   const padHints = $('#padHints')
@@ -197,6 +196,8 @@ export function createSession(window, locale) {
     settings, controls, studio, graphics, audio, dispose,
     world: undefined, local: undefined, controllers: 0, screen: 'home', room: undefined, paused: false,
   }
+  const touch = createMobile(window, session, button, icon, notice)
+  const { tilt } = touch
   // A driver name follows the persona until the player explicitly names
   // that seat. Text equality alone loses a chosen name like 'Roxy'.
   const named = profiles.map((p,i) => saved.named?.[i] === true || p.name !== pilots[p.skin])
@@ -387,12 +388,8 @@ export function createSession(window, locale) {
   function wake() {
     if (soundEnabled(settings) && audioState() !== 'running') unlock(settings, soundIcon)
   }
-  function applyPreferences() {
-    touch.style.flexDirection = settings.touchSwap ? 'row-reverse' : ''
-    touch.style.opacity = settings.touchOpacity / 100
-  }
   soundIcon()
-  applyPreferences()
+  touch.apply()
   fullButton.hidden = !document.fullscreenEnabled
   listen(document, 'fullscreenchange', () => {
     fullButton.innerHTML = icon(document.fullscreenElement ? 'arrows-in' : 'arrows-out')
@@ -404,10 +401,9 @@ export function createSession(window, locale) {
     if (!window.isSecureContext) return tr(words.menuMobileControllerHttps)
     return tr(words.menuActivateControllers)
   }
-  function shouldShowTouch(split) {
-    return !split && (settings.touchMode === 1 || (settings.touchMode === 0 && controls.hasTouch && (!session.controllers || controls.driverWaiting())))
-  }
   function commands(split = false, network = false) {
+    const showTouch = touch.visible(split)
+    const mobile = touch.driving(showTouch)
     const symbol = (label, art) => '<span role="img" aria-label="' + label + '">' + art + '</span>'
     const directions = symbol(tr(words.menuArrowKeys), icon('arrow-left') + icon('arrow-left'))
     const pad = padLegend(split)
@@ -424,11 +420,11 @@ export function createSession(window, locale) {
       )
     else {
       columns.push([keyboard + tr(words.keyboard), ...keyboardLegend(0, false), ...keyboardOrbit(0)])
-      if (shouldShowTouch(split))
+      if (showTouch)
         columns.push([
           icon('hand-tap') + tr(words.menuTouch),
-          symbol(tr(words.menuLeftAndRight), icon('caret-left') + icon('caret-right')),
-          touchKeys.gas,
+          mobile && touch.canTilt() ? tr(words.touchTiltHint) : symbol(tr(words.menuLeftAndRight), icon('caret-left') + icon('caret-right')),
+          mobile && touch.throttle() ? tr(words.prefsAutomatic) : touchKeys.gas,
           touchKeys.brake,
           touchKeys.drift,
           touchKeys.use,
@@ -443,6 +439,7 @@ export function createSession(window, locale) {
     if (noBoxes) for (const column of columns) column.splice(5, 1)
     return (
       '<table class="commands">' +
+      (mobile ? '<caption>' + touch.guide() + '</caption>' : '') +
       columns[0]
         .map(
           (_, row) =>
@@ -530,7 +527,10 @@ export function createSession(window, locale) {
       )
     )
   }
-  const tutorial = () => lessonMenu({ dialog, action, button, stack, localPlay })
+  const tutorial = () => lessonMenu({
+    dialog, action, button, stack, localPlay,
+    mobileGuide: touch.guide(true),
+  })
   let testReturn, testParent
   function padReturn(next) {
     if (session.screen === next) return
@@ -575,7 +575,7 @@ export function createSession(window, locale) {
     modal, dialog, button, icon, highlight, settings, cameraKeys,
     change(key) {
       if (!key || key === 'rumble') stopRumble()
-      if (!key || key.startsWith('touch')) applyPreferences()
+      if (!key || key.startsWith('touch')) touch.apply()
       if (!key || soundOptions.some((o) => o.key === key)) {
         $('#audio-info').textContent = ''
         unlock(settings, soundIcon, key === 'sound' && settings.sound)
@@ -1080,6 +1080,11 @@ export function createSession(window, locale) {
     resumeBy = 0
     prev?.close(closeCode.normal)
   }
+  function waitForRecovery() {
+    session.paused = true
+    touch.show(false)
+    silence()
+  }
   function connect(resuming = false) {
     if (!resuming) {
       disconnect()
@@ -1129,10 +1134,7 @@ export function createSession(window, locale) {
         const now = performance.now()
         resumeBy ||= now + reconnectMs
         if (now + retryDelayMs < resumeBy) {
-          if (film) {
-            session.paused = true
-            silence()
-          }
+          if (film) waitForRecovery()
           notice(film ? tr(words.menuReconnectWithBot) : tr(words.menuReconnectToRoom))
           connectionTimer = window.setTimeout(() => {
             if (socket === ws) connect(true)
@@ -1203,25 +1205,27 @@ export function createSession(window, locale) {
       }
     }
   }
-  touch.innerHTML = '<div>' + ['left', 'right'].map(name =>
-    '<button data-action="' + name + '">' + icon('caret-' + name) + '</button>').join('') +
-    '</div><div>' + Object.keys(touchKeys).map(key =>
-      '<button data-action="' + key + '"></button>').join('') + '</div>'
-  const touchButton = key => touch.querySelector('[data-action="' + key + '"]')
   function touchText() {
     $('[data-go=listen]').innerHTML = icon('speaker-high') + listenLabel()
-    touchButton('left').setAttribute('aria-label', tr(words.menuLeft))
-    touchButton('right').setAttribute('aria-label', tr(words.menuRight))
-    for (const [key, label] of Object.entries(touchKeys))
-      if (key !== 'use' || !session.world) touchButton(key).textContent = label
+    touch.translate()
   }
   touchText()
-  const useButton = touchButton('use')
-  const updateBonus = touchBonus(useButton)
-  function touchControls(show) {
-    const showCamera = show && !session.world.lesson
-    if (touch.hidden === show) touch.hidden = !show
-    if (touchCamera.hidden === showCamera) touchCamera.hidden = !showCamera
+  async function steerByTilt() {
+    if (tilt.status === 'active') {
+      tilt.center()
+      return notice(tr(words.touchCentered))
+    }
+    const enabled = await tilt.request()
+    if (signal.aborted) return
+    if ($('.commands')) refreshCommands()
+    else if (session.screen === 'tutorial') tutorial()
+    notice(enabled ? tr(words.touchReady) : tr(words.touchFallback))
+  }
+  function refreshCommands() {
+    $('.commands').outerHTML = commands(
+      session.screen === 'guide' ? mode === 'split' : session.world && session.local.length === 2,
+      session.screen === 'room' || online
+    )
   }
   // Resize on the next draw so a held frame survives rotation.
   let needsResize = false
@@ -1247,7 +1251,7 @@ export function createSession(window, locale) {
     reset()
     silence()
     session.world = createGame(seed, config, stageGrid(series, drivers), true)
-    useButton.hidden = session.world.boxes === 'off'
+    touch.start()
     cup = series
     prepareCup(cup, session.world)
     if (slot === undefined && !config.practice) setupSeed = newSeed()
@@ -1283,7 +1287,7 @@ export function createSession(window, locale) {
     session.world = prediction = cup = null
     $('[data-go=pause]').hidden = true
     session.paused = online = false
-    touchControls(false)
+    touch.show(false)
     canvas.hidden = true
     // Held previews and replays never reach this point. Release the
     // native HUD before leaving the race, including on a remount.
@@ -1303,7 +1307,7 @@ export function createSession(window, locale) {
     if (!session.world || session.screen === 'results' || session.screen === 'graduated') return
     if (modal.open) return back()
     session.paused = !online || !!resumeBy
-    touchControls(false)
+    touch.show(false)
     silence()
     reset(keepPedals === true)
     pauseMenu()
@@ -1339,7 +1343,7 @@ export function createSession(window, locale) {
     clips = film.cut()
     film = null
     session.paused = true
-    touchControls(false)
+    touch.show(false)
     if(!settings.autoReplay || !clips.length || document.hidden) return results()
     showReplay(clips.reduce((a,b)=>a.finish < b.finish ? a : b),true)
   }
@@ -1370,7 +1374,7 @@ export function createSession(window, locale) {
     if (fresh) cue(won ? 'finish' : 'place')
     silence()
     session.paused = true
-    touchControls(false)
+    touch.show(false)
     const split = session.local.length === 2
     const seat = (id) => driverLabel(session.world.players[id], session.local)
     const badge = (p) => {
@@ -1617,6 +1621,7 @@ export function createSession(window, locale) {
     if (act === 'bindings') return bindUI.open(settingsSeat())
     if (act === 'bind') return bindUI.press(go)
     if (act==='tutorial') return tutorial()
+    if (act === 'tilt') return steerByTilt()
     if (act === 'camera') return cycleCamera(Number(key ?? 0))
     if (act==='rename'){
       if(key)return nameKey?.(key)
@@ -2015,6 +2020,7 @@ export function createSession(window, locale) {
   // after held controls were cleared. Send neutral input before the browser
   // can suspend animation frames and leave the server driving on a stale pad.
   function releaseInputs() {
+    tilt.stop()
     controls.consumeItems(true)
     if (session.world && online && !session.paused && prediction && !prediction.stalled()) transmit(performance.now(), idle, true)
   }
@@ -2051,11 +2057,7 @@ export function createSession(window, locale) {
       }else{
         clearDevice()
       }
-      if ($('.commands'))
-        $('.commands').outerHTML = commands(
-          session.screen === 'guide' ? mode === 'split' : session.world && session.local.length === 2,
-          session.screen === 'room' || online
-        )
+      if ($('.commands')) refreshCommands()
       if ($('#pads')) $('#pads').textContent = padInfo()
       if (driverLost && session.screen === 'race') {
         if (!online) pause(true)
@@ -2085,8 +2087,7 @@ export function createSession(window, locale) {
         // Reclaim the same seat before closing its previous transport.
         retiring=socket
         resumeBy=performance.now()+reconnectMs
-        session.paused=true
-        silence()
+        waitForRecovery()
         notice(tr(words.reconnecting))
         connect(true)
         return
@@ -2141,8 +2142,8 @@ export function createSession(window, locale) {
       }
     } else if (session.world && !session.paused) {
       const split = session.local.length === 2
-      const showTouch = shouldShowTouch(split)
-      touchControls(showTouch && !modal.open)
+      const showTouch = touch.visible(split)
+      touch.show(showTouch && !modal.open)
       if (!document.hidden || online) {
         const elapsed = Math.min(catchUpSeconds, Math.max(0, now - last) / 1000)
         acc += elapsed
@@ -2150,11 +2151,14 @@ export function createSession(window, locale) {
         if (online) prediction.flush()
         const active = (online || count > 0) && !modal.open && !document.hidden &&
           document.hasFocus() && !prediction?.stalled()
+        const auto = active && touch.automatic
+        const tilting = active && touch.status === 'active'
         for (let i = 0; i < session.local.length; i++) {
           const id = session.local[i]
           const input = modal.open ? { ...idle } : read(i, split, pads, count === 0)
           const seat = controls.connection(i, pads, split)
-          assists[i](session.world, session.world.players[id], input, settings.aids?.[i], seat, active)
+          if (tilting && !input.steer) input.steer = touch.steer
+          assists[i](session.world, session.world.players[id], input, settings.aids?.[i], seat, active, auto)
           controls.queueItem(i, input, seat)
           inputs[id] = input
           if (!online && session.world.tick < -3 * hz && input.gas > 0.25) session.world.tick = -3 * hz
@@ -2162,7 +2166,7 @@ export function createSession(window, locale) {
         if (online) transmit(now, inputs[session.local[0]])
         while (count-- > 0) {
           if (online) prediction.advance(inputs[session.local[0]])
-          else if (session.world.lesson) session.world.lesson.step(inputs[0],connected(0,pads,false))
+          else if (session.world.lesson) session.world.lesson.step(inputs[0], connected(0, pads, false), auto, tilting)
           else {
             step(session.world, inputs)
             film.capture()
@@ -2180,7 +2184,7 @@ export function createSession(window, locale) {
         if (!online && session.world.done) {
           if (session.world.lesson){
             session.paused=true
-            touchControls(false)
+            touch.show(false)
             silence()
             reset()
             graduate(session.world,{dialog,action,button,stack})
@@ -2190,7 +2194,7 @@ export function createSession(window, locale) {
       const scene = online ? prediction.display() : session.world
       if (!session.paused && !modal.open && !document.hidden) mix(scene, session.local)
       if (!document.hidden) {
-        if (showTouch && !touch.hidden && !useButton.hidden) updateBonus(scene.players[session.local[0]])
+        if (showTouch) touch.bonus(scene.players[session.local[0]])
         render(interpolate(scene, acc * hz, online && prediction.stalled()), session.local, settings, showTouch, online, null, pads)
         if (!modal.open && !session.paused) cadence.draw(now)
       }

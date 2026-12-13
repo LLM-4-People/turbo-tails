@@ -1,4 +1,5 @@
 import { step } from './game.js'
+import { applyThrottle } from './assists.js'
 import { routeChoices } from './route-map.js'
 import {
   express,
@@ -46,7 +47,8 @@ export function practice(profile) {
   return [12, { practice: true, circuit, level: 0, power: 0, laps: 1 }, [profile]]
 }
 
-export function coach(w, { getBindings, raceLabel }) {
+export function coach(w, controls) {
+  const { getBindings, raceLabel } = controls
   const { track } = w
   const fork = { ...track.forks[0], start: 864, end: 1140 }
   const templates = voyages(track.length, w.seed, crossings(track.length, w.seed, 3))
@@ -80,6 +82,9 @@ export function coach(w, { getBindings, raceLabel }) {
   let index = 0,
     solo = false,
     device,
+    automatic,
+    tilting,
+    braking,
     part,
     action,
     awardItem,
@@ -132,14 +137,14 @@ export function coach(w, { getBindings, raceLabel }) {
   // Hold the real simulation at a teachable instant. Poll controls even
   // while held, then feed the student's actual input to the race rules.
   // Releasing a charged drift or tapping at the apex is never automated.
-  function hold(input) {
+  function hold(input, freshUse) {
     const { d, v, x, charge, item, route } = pilot
     if (action || pilot.rescue) return false
     if (index === 0) {
       if (part === 1 && d >= 57 && v >= 10) return !(Math.abs(input.steer) > 0.2)
       if (part === 2 && d >= 113 && v >= 10) return !(input.brake > 0.15)
     } else if (index === 1) {
-      return item && d >= firstRow + 12 && !input.use
+      return item && d >= firstRow + 12 && !freshUse
     } else if (index === 2) {
       if (part === 2 && charge >= driftThreshold) return input.drift
       if (!part && d >= driftLine && v >= 10 && x * inside > -0.25)
@@ -166,9 +171,12 @@ export function coach(w, { getBindings, raceLabel }) {
     return false
   }
 
-  function drive(input = {}, pad) {
+  function drive(input = {}, pad, auto = false, tilt = false) {
     if (w.done) return
-    device = pad
+    device = pad?.awaitingInput ? undefined : pad
+    automatic = auto
+    tilting = tilt
+    braking = !!input.brake
     if (failed) {
       if (!(input.gas > 0.1)) release = false
       if (release || !(input.gas > 0.1)) return
@@ -176,13 +184,15 @@ export function coach(w, { getBindings, raceLabel }) {
     }
     // A button held before collection cannot count as learning to use a
     // bonus. Waiting for a fresh press also protects repeated input frames.
-    const held = useHeld
+    const freshUse = input.use && !useHeld
     useHeld = !!input.use
-    if (held && input.use) input = { ...input, use: false }
-    waiting = !!hold(input)
+    waiting = !!hold(input, freshUse)
     if (waiting) return
+    // Throttle moves the kart, but only a real gas press can restart a drill.
+    const command = auto || input.use ? { ...input, use: freshUse } : input
+    if (auto) applyThrottle(command)
     const { item, v: before, charge } = pilot
-    step(w, [input])
+    step(w, [command])
     const { d, fx, stamp, v, rescue, landing, route, altitude, trim } = pilot
     if (rescue) {
       missed = true
@@ -190,11 +200,11 @@ export function coach(w, { getBindings, raceLabel }) {
     }
     if (!action) {
       if (index === 0) {
-        if (!part && input.gas > 0.1 && v >= 12) part = 1
+        if (!part && command.gas > 0.1 && v >= 12) part = 1
         else if (part === 1 && v >= 10 && Math.abs(input.steer) > 0.2) part = 2
         else if (part === 2 && input.brake > 0.15 && v < before) award(words.lessonBrakingSuccess)
       } else if (index === 1) {
-        if (input.use && item && !pilot.item) award(words.lessonItemUsed, item)
+        if (freshUse && item && !pilot.item) award(words.lessonItemUsed, item)
         else if (!pilot.item && d > firstRow + 3) retry(words.lessonMissedBubble, input)
       } else if (index === 2) {
         // The approach curves the other way. Its charge and boost are
@@ -250,7 +260,8 @@ export function coach(w, { getBindings, raceLabel }) {
     if (failed)
       return [
         tr(failed),
-        release ? tr(words.lessonReleaseToRetry, gas) : tr(words.lessonRestartAtMarker, gas),
+        release ? tr(words.lessonReleaseToRetry, gas)
+          : automatic && touch && !device ? tr(words.lessonTapToRetry, gas) : tr(words.lessonRestartAtMarker, gas),
       ]
     if (p.rescue)
       return [tr(words.lessonReturningToTrack), tr(words.lessonRescuePenalty), 1 - p.rescue / rescueTicks]
@@ -259,22 +270,25 @@ export function coach(w, { getBindings, raceLabel }) {
       return [warning.hint, tr(words.lessonLeaveDanger), p.exposure / 100]
     if (w.tick - at < hz)
       return [awardItem ? tr(action, items[awardItem]) : tr(action), tr(words.lessonWellDone), 1]
+    const accelerate = (manual) => !automatic ? tr(manual, gas)
+      : braking ? tr(words.lessonReleaseToAccelerate, control('brake')) : tr(words.lessonAutoAccelerate)
     if (p.v < 10 && !p.jump && !waiting && !(index === 1 && p.item)) {
       const pause = device ? tr(words.lessonControllerPause, control('pause'))
         : touch ? tr(words.lessonTouchPause)
         : tr(words.lessonKeyboardPause, control('pause'))
-      return [tr(words.lessonHoldToAccelerate, gas), pause]
+      return [accelerate(words.lessonHoldToAccelerate), pause]
     }
     if (index === 0) {
-      if (action) return [tr(words.lessonRegainSpeed), tr(words.lessonAccelerateHint, gas)]
+      if (action) return [tr(words.lessonRegainSpeed), accelerate(words.lessonAccelerateHint)]
       if (part === 2) return [tr(words.lessonBrakeControl, control('brake')), tr(words.lessonSlowBeforeTurn)]
       if (part === 1) {
         const steer = device && axis !== -1 ? tr(words.lessonSteerWithStick, axes[axis].toLowerCase())
+          : !device && tilting ? tr(words.lessonSteerWithTilt)
           : !device && touch ? tr(words.lessonSteerWithArrows)
           : tr(words.lessonSteerWithButtons, control('left'), control('right'))
         return [tr(words.lessonTrySteering), steer]
       }
-      return [tr(words.lessonHoldGas, gas), tr(words.lessonBuildSpeed), p.v / 12]
+      return [accelerate(words.lessonHoldGas), tr(words.lessonBuildSpeed), p.v / 12]
     }
     if (index === 1) {
       if (action) return [tr(words.lessonKeepMomentum), tr(words.lessonItemCapacity)]
@@ -292,7 +306,7 @@ export function coach(w, { getBindings, raceLabel }) {
       if (!part) return right
         ? [tr(words.lessonRightTurn), tr(words.lessonMoveLeft)]
         : [tr(words.lessonLeftTurn), tr(words.lessonMoveRight)]
-      if (p.v <= 25) return [tr(words.lessonAccelerateControl, gas), tr(words.lessonDriftSpeed), p.v / 25]
+      if (p.v <= 25) return [accelerate(words.lessonAccelerateControl), tr(words.lessonDriftSpeed), p.v / 25]
       if (p.d < turnStart) return [tr(words.lessonHoldLine), tr(words.lessonPrepareDrift, slide)]
       const prompt = right ? tr(words.lessonDriftRight, slide) : tr(words.lessonDriftLeft, slide)
       if (part === 1 && p.charge >= 1) return [prompt, tr(words.lessonRestartDrift, slide)]
@@ -354,7 +368,8 @@ export function coach(w, { getBindings, raceLabel }) {
     if (!part)
       return [
         tr(words.lessonDiveControl, brake),
-        device && waiting ? tr(words.lessonFullTrigger, brake) : tr(words.lessonKeepGasHeld, gas),
+        device && waiting ? tr(words.lessonFullTrigger, brake)
+          : automatic ? tr(words.lessonHoldToDive) : tr(words.lessonKeepGasHeld, gas),
         -p.altitude / sink,
       ]
     return [
@@ -366,7 +381,7 @@ export function coach(w, { getBindings, raceLabel }) {
 
   function draw(c, width, height, touch, pens) {
     const now = w.tick
-    const [message, tip, value, target] = instruction(touch)
+    const [message, tip, value, target] = instruction(touch && controls.touchDriving !== false)
     const { label, plate, gradient, stripe, glint, yellow: gold, ice } = pens
     const mint = '#59ffce'
     const tint =
@@ -434,7 +449,7 @@ export function coach(w, { getBindings, raceLabel }) {
   }
 }
 
-export function lessonMenu({ dialog, action, button, stack, localPlay }) {
+export function lessonMenu({ dialog, action, button, stack, localPlay, mobileGuide = '' }) {
   const hint = localPlay ? words.lessonSplitHint : words.lessonMultiplayerHint
   const mode = localPlay ? tr(words.splitScreen) : tr(words.multiplayer)
   dialog(
@@ -448,7 +463,7 @@ export function lessonMenu({ dialog, action, button, stack, localPlay }) {
       tr(words.lessonOverview, stages.length) +
       '</span></div></div>' +
       stack(
-        '<p>' + tr(words.lessonIntroduction) + '</p>' +
+        '<p>' + tr(words.lessonIntroduction) + '</p>' + mobileGuide +
           action('learn', tr(words.lessonStart), 'steering-wheel', 'data-primary') +
           button('pair', tr(words.lessonConnectController), 'link-simple') +
           button('test', tr(words.testControllers), 'game-controller') +

@@ -18,11 +18,15 @@ function correction(track, p, corners) {
   return clamp(turn - Math.sign(line) * edge * 2.8, -1, 1)
 }
 
+export function applyThrottle(input) {
+  input.gas = input.brake ? 0 : input.gas || 1
+}
+
 // Own only local button history. Feed the same bounded controls to local
 // simulation, prediction and the server, without touching a racer or track.
 export function createAssist() {
   let previousConnection, disconnected = false, manualDrift = false, nextBonus = 0
-  return (world, p, input, options, connection, active) => {
+  return (world, p, input, options, connection, active, touchGas = false) => {
     // A spare can replace a pad in the same poll. Wait for the driver to
     // take control again, including on the keyboard or touch screen.
     if (previousConnection && previousConnection !== connection) disconnected = true
@@ -31,7 +35,7 @@ export function createAssist() {
     if (input.gas || input.brake || input.steer || input.drift || input.use) disconnected = false
     if (disconnected || world.tick < 0 || p.rescue || p.stun) return
 
-    if (options.autoGas) input.gas = input.brake ? 0 : input.gas || 1
+    if (options.autoGas || touchGas) applyThrottle(input)
     // A manual release must cash in a charged drift even mid-corner.
     if (input.drift) manualDrift = true
     else if (!input.steer) manualDrift = false

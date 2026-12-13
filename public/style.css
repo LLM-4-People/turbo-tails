@@ -512,6 +512,53 @@ strong {
   background: linear-gradient(#1b437eaa, #061431d9);
   box-shadow: var(--rim);
 }
+#touch [data-action='drift']:lang(es) {
+  font-size: clamp(10px, 2.6vmin, 21px);
+}
+#touch .tilt-wheel {
+  border-radius: 50%;
+  width: clamp(44px, 11vmin, 92px);
+  height: clamp(44px, 11vmin, 92px);
+  align-self: center;
+  color: var(--ice);
+  border-color: currentColor;
+}
+#touch .tilt-wheel.request {
+  color: #ffe65d;
+}
+#touch .tilt-wheel svg {
+  width: 76%;
+  height: 76%;
+}
+#touch .automatic {
+  flex-direction: column;
+  line-height: 1.1;
+  gap: .16em;
+}
+#touch .automatic::before {
+  content: attr(data-auto);
+  font: 800 .75em Outfit;
+  text-transform: uppercase;
+}
+.commands caption {
+  text-align: left;
+}
+.commands .tilt-request {
+  min-height: 44px;
+  margin: 0 0 .5em;
+}
+@media (max-width: 378px) {
+  #touch:has(.tilt-wheel:not([hidden])) {
+    padding: 0 1vw;
+  }
+  #touch:has(.tilt-wheel:not([hidden])) div {
+    gap: 2px;
+  }
+  #touch:has(.tilt-wheel:not([hidden])) button {
+    width: min(44px, calc(14vw - 2px));
+    min-width: 0;
+  }
+}
 #touch .bonus {
   flex-direction: column;
   gap: 0;
