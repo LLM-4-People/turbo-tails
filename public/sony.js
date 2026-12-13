@@ -264,7 +264,7 @@ export function sonySupport({ window, signal, settings, save, controls, changed 
       if (!pad && output.reportId !== 0x31) throw new PadError(tr(words.padPressAndRetry))
       s.pad = prior?.pad ?? {
         connected: true, index: pad ? pad.index : virtualIndex++,
-        id: pad ? pad.id : device.productName || 'DualSense',
+        id: pad ? pad.id : device.productName || words.nameDualSense,
       }
       s.virtual = prior?.virtual ?? !pad
       s.independent = prior?.independent
