@@ -156,7 +156,7 @@ npm run --silent insights -- Turbo-Tails-races.ndjson > race-report.html
 docker logs ${project.name} | npm run --silent insights > race-report.html
 \`\`\`
 
-The second command uses a container named \`${project.name}\`. Open the HTML file locally. Start with **Where to look first** to see how many attempts had stalls, slow frames, long launches or connection trouble. Compare solo and split screen within the same renderer, then narrow the search by build, circuit, car, driver, display and input.
+The second command uses a container named \`${project.name}\`. Open the HTML file locally. Start with **Where to look first** to see how many attempts had stalls, slow frames, long launches or connection trouble. Compare solo and split screen within the same renderer. Select a linked attempt count or a slow stage in **Mode and renderer** to inspect just that group. Use **Compare attempts** to check differences by build, circuit, car, driver, display and input.
 
 Frames longer than ${slowMs} ms count as slow. Those longer than ${stallMs} ms also count as stalls. The dashboard shows which part of a slow frame took more than half of its time. Check input and simulation, feedback such as audio and rumble, drawing commands, and time between callbacks. Mixed frames have no single majority. The browser measures how long drawing commands take to submit. GPU execution time remains unknown. A gap between accepted server updates includes browser scheduling as well as network delays.
 

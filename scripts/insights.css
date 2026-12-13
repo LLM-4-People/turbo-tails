@@ -55,10 +55,22 @@ section { padding-top: 2.25rem }
 #hotspots h3 { margin: 0 0 .45rem; font-size: 1.28rem }
 #hotspots .scroll + p { margin: .7rem 0; font-size: .9rem }
 .lead { font-size: 1.06rem; color: var(--ink); margin-bottom: .55rem }
-#stages { padding-top: 1rem }
-#stages tbody th { white-space: normal; max-width: 22rem }
-#stages tbody small { margin-top: .12rem }
+#stages, .breakdowns { padding-top: 1rem }
+:is(#stages, [id^="stages-"]) tbody th { white-space: normal; max-width: min(22rem, 46vw) }
+:is(#stages, [id^="stages-"]) tbody small { margin-top: .12rem }
+details { border-top: 1px solid var(--line) }
+summary {
+  cursor: pointer;
+  padding: .75rem 0;
+  margin-inline-start: 1.2rem;
+  list-style-position: outside;
+  font-weight: 650;
+}
+summary:hover, details[open] > summary { color: var(--accent) }
+details > div { padding-bottom: 1rem }
 :target { scroll-margin-top: 1rem }
+/* Keep the mode and renderer above a linked table in view. */
+details > :target { scroll-margin-top: 6rem }
 :target > .scroll { outline: 2px solid var(--accent); outline-offset: 3px }
 section:target > h2 { color: var(--accent) }
 .signals {
@@ -89,7 +101,7 @@ section:target > h2 { color: var(--accent) }
   border: 1px solid var(--line);
   border-radius: 14px;
 }
-.scroll:focus-visible, a:focus-visible { outline: 3px solid #0877bf; outline-offset: 2px }
+.scroll:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px solid #0877bf; outline-offset: 2px }
 table { border-collapse: separate; border-spacing: 0; width: 100%; text-align: right; font-size: .94rem }
 caption { font-size: 1.08rem; font-weight: 720; text-align: left; padding: 1rem }
 td, th { padding: .7rem 1rem; white-space: nowrap; border-top: 1px solid #e3eaf2 }
@@ -121,8 +133,11 @@ footer { margin-top: 3rem; padding: 1rem 0 2rem; border-top: 1px solid var(--lin
   :root { font-size: 10pt; background: white }
   header { color: var(--ink); background: white }
   header * { color: var(--ink) !important }
-  nav, .scroll-hint { display: none }
+  nav, .scroll-hint, details > div > a { display: none }
+  details::details-content { content-visibility: visible }
+  summary { list-style: none; margin-inline-start: 0 }
   .scroll { overflow: visible; break-inside: avoid }
-  h2, p { break-after: avoid }
-  td, th { padding: .3rem }
+  h2, h3, summary, p { break-after: avoid }
+  td, th { padding: .3rem; white-space: normal; overflow-wrap: anywhere }
+  th:first-child { position: static }
 }
