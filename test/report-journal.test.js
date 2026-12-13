@@ -65,7 +65,8 @@ test('local by default, bounded across tabs and reloads, independently clearable
 test('sharing sends only the new validated report and survives page teardown', async () => {
   const data = new Map()
   const { journal, requests, timers, lifetime, window } = tab(data)
-  journal.append(race(1))
+  const old = { ...newReport(1), seconds: 1 }
+  journal.append(old)
   assert.ok(journal.shared && journal.setMode(2))
   assert.equal(requests.length, 0)
   journal.append({ ...race(2), name: 'private' })
@@ -92,7 +93,7 @@ test('sharing sends only the new validated report and survives page teardown', a
   const next = tab(data)
   assert.equal(next.journal.mode, 2)
   assert.equal(next.requests.length, 0)
-  assert.deepEqual(next.journal.records.map(r => r.turboTails), [race(1), race(3)])
+  assert.deepEqual(next.journal.records.map(r => r.turboTails), [old, race(3)])
 })
 
 test('static play cannot share even with a saved preference on the same origin', () => {
@@ -337,7 +338,7 @@ test('failed removal keeps persisted history visible and retryable, including af
 test('NDJSON exports checked snapshots without storage metadata or arbitrary build strings', async () => {
   const data = new Map()
   const { journal, files, downloads, runTimer } = tab(data, false, 'private')
-  journal.append(race(1))
+  journal.append(newReport(1))
   const [key] = data.keys()
   const [first] = journal.records
   assert.equal(first.build, 'development')

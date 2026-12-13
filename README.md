@@ -100,7 +100,11 @@ npm run --silent insights -- Turbo-Tails-races.ndjson > race-report.html
 docker logs turbo-tails | npm run --silent insights > race-report.html
 ```
 
-The second command uses a container named `turbo-tails`. Open the HTML file locally. Compare similar samples by build, circuit, car, driver, display and input. A report represents a single player's attempt. Several players can report the same race, so counts cannot identify unique players. Online action estimates use confirmed snapshots and may combine events occurring between updates. Frame timing excludes countdowns, background intervals and network holds. The build label comes from the loaded client in local exports and the receiving server in server logs.
+The second command uses a container named `turbo-tails`. Open the HTML file locally. Start with **Where to look first** to see how many attempts had stalls, slow frames, long launches or connection trouble. Compare solo and split screen within the same renderer, then narrow the search by build, circuit, car, driver, display and input.
+
+Frames longer than 20 ms count as slow. Those longer than 100 ms also count as stalls. The dashboard shows which part of a slow frame took more than half of its time. Check input and simulation, feedback such as audio and rumble, drawing commands, and time between callbacks. Mixed frames have no single majority. The browser measures how long drawing commands take to submit. GPU execution time remains unknown. A gap between accepted server updates includes browser scheduling as well as network delays.
+
+The dashboard can read earlier reports alongside new ones. Earlier reports contribute only to measures they contain. A report represents a single player's attempt. Several players can report the same race, so counts cannot identify unique players. Online action estimates use confirmed snapshots and may combine events occurring between updates. Frame timing excludes countdowns, background intervals and network holds. The build label comes from the loaded client in local exports and the receiving server in server logs.
 
 ## Check 4K performance
 

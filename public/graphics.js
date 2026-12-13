@@ -1341,6 +1341,7 @@ export function createGraphics({
       rect(c, ink, x, y, barWidth, barHeight)
     }
     if (fly) flyover(c, w, width, height, f, online, touch, fly)
+    return !active ? 'canvas' : gpu.reduced ? 'reduced' : 'full'
   }
 
   signal.addEventListener('abort', () => {

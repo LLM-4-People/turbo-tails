@@ -84,7 +84,7 @@ export function clientReports(limits, siteOrigin, build, receive = printReport) 
         return finish(400)
       }
       if (!validReport(report)) return finish(400)
-      const turboTails = Object.assign(newReport(), report)
+      const turboTails = Object.assign(newReport(report.version), report)
       try {
         const accepted = await receive({ turboTails, build })
         finish(accepted === false ? 503 : 204)

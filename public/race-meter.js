@@ -2,7 +2,7 @@ import { racePlace } from './game.js'
 import { hz, clamp } from './track.js'
 import { express, scenic, sky, water, glacier } from './branches.js'
 import { inTransit } from './altitude.js'
-import { increment, reportSchema, slowMs, stallMs } from './race-report.js'
+import { frameGroups, frameStages, increment, reportSchema, slowMs, stallMs } from './race-report.js'
 
 const inventory = p => p.spare ? 3 : p.reserve ? 2 : p.item ? 1 : 0
 
@@ -21,13 +21,15 @@ export function raceMeter(record, world, slot = 0) {
   for (const p of world.players) if (!p.bot) record.humans++
 
   const bins = new Uint32Array(reportSchema.frameMs99 + 1)
-  let last, duration = 0, cut = false, suspended = false, closed = false
+  const total = new Float64Array(frameStages.length), worst = new Float64Array(frameStages.length)
+  const slow = new Uint32Array(frameGroups.length), stalls = new Uint32Array(frameGroups.length)
+  let last, received, longest = 0, duration = 0, cut = false, suspended = false, closed = false
   let tick = Math.max(0, world.tick), held = inventory(driver), pickup = driver.pickup, route = driver.route
   let rescue = driver.rescue, stun = driver.stun, boost = driver.boost, jump = driver.jump
   let brakeTick = tick, braking = false
 
   function interrupt() {
-    last = undefined
+    last = received = undefined
     suspended = cut = true
   }
 
@@ -81,19 +83,55 @@ export function raceMeter(record, world, slot = 0) {
 
   // Server time is independent of the predicted clock. Even during a hold,
   // accept the latest baseline so the first live snapshot has a predecessor.
-  function confirm(w, rebase = false) {
+  function confirm(w, rebase = false, now) {
     if (closed || !online) return
     position(w)
     if (rebase) brakeTick = Math.max(0, w.tick)
+    // Measure accepted main-thread arrivals only between active paints.
+    // Browser scheduling affects this interval as well as network delay.
+    if (rebase || w.tick <= 0 || last === undefined || !Number.isFinite(now)) received = undefined
+    else if (w.tick > tick) {
+      if (now >= received) {
+        increment(record, 'stateGaps')
+        const ms = Math.round(now - received)
+        if (ms > record.maxStateGapMs) record.maxStateGapMs = Math.min(ms, reportSchema.maxStateGapMs)
+      }
+      received = now
+    }
     if (w.tick > 0) observe(w, rebase || suspended || cut)
   }
 
-  function sample(now, w, input) {
+  // Partition the paint interval in frameStages order. Render ends at
+  // submission. Time spent waiting for the next callback belongs to Gap.
+  function measure(elapsed, gap, update, feedback, render, steps, surface) {
+    record.measuredFrames++
+    if (steps > 1) record.catchupFrames++
+    if (surface === 'canvas') record.canvasFrames++
+    else if (surface === 'reduced') record.reducedFrames++
+    total[0] += gap
+    total[1] += update
+    total[2] += feedback
+    total[3] += render
+    if (elapsed > longest) {
+      longest = elapsed
+      worst[0] = gap
+      worst[1] = update
+      worst[2] = feedback
+      worst[3] = render
+    }
+    if (elapsed <= slowMs) return
+    const half = elapsed / 2
+    const i = gap > half ? 0 : update > half ? 1 : feedback > half ? 2 : render > half ? 3 : 4
+    slow[i]++
+    if (elapsed > stallMs) stalls[i]++
+  }
+
+  function sample(now, w, input, entry, stepped, rendering, steps, surface) {
     if (closed) return
     // Countdown and tutorial holds freeze the simulation. Retain the
     // inventory baseline so a lesson can resume on a multi-step frame.
     if (w.tick <= 0 || w.lesson?.waiting || !Number.isFinite(now)) {
-      last = undefined
+      last = received = undefined
       return
     }
     suspended = false
@@ -115,6 +153,8 @@ export function raceMeter(record, world, slot = 0) {
     }
     const elapsed = now - last
     if (elapsed <= 0 || record.frames >= reportSchema.frames) return
+    if (last <= entry && entry <= stepped && stepped <= rendering && rendering <= now)
+      measure(elapsed, entry - last, stepped - entry, rendering - stepped, now - rendering, steps, surface)
     last = now
     duration += elapsed
     const ms = Math.round(elapsed)
@@ -139,6 +179,15 @@ export function raceMeter(record, world, slot = 0) {
       if (w.tick > 0 && !cut) observe(w)
       position(w)
     }
+    // Round once per attempt to retain contributions under one millisecond.
+    frameStages.forEach((stage, i) => {
+      increment(record, 'total' + stage + 'Ms', Math.round(total[i]))
+      increment(record, 'worst' + stage + 'Ms', Math.round(worst[i]))
+    })
+    frameGroups.forEach((group, i) => {
+      increment(record, 'slow' + group, slow[i])
+      increment(record, 'stall' + group, stalls[i])
+    })
     record.seconds = Math.min(Math.round(duration / 1000), reportSchema.seconds)
     record.frameMs50 = percentile(.50)
     record.frameMs95 = percentile(.95)

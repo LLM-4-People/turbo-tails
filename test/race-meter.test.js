@@ -6,7 +6,7 @@ import { express, scenic, sky, water, glacier, wreck, rescue } from '../public/b
 import { createGame, racePlace, standings } from '../public/game.js'
 import { snapshot, restore } from '../public/protocol.js'
 import { raceMeter } from '../public/race-meter.js'
-import { newReport, reportSchema, validReport } from '../public/race-report.js'
+import { frameGroups, frameStages, newReport, reportSchema, validReport } from '../public/race-report.js'
 import { hz } from '../public/track.js'
 
 function check(report, values) {
@@ -136,22 +136,109 @@ test('count only visible intervals, including two paints per tick and precise sl
   })
 })
 
+test('identical hitches retain the dominant stage and all parts of the same worst frame', () => {
+  const w = itemRoad()
+  for (const group of frameGroups) {
+    const meter = raceMeter(newReport(), w)
+    let now = 0
+    meter.sample(now, w, gas)
+    for (const delay of [0, 4, 4.25, 84, 84.25]) {
+      const part = stage => 4 + (group === 'Mixed' ? delay / 4 : group === stage ? delay : 0)
+      const entry = now + part('Gap')
+      const stepped = entry + part('Update')
+      const rendering = stepped + part('Feedback')
+      now = rendering + part('Render')
+      meter.sample(now, w, gas, entry, stepped, rendering, delay ? 2 : 1, delay < 5 ? 'full' : 'reduced')
+    }
+    const report = meter.finish(w)
+    check(report, {
+      frames: 5, measuredFrames: 5, slowFrames: 3, stalls: 1, worstMs: 100,
+      catchupFrames: 4, reducedFrames: 2, canvasFrames: 0,
+    })
+    for (const key of frameGroups) {
+      // 8.25 ms out of 20.25 ms remains mixed even in the named case.
+      assert.equal(report['slow' + key], (key === group ? 2 : 0) + (key === 'Mixed' ? 1 : 0))
+      assert.equal(report['stall' + key], key === group ? 1 : 0)
+    }
+    for (const stage of frameStages) {
+      assert.equal(report['total' + stage + 'Ms'], group === 'Mixed' ? 64 : stage === group ? 197 : 20)
+      assert.equal(report['worst' + stage + 'Ms'], group === 'Mixed' ? 25 : stage === group ? 88 : 4)
+    }
+  }
+})
+
+test('only complete ordered phases contribute, including sub-millisecond work and exact half ties', () => {
+  const w = itemRoad(), meter = raceMeter(newReport(), w)
+  meter.sample(0, w, gas)
+  for (let i = 0; i < 4; i++) meter.sample(i + 1, w, gas, i + .25, i + .5, i + .75, 0, 'canvas')
+  meter.sample(44, w, gas, 24, 44, 44, 1, 'full')
+  meter.sample(164, w, gas, 48, 47, 51, 3, 'canvas')
+  meter.sample(200, w, gas, 163, 175, 178, 3, 'reduced')
+  meter.sample(320, w, gas, 201, 210, 321)
+  meter.sample(350, w, gas, 321, NaN, 331)
+  meter.sample(500, w, gas)
+  check(meter.finish(w), {
+    frames: 10, measuredFrames: 5, slowFrames: 6, stalls: 3, worstMs: 150,
+    catchupFrames: 0, reducedFrames: 0, canvasFrames: 4, slowMixed: 1, stallMixed: 0,
+    totalGapMs: 21, totalUpdateMs: 21, totalFeedbackMs: 1, totalRenderMs: 1,
+    worstGapMs: 20, worstUpdateMs: 20, worstFeedbackMs: 0, worstRenderMs: 0,
+  })
+})
+
+test('a fresh snapshot after holds, rebase or hidden updates starts a new arrival clock', () => {
+  const w = itemRoad(), meter = raceMeter({ ...newReport(), mode: 'online' }, w)
+  function confirm(ms, reset) {
+    w.tick++
+    meter.confirm(w, reset, ms)
+  }
+  confirm(0)
+  meter.sample(10, w, gas)
+  confirm(20)
+  confirm(70)
+  meter.confirm(w, false, 2000)
+  confirm(70)
+  meter.interrupt()
+  confirm(5000)
+  confirm(7000)
+  meter.sample(7200, w, gas)
+  confirm(7700)
+  confirm(7800)
+  confirm(9800, true)
+  confirm(11000)
+  confirm(11400)
+  check(meter.finish(w), { stateGaps: 4, maxStateGapMs: 400 })
+})
+
 test('bound long frames and counters while leaving a cancelled countdown unranked', () => {
   const w = itemRoad()
   w.tick = -1
   check(raceMeter(newReport(), w).finish(w), { place: 0, progress: 0, frames: 0, seconds: 0 })
   const report = newReport()
   const meter = raceMeter(report, w)
-  report.stalls = reportSchema.stalls
   w.tick = 1
   meter.sample(0, w, gas)
   meter.sample(NaN, w, gas)
   meter.sample(1000, w, gas)
   w.tick++
-  meter.sample(10000000, w, gas)
+  meter.sample(10000000, w, gas, 9999900, 9999950, 9999951, 2, 'canvas')
   check(meter.finish(w), {
-    frames: 1, stalls: reportSchema.stalls, worstMs: reportSchema.worstMs, seconds: reportSchema.seconds,
+    frames: 1, stalls: 1, worstMs: reportSchema.worstMs, seconds: reportSchema.seconds,
+    measuredFrames: 1, totalGapMs: reportSchema.totalGapMs, worstGapMs: reportSchema.worstGapMs, stallGap: 1,
     frameMs50: reportSchema.frameMs50, frameMs95: reportSchema.frameMs95, frameMs99: reportSchema.frameMs99,
+  })
+})
+
+test('a saturated stall count remains valid when multiple groups each hold smaller counts', () => {
+  const w = itemRoad(), meter = raceMeter(newReport(), w)
+  meter.sample(0, w, gas)
+  for (let i = 0; i <= reportSchema.stalls; i++) {
+    const now = (i + 1) * 110
+    meter.sample(now, w, gas, i % 2 ? now : now - 110, now, now, 1, 'full')
+  }
+  const count = reportSchema.stalls + 1
+  check(meter.finish(w), {
+    frames: count, measuredFrames: count, slowFrames: count, stalls: reportSchema.stalls,
+    stallGap: Math.floor(count / 2), stallUpdate: Math.ceil(count / 2),
   })
 })
 
