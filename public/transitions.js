@@ -128,6 +128,8 @@ export function revealStage(stage) {
   const end = () => stage.classList.remove('warming')
   if (!stage.ownerDocument[transitions]?.shown.has(stage)) return end()
   const car = stage.querySelector('.lineup')
+  // Fade the last studio frame without competing with the live race.
+  car.querySelector('canvas').removeAttribute('data-driver')
   const backdrop = stage.parentElement.querySelector('.backstretch')
   // Let the showroom car clear before exposing its moving counterpart. A
   // regular crossfade shows two drivers and doubles the wheel silhouettes.

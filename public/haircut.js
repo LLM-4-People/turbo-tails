@@ -1,4 +1,4 @@
-import { tau } from './math.js'
+import { cross, tau } from './math.js'
 // Each lock follows a curved spine. A broad tapered section gives it a
 // continuous silhouette as it turns, including from the driver's rear.
 export function haircut(m) {
@@ -19,7 +19,6 @@ export function haircut(m) {
     wolf = id === 7
   if (id === 8 || id === 10 || id === 11) return
   const cols = bird ? 9 : 10
-  const cross = ([x, y, z], [a, b, c]) => [y * c - z * b, z * a - x * c, x * b - y * a]
   const unit = (a) => {
     const d = Math.hypot(...a)
     return a.map((t) => t / d)

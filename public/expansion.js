@@ -1,4 +1,5 @@
 import { sides, tau } from './math.js'
+import { insect } from './insects.js'
 import { mod } from './track.js'
 import { surface } from './monuments.js'
 
@@ -63,7 +64,12 @@ const peak = [
   ]
 // Sweep an irregular profile around a leaning axis. Radius and height
 // are expressed as fractions so small shards and giant spires share cuts.
-export function spire(scene, x, y, z, r, h, profile, n, col, m, lean = 0) {
+export function spire(scene, x, y, z, r, h, profile, n, col, m, lean = 0, exposed = 3) {
+  // Ends that converge to a point, meet another solid or sit below the
+  // ground need no extra faces. Inverted hanging shapes use the same rule.
+  const first = profile[0], last = profile.at(-1)
+  const caps = (first[0] > 1e-6 && y + first[1] * h > 0 ? 1 : 0)
+    | (last[0] > 1e-6 && y + last[1] * h > 0 ? 2 : 0)
   const local = { pt: (u, v, d) => scene.pt(u + x, v + y, d), quad: scene.quad }
   surface(
     local,
@@ -77,15 +83,16 @@ export function spire(scene, x, y, z, r, h, profile, n, col, m, lean = 0) {
       return [lean * k + w * Math.cos(a), h * k, w * Math.sin(a)]
     },
     col,
-    m
+    m,
+    caps & exposed
   )
 }
 export function glow({ billboard, pt }, x, y, z, r, col, a = 0.72) {
   billboard(pt(x, y, z), r, r, undefined, col, a, -9)
 }
-function cluster({ billboard, ground, atlas }, i, x, z, h) {
+function cluster({ plant, atlas }, i, x, z, h) {
   x = Math.sign(x) * Math.max(11 + h * 0.51, Math.abs(x))
-  billboard(ground(x, h * 0.38, z), Math.sign(x) * h, h, atlas.wilds[i], 0xffffff, 1, -10)
+  plant(x, null, z, atlas.wilds[i], Math.sign(x) * h)
 }
 
 function calving(scene, z, len, visible) {
@@ -370,7 +377,10 @@ function citadel(scene, z, len, visible) {
       }
       if (!i) glow(scene, x, h - 8, b - 5.4, 10, ember)
     }
-    quad(pt(11 * s, 6.9, d), pt(11 * s, 16, d), pt(0, 16, d), pt(0, 15, d), 0x413159, -31)
+    for (const depth of [.12, 7.88]) {
+      const row = scene.plane(d + depth)
+      quad(row(11 * s, 6.9), row(11 * s, 16), row(0, 16), row(0, 15), 0x413159, -31)
+    }
     beam(10.7 * s, 6.9, 0, 15.1, d - 0.08, 2.48, 8, basalt, -34)
     beam(10.7 * s, 6.9, 0, 15.1, d - 0.15, 0.26, 0, ember, -1)
     beam(13 * s, -2, 13 * s, 20, d, 4.68, 8, dark, -34)
@@ -462,19 +472,17 @@ function flock(scene, z) {
   const { t, quad, pt } = scene
   const phase = wave(scene, z)
   for (let j = 0; j < 16; j++) {
-    const a = mod(phase + t + 6 * j, 192) / 192
-    const x = 24 * Math.cos(Math.PI * a) + Math.sin(phase + j) * 2
-    const h = 11 + 1.9 * Math.cos(3 * j + 5 * a) + 0.66 * Math.sin(a * 24)
-    const d = z + Math.sin(j) * 6
+    // Complete a return arc instead of snapping across the canopy.
+    const a = (phase + t + 6 * j) * Math.PI / 192
+    const x = 24 * Math.cos(a) + Math.sin(phase + j) * 2
+    const h = 11 + 1.9 * Math.cos(3 * j + 2 * a) + 0.66 * Math.sin(8 * a)
+    const d = z + Math.sin(j) * 6 + 2 * Math.sin(4 * a)
     const color = [0xff9b11, 0xff4699, 0x4bf9ea][j % 3]
-    const angle = t * 0.194 + j
-    for (const s of sides) {
-      const wing = (u, v) =>
-        pt(x + s * u * (0.75 + 0.4 * Math.cos(angle)), h + v + u * 0.77 * Math.sin(angle), d + u * 0.42)
-      quad(wing(0, 0), wing(0.68, 0.86), wing(1.3, 0.45), wing(0.85, -0.26), color, -1)
-      quad(wing(0, 0), wing(0.81, -0.21), wing(0.53, -0.69), wing(0.18, -0.58), gold, -1)
-    }
-    glow(scene, x, h, d - 0.14, 3.1, color, 0.48)
+    const center = pt(x, h, d)
+    insect(quad, center, pt(x + 1, h, d), 1.42, -24 * Math.sin(a),
+      12 - 3.8 * Math.sin(3 * j + 2 * a) + 5.28 * Math.cos(8 * a), 8 * Math.cos(4 * a),
+      Math.sin(t * 0.194 + j), 0.32 * Math.cos(a), color, gold)
+    scene.billboard(center, 3.1, 3.1, undefined, color, 0.48, -9)
   }
 }
 
@@ -511,8 +519,8 @@ function meadow(scene, z, len, visible) {
       r = h * 0.63
     const x = s * (15.7 + Math.cos(j))
     const lean = -s * (2.5 + Math.cos(t * 0.027 + j) * 1.28)
-    spire(scene, x, -2, d, 3.3, h + 3.72, stem, 11, 0xffd395, -44, lean)
-    spire(scene, x + lean, h, d, r, r * 0.77, cap, 19, [0xfd224e, 0xc83af3, 0xff7827][j % 3], -45)
+    spire(scene, x, -2, d, 3.3, h + 3.72, stem, 11, 0xffd395, -44, lean, 0)
+    spire(scene, x + lean, h, d, r, r * 0.77, cap, 19, [0xfd224e, 0xc83af3, 0xff7827][j % 3], -45, 0, 0)
     glow(scene, x + lean, h - 0.27, d - 1, r * 1.5, gold)
     cluster(scene, j % 3 === 0 ? 6 : 7, x, d - 4, 6 + Math.sin(j))
     for (let k = 0; k < 10; k++) {
@@ -562,7 +570,7 @@ function grove(scene, z, len, visible) {
       const h = 5 + j * 1.92
       beam(vine(a), h, vine(a + 0.38), h + 1.92, d - 5.36, 0.34, 0.43, 0x46952a, -34)
       if (j % 2 === 0)
-        scene.billboard(scene.pt(vine(a), h, d - 5.71), 2.9, 2.8, scene.atlas.wilds[7], 0xffffff, 1, -10)
+        scene.plant(vine(a), h, d - 5.32, scene.atlas.wilds[7], 2.9, 2.8)
     }
     for (let k = 0; k < 3; k++) {
       const h = 4 + k * 4
@@ -587,7 +595,7 @@ function grove(scene, z, len, visible) {
       spire(scene, u, h - 1.2, d - 1, 0.87, 2.46, gem, 8, 0xffce47, -1)
       glow(scene, u, h, d - 1.8, 6, gold)
     } else {
-      scene.billboard(scene.pt(u, h - 0.26, d - 1), 1.7, 1.7, scene.atlas.wilds[7], 0xffffff, 1, -10)
+      scene.plant(u, h - 1.3, d - 0.8, scene.atlas.wilds[7], 1.7)
     }
   }
   if (visible(d + 14, 159)) flock(scene, d + 6)

@@ -4,7 +4,39 @@ import { cars } from '../public/track.js'
 import { createCast } from '../public/cast.js'
 import { frontTrack, rearTrack, frontAxle, rearAxle } from '../public/chassis.js'
 import { garageModel, kartView } from '../public/garage.js'
+import { artwork } from '../public/showroom.js'
+import { studioFrame } from '../public/joints.js'
+import { kartBadge } from '../scripts/rally.js'
 import { materials, vertexStride, jointOf, surfaceOf, meshIndices } from '../public/sculpt.js'
+
+// A single still supplies the rail, room roster, gallery cards and the
+// loading turntable. Keep its silhouette clear of neighbouring tiles.
+function checkBadge(id, v) {
+  const { camera, zoom } = kartBadge(id)
+  const b = new Float32Array(studioFrame(...camera))
+  const lights = [{ x: 0, y: 0, n: 0 }, { x: 0, y: 0, n: 0 }]
+  let left = 1, right = -1, top = 1, bottom = -1
+  for (let i = 0; i < v.length; i += vertexStride) {
+    const x = v[i], y = v[i + 1], z = v[i + 2]
+    const scale = zoom / (x * b[2] + y * b[6] + z * b[10] + b[14])
+    const u = (x * b[0] + y * b[4] + z * b[8] + b[12]) * scale
+    const w = -(x * b[1] + y * b[5] + z * b[9] + b[13]) * scale
+    left = Math.min(left, u)
+    right = Math.max(right, u)
+    top = Math.min(top, w)
+    bottom = Math.max(bottom, w)
+    if (z <= 1.25 || materials[surfaceOf(v[i + 3])] !== 'light') continue
+    const lamp = lights[Number(x > 0)]
+    lamp.x += u
+    lamp.y += w
+    lamp.n++
+  }
+  assert.ok(Math.max(-left, right, -top, bottom) < .99, 'cropped kart badge')
+  assert.ok(right - left > 1.7 && bottom - top > 1.25, 'kart too small to read')
+  const percent = value => Math.round(50 * (1 + value)) + '%'
+  const [lampLeft, lampRight] = lights.map(({ x, y, n }) => percent(x / n) + ' ' + percent(y / n))
+  assert.ok(artwork('car', id).includes('--left:' + lampLeft + ';--right:' + lampRight), 'misaligned headlamps')
+}
 
 for (const [id, name] of cars.entries())
   test(name + ' is grounded and stays within the turntable through a full orbit', () => {
@@ -34,6 +66,7 @@ for (const [id, name] of cars.entries())
       contacts.add((x < 0 ? 1 : 0) + (front ? 2 : 0))
     }
     assert.equal(contacts.size, 4)
+    checkBadge(id, v)
     for (let step = 0; step < 36; step++)
       for (const t of [1.247, 3.74]) {
         const { bones: b, zoom } = kartView(id, (step * Math.PI) / 18, t)

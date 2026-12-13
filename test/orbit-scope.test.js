@@ -60,7 +60,7 @@ test('a rear look includes live rows behind the kart while forward planning and 
 // Use the actual renderer entry points with a small in-memory drawing
 // target. Both a split view and a second lap reuse the same course caches.
 const tiles = Array(9).fill([0, 0, .09, .12])
-const atlas = { life: tiles, foliage: tiles, gate: tiles, props: tiles, places: tiles, wilds: tiles, icons: {} }
+const atlas = { foliage: tiles, props: tiles, places: tiles, wilds: tiles }
 function scene(w, yaw, simple = false) {
   const [p] = w.players
   const camera = cameraFor(w.track, p)

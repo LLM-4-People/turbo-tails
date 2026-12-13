@@ -1,8 +1,10 @@
+import { sceneryModel } from './scenery-model.js'
 import { shaderPalette } from './stream.js'
 import { channel, depth, seabedBlend, seabedDepth, water, waterSample, wetting } from './branches.js'
 import { guardRail, outerShore, projectedStrip, visibility } from './environment.js'
 import { clamp, mix, sectionAt, sides as signs, smooth } from './math.js'
 import { hz, roadHalfWidth, zoneAt, shoreline } from './track.js'
+import { unitRing, vectorAt } from './mesh.js'
 import { instanceBy } from './instance.js'
 
 const { sin, cos } = Math
@@ -200,73 +202,166 @@ function canopy({ quad, billboard }, world, row, id, phase, t, alpha) {
   }
 }
 
-function garden({ quad, billboard }, world, row, side, palette, t, alpha, forest) {
+// Sweep a closed section through the animal or plant. Each ring shares its
+// points and smooth normals with the next. Texture coordinates run around
+// the section and from root to tip, so markings turn with the animal.
+function skin({ quad, vectors }, center, tint, fade, kind, steps, angle) {
+  const ring = unitRing(steps), pool = vectors ?? []
+  const c = cos(angle), s = sin(angle), fish = kind === 2
+  let start = 0, previous = 0
+  const uv = vectors && [0, 0, 0, 0]
+  return (v, height, width, depth, lean = 0, sway = 0, slope = 0, scallop = 0) => {
+    const ratio = width && depth ? Math.min(2, width / depth) : 1
+    const pole = !width && !depth
+    for (let i = 0; i < steps; i++) {
+      const u = ring[i][0], w = ring[i][1]
+      const across = lean + u * width
+      const along = height + scallop * (fish ? w * w : i % 2)
+      const x = fish ? along : across, z = sway + w * depth
+      const k = start + 2 * i
+      const p = vectorAt(pool, k), n = vectorAt(pool, k + 1)
+      p[0] = center[0] + x * c - z * s
+      p[1] = center[1] + (fish ? across : along)
+      p[2] = center[2] + x * s + z * c
+      const side = pole ? 0 : u, back = pole ? 0 : w * ratio
+      const nx = fish ? slope : side
+      const length = Math.sqrt(side * side + slope * slope + back * back)
+      n[0] = (nx * c - back * s) / length
+      n[1] = (fish ? side : slope) / length
+      n[2] = (nx * s + back * c) / length
+    }
+    if (start) for (let i = 0; i < steps; i++) {
+      const a = start + i * 2, b = i + 1 === steps ? start : a + 2
+      const lo = a - steps * 2, hi = b - steps * 2
+      const map = uv || []
+      map[0] = kind + i / steps
+      map[1] = previous
+      map[2] = kind + (i + 1) / steps
+      map[3] = v
+      quad(pool[lo], pool[hi], pool[b], pool[a], tint, -65, map, fade,
+        pool[lo + 1], pool[hi + 1], pool[b + 1], pool[a + 1])
+    }
+    start += steps * 2
+    previous = v
+  }
+}
+
+// Test the whole moving envelope, including the bending tips, before
+// emitting any vertices. Nothing faces the lens or fades on a turn.
+function outside(world, p, margin) {
+  return p[2] < -margin || Math.abs(p[0]) > (p[2] + margin) * world.sideLimit + margin
+}
+
+function garden(draw, world, row, side, palette, t, alpha, forest) {
   const { d, sides } = row
   const { x, y } = sides[side][1]
+  const p = world.at(d, x, y - .71)
+  if (outside(world, p, 5)) return
   const phase = .59 * d + side * 3.1
-  const bend = sin(phase * 4.79)
-  const fan = bend > (forest ? .81 : .19)
+  const fan = sin(phase * 4.79) > (forest ? .81 : .19)
   const h = (fan ? 3.7 : forest ? 8.2 : 5.3) + 1.31 * cos(phase)
   const count = world.compact ? 3 : fan ? 6 : 5
-  const n = world.compact ? 3 : 5
+  const n = world.compact || p[2] > 56 ? 3 : 5
   const sway = sin(phase + t * .028)
   const color = fan ? palette[5] : palette[4]
-  // Hold each blade at the root. The current rolls up the blade and
-  // catches the tip first. Neighbouring leaves trail at different phases.
+  // The current rolls up a rooted blade, bending and twisting its tip.
   for (let j = 0; j < count; j++) {
     const spread = 2 * j / (count - 1) - 1
     const a = phase + j * 2.4
     const height = .92 + h * (1 - .38 * spread * spread + .13 * sin(a))
-    let left, right
+    const leaf = skin(draw, p, color, alpha, 0, 4, (world.yaw ?? 0) + .43 * sin(a))
     for (let u = 0; u <= n; u++) {
       const v = u / n
       const curl = sin(.028 * t + a - v * 5.1)
       const lean = spread * v * (fan ? 2.47 : 1.36) + (.49 * curl + .75 * sway) * v * v
-      const width = .035 + (fan ? .39 : .57) * sin(3.14 * v) * (.78 + .22 * curl)
-      const z = d + v * (1.2 * sin(a) + .78 * cos(a))
-      const at = (sign) => {
-        const span = x + lean + sign * width - row.q.center
-        const dx = side ? Math.max(span, 12.15) : Math.min(span, -12.15)
-        return world.at(z + sign * width * .64 * curl, row.q.center + dx, y + height * v - .71)
-      }
-      const l = at(-1), r = at(1)
-      if (u) quad(left, right, r, l, color, -65, [0, (u - 1) / n, 1, v], alpha)
-      left = l
-      right = r
+      const width = !u || u === n ? 0 : .035 + (fan ? .39 : .57) * sin(3.14 * v) * (.78 + .22 * curl)
+      const arm = Math.abs(x - row.q.center) - 12.76
+      const dx = side ? Math.max(lean, -arm) : Math.min(lean, arm)
+      leaf(v, height * v, width, width * .24, dx, v * (1.2 * sin(a) + .78 * cos(a)), u ? v * v : -1)
     }
   }
-  if (fan || forest) billboard(world.at(d, x, y + h * .54), 5.4, 5.9, undefined, color, .41 * alpha, -9)
+  if (fan || forest) draw.billboard(world.at(d, x, y + h * .54), 5.4, 5.9, undefined, color, .41 * alpha, -9)
 }
 
-// The shoal swims a banked ellipse, its outer members lagging behind the
-// lead fish. Depth and direction change together at the turn.
-function shoal({ billboard }, world, row, palette, t, phase, alpha) {
+// The shoal follows an ellipse. Use its projected tangent for a continuous
+// heading, then send a travelling kick down the body into the forked tail.
+function shoal(draw, world, row, palette, t, phase, alpha) {
   const { d, q } = row
   const n = world.compact ? 7 : 15
   for (let j = 0; j < n; j++) {
     const a = t * .0074 + phase - j * .073
-    const x = (9 + 2.1 * cos(j * 2.4)) * sin(a)
-    const y = 7.25 + .82 * sin(a * 2 + j * 2.4) + .59 * sin(a * 3)
+    const width = 9 + 2.1 * cos(j * 2.4)
+    const x = q.center + width * sin(a)
+    const y = Math.min(row.top - 1, q.y + 7.25 + .82 * sin(a * 2 + j * 2.4) + .59 * sin(a * 3))
     const z = d - 5 * cos(a) + 2.2 * sin(j * .92)
-    const size = .91 + .36 * sin(j * 4.5 + phase)
-    const yaw = cos(a)
-    const width = size * ((yaw < 0 ? -.24 : .24) + .94 * yaw)
-    const point = world.at(z, q.center + x, q.y + y)
-    billboard(point, width, size * .72, [2, 0, 3, 1], j % 5 ? palette[6] : palette[1],
-      alpha * smooth(Math.abs(yaw) * 12), -66, .14 * sin(2 * a + j * 2.4))
+    const size = 1.06 + .36 * sin(j * 4.5 + phase)
+    const pos = world.at(z, x, y)
+    if (outside(world, pos, size)) continue
+    const ahead = world.at(z + .5 * sin(a), x + .1 * width * cos(a), y)
+    const angle = Math.atan2(ahead[2] - pos[2], ahead[0] - pos[0])
+    const fish = skin(draw, pos, j % 5 ? palette[6] : palette[1], alpha, 2,
+      world.compact || pos[2] > 61 ? 4 : 8, angle)
+    const kick = t * .19 + phase + j * 2.4
+    const pitch = .057 * size * cos(2 * a + j)
+    fish(0, -.66 * size, .24 * size, 0, -pitch, .22 * size * sin(kick), -.45, .136 * size)
+    fish(.24, -.32 * size, .074 * size, .051 * size, -pitch, .073 * size * sin(kick + 1), -.64)
+    fish(.49, 0, .252 * size, .136 * size)
+    fish(.73, .26 * size, .237 * size, .158 * size, pitch, 0, .38)
+    fish(1, .55 * size, 0, 0, pitch, 0, 1)
   }
 }
 
-// Broad rose-shaped colonies occupy the foot of the outcrops. Anchor
-// them along the projected edge, including the bank of a twisting turn.
-function colony({ billboard }, row, side, phase, palette, alpha) {
+// A rosette grows out of the sloping bank. Each fleshy branch rises from
+// the same buried root and opens in a different direction in the current.
+function colony(draw, world, row, side, phase, palette, alpha, t) {
   const [l, r] = row.view[side]
   const u = .76 + .113 * sin(phase * 2.3)
   const h = 1.24 + .67 * cos(phase * 3.12) + .44 * sin(phase)
   const p = l.map((v, j) => mix(v, r[j], u))
-  p[1] += h * .28
+  if (outside(world, p, h)) return
   const tint = palette[4 + Math.floor(1.45 * (1 + sin(phase * 7.6)))]
-  billboard(p, h * 2.13, h * 1.47, [6, 0, 7, 1], tint, alpha, -66, .19 * cos(phase))
+  const small = world.compact || p[2] > 47
+  const n = world.compact ? 3 : 5
+  for (let j = 0; j < n; j++) {
+    const a = phase + j * 2.4
+    const reach = h * (.98 - .44 * j / n + .12 * sin(a))
+    const lean = h * (.86 * j / (n - 1) + .05 * sin(a + t * .033))
+    const arm = skin(draw, p, tint, alpha, 6, small ? 3 : 4, (world.yaw ?? 0) + a)
+    arm(0, -.19 * h, 0, 0, 0, 0, -1)
+    arm(.34, .23 * reach, .193 * h, .146 * h, .53 * lean)
+    arm(.82, .85 * reach, .166 * h, .129 * h, lean, 0, .38)
+    arm(1, reach, 0, 0, lean, 0, 1)
+  }
+}
+
+function medusa(draw, world, pos, size, color, fade, t, phase) {
+  if (outside(world, pos, size * 2)) return
+  const small = world.compact || pos[2] > 52
+  const u = phase + t * .059
+  const angle = (world.yaw ?? 0) + phase
+  const beat = .5 + .5 * sin(u)
+  const r = (.47 - .109 * beat) * size
+  const h = (.32 - .13 * beat) * size
+  const bell = skin(draw, pos, color, fade, 4, small ? 6 : 12, angle)
+  bell(0, .94 * size, 0, 0, 0, 0, 1)
+  bell(.37, .8 * size, .78 * r, .78 * r, 0, 0, .86)
+  bell(.67, .54 * size, r, r)
+  bell(.86, h, 1.04 * r, 1.04 * r, 0, 0, -.29, -.074 * size)
+  bell(1, h + .084 * size, 0, 0, 0, 0, -1)
+  const n = world.compact ? 3 : 5
+  for (let j = 0; j < n; j++) {
+    const a = j * 2.4
+    const length = size * (1.1 + .29 * sin(phase + a))
+    const tendril = skin(draw, pos, color, fade, 8, 3, angle + a)
+    const rows = small ? 3 : 5
+    for (let i = 0; i <= rows; i++) {
+      const v = i / rows, w = .056 * size * (1 - v)
+      const curl = u - 6.9 * v + a
+      tendril(v, h + .12 * size - v * length, w, w,
+        .61 * r + .093 * size * sin(curl), .127 * size * v * cos(curl), -v)
+    }
+  }
+  draw.billboard(pos, 3.8 * size, 3.8 * size, undefined, color, .68 * fade, -9)
 }
 
 function plankton({ billboard }, world, row, palette, t, phase, alpha) {
@@ -390,26 +485,24 @@ function banks(quad, start, end, id, coast) {
 
 // Vary the spacing and the plant species without breaking contact. The
 // pivot stays planted on the exact crest vertex even when a palm sways.
-function beach({ billboard, atlas }, world, start, i, id, t, wet, phase) {
+function beach({ quad, atlas }, world, start, i, id, t, wet, phase) {
   const wild = id >= 3
   if (!atlas?.foliage || !(wild ? atlas.wilds : atlas.props)) return
   const canopy = i % 4 === 2
   const bank = ((i >> 2) + (i % 3 === 0 ? 1 : 0) + (canopy ? 0 : 1)) & 1
-  const [x, y, z] = start.view[bank][3]
+  const root = start.view[bank][3]
   const height = canopy ? (id === 2 ? 19 : 12) + 4.5 * sin(phase) : 4.9 + 1.7 * cos(phase)
-  if (Math.abs(x) > z * world.sideLimit + height || z < 1) return
   const variant = sin(phase * 3.5) > .27 ? 1 : id === 3 || id === 4 ? 0 : 2
   const sprite = wild
     ? id === 5 && !canopy && variant === 2 ? atlas.foliage[0] : atlas.wilds[(id - 3) * 3 + (canopy ? 0 : variant)]
     : canopy ? atlas.props[id === 1 ? 3 : id * 2] : atlas.foliage[id * 3 + variant]
-  const angle = id === 0 || id === 5 ? .027 * sin(phase + t * .026) : 0
-  const rise = height * (canopy || wild ? .34 : .24)
-  billboard([x - rise * sin(angle), y + rise, z], bank ? -height : height, height,
-    sprite, white, 1 - wet, -10, angle)
+  const sway = id === 0 || id === 5 ? -.027 * sin(phase + t * .026) : 0
+  sceneryModel(quad, root, world.frame(start.row.d), bank ? -height : height, height,
+    sprite, white, 1 - wet, sway, canopy || wild ? .34 : .24, world.sideLimit)
 }
 
 export function diveSection(draw, world, w, p, z, f, t) {
-  const { quad, billboard } = draw
+  const { quad } = draw
   const { id } = w.track, palette = reefs[id]
   const rows = instanceBy(f, reefKey, world.layout, sculpt)
   const i = (z - f.start) / 3
@@ -447,7 +540,7 @@ export function diveSection(draw, world, w, p, z, f, t) {
   if (a.a < 27) return
   const side = (i & 1) ? f.side : -f.side
   const bank = side === 1 ? 1 : 0
-  if (!world.compact || i % 2) colony(draw, start, 1 - bank, phase, palette, fade)
+  if (!world.compact || i % 2) colony(draw, world, start, 1 - bank, phase, palette, fade, t)
   if (i % 3 === 0 || (!world.compact && sin(phase) > .78))
     garden(draw, world, a, bank, palette, t, fade, id === 5)
   if (a.a < 45) return
@@ -462,8 +555,7 @@ export function diveSection(draw, world, w, p, z, f, t) {
     const h = a.q.y + 4.62 + sin(u) + 1.21 * cos(phase * 3)
     const pos = world.at(z, a.q.center + side * (13.4 + .93 * sin(u * .46)), h)
     const color = i % 2 ? palette[5] : palette[1]
-    billboard(pos, size, 2.05 * size, [4, 0, 5, 1], color, fade, -66, .13 * sin(u))
-    billboard(pos, 3.8 * size, 3.8 * size, undefined, color, .68 * fade, -9)
+    medusa(draw, world, pos, size, color, fade, t, phase)
   }
   if (i % 5 === 2) {
     const x = a.q.center + 8.4 * sin(phase) + 1.5 * sin(t * .012 + phase)
@@ -544,75 +636,14 @@ const waveSample = `vec2 speed=clock*vec2(.00052,-.00066);
   vec3 wave=tile(3,uv*.094+grain*.21-speed);`
 export const surfMaterial = `
 // @glsl
-// Bioluminescent bell with a contracting skirt and trailing tentacles.
-vec4 medusa(vec4 c,vec2 p){
-  float t=clock*.042+.63*sin(view.x*.074+view.z*.023);
-  float a=sin(t);
-  float y=p.y-.21-.032*a;
-  float x=(p.x-.5)*(1.14+.17*a);
-  float rim=.079+.019*cos(46.*x);
-  float r=length(vec2(x,y*1.84));
-  float rib=sin(24.*atan(x,.56-y*1.74)+2.*r);
-  float shell=(1.-smoothstep(.437,.466,r))*(1.-smoothstep(rim,rim+.013,y));
-  float edge=exp(-99.*abs(y-rim))*(1.-smoothstep(.39,.44,r));
-  float v=max(0.,p.y-.24);
-  float tentacle=(x-.082*sin(15.*v-t)*v+.03*sin(t-17.*v))*(.91+v);
-  float tip=.55+.17*sin(floor(tentacle*8.+.5)*3.6);
-  float thread=abs(fract(8.*tentacle+.5)-.5);
-  float lace=(1.-smoothstep(.024,.142,thread))*smoothstep(.008,.064,v)
-      *(1.-smoothstep(tip-.14,tip,v))*(1.-smoothstep(.37,.42,abs(tentacle)));
-  float halo=smoothstep(.21,.46,r);
-  float glow=halo*.61+.32*sq(rib)+.25*exp(-80.*r*r);
-  c.rgb=c.rgb*(.89+.49*glow)+.37*glow+.74*edge+.38*lace;
-  c.a*=max(max(shell*(.43+.48*glow),edge),lace*.83);
-  return c;
-}
-
-vec4 reefFish(vec4 c,vec2 p){
-  float y=p.y-.49;
-  float x=p.x-.59;
-  float beat=sin(clock*.13+view.x*.97);
-  float body=length(vec2(x,1.45*y+.079*x));
-  float tail=max(abs(y)+.81*p.x-.298,.115+.05*cos(11.*y)+.043*beat-p.x);
-  float fin=abs(x+.048+.61*abs(y))+.54*abs(y)-.222;
-  float mask=min(body-.353,min(tail,fin));
-  float stripes=smoothstep(.37,.67,cos(27.*x+3.1*y))*(1.-smoothstep(.12,.31,abs(x)));
-  c.rgb=mix(c.rgb,vec3(1.,.98,.87),stripes*.86);
-  c.rgb*=1.21-.58*smoothstep(.14,.36,body)+.6*y;
-  c.rgb+=.34*exp(-67.*sq(y+.12));
-  c.rgb=mix(c.rgb,vec3(.01,.05,.12),1.-smoothstep(.041,.067,length(p-vec2(.795,.456))));
-  c.a*=1.-smoothstep(-.01,.018,mask);
-  return c;
-}
-
-vec4 coralFan(vec4 c,vec2 p){
-  vec2 q=vec2((p.x-.5)*2.,1.-p.y);
-  float a=atan(q.x,q.y+.07),r=length(q);
-  float rib=6.*a+1.72*r;
-  float reach=.72+.14*cos(rib)+.074*sin(19.*a);
-  float web=abs(sin(rib+.47*sin(8.*r+2.*a)));
-  float lace=abs(sin(rib*3.7-5.1*r+.43*sin(13.*r)));
-  float tips=smoothstep(.29,.81,r);
-  float holes=smoothstep(.29,.48,min(web,lace)+.092*sin(38.*r));
-  c.rgb*=.47+.71*tips-.18*web;
-  c.rgb+=vec3(.46,.52,.58)*tips*(1.-lace);
-  c.a*=(1.-smoothstep(reach-.05,reach,r))*(1.-.87*holes);
-  return c;
-}
-
 vec4 surfLayer(int m,vec4 c){
   vec3 blue=shallows[circuit];
   if(m==-66){
-    if(uv.x>5.5)c=coralFan(c,uv-vec2(6.,0.));
-    else if(uv.x>3.5)c=medusa(c,uv-vec2(4.,0.));
-    else if(uv.x>1.5)c=reefFish(c,uv-vec2(2.,0.));
-    else{
-      vec2 p=2.*uv-1.;
-      float r=dot(p,p);
-      float shine=exp(-51.*dot(p+.43,p+.43));
-      c.rgb=mix(c.rgb,vec3(1.),.47+.53*shine);
-      c.a*=(.061+.59*smoothstep(.39,.86,r)+shine)*(1.-smoothstep(.84,1.,r));
-    }
+    vec2 p=2.*uv-1.;
+    float r=dot(p,p);
+    float shine=exp(-51.*dot(p+.43,p+.43));
+    c.rgb=mix(c.rgb,vec3(1.),.47+.53*shine);
+    c.a*=(.061+.59*smoothstep(.39,.86,r)+shine)*(1.-smoothstep(.84,1.,r));
     if(c.a<.008)discard;
     return c;
   }
@@ -666,11 +697,38 @@ ${shaderPalette('blooms', reefs, 5)}
 vec4 diveSurface(int m,vec4 c) {
   vec3 blue=shallows[circuit];
   if(m==-65){
-    float u=abs(uv.x-.5), v=uv.y;
-    float vein=exp(-21.*u)+.25*sq(cos(37.*v-8.*u));
-    float pearl=smoothstep(.67,.99,v);
-    c.rgb*=.31+.65*v+.16*vein+.24*smoothstep(.33,.51,u);
-    c.rgb+=.26*pearl+.11*vein;
+    vec3 n=normalize(normal), eye=normalize(-view);
+    float rim=sq(1.-saturate(dot(n,eye)));
+    float gloss=pow(saturate(dot(n,normalize(eye+vec3(.32,.89,-.32)))),23.);
+    float u=fract(uv.x),v=uv.y;
+    float a=6.28318*u;
+    vec3 pigment=c.rgb;
+    float shine=.23;
+    if(uv.x>7.5){
+      pigment+=.32+.14*sin(15.*v-clock*.095);
+    }else if(uv.x>5.5){
+      float lace=sq(cos(5.*a+2.*sin(9.*v)));
+      pigment*=.49+.67*v;
+      pigment+=.23*lace*v+.44*smoothstep(.69,1.,v);
+    }else if(uv.x>3.5){
+      float rib=pow(.5+.5*cos(12.*a+1.3*sin(6.*v)),5.);
+      pigment+=.15+.38*rib+.58*exp(-54.*abs(v-.86));
+      shine=.69;
+    }else if(uv.x>1.5){
+      float y=cos(a);
+      float stripes=smoothstep(.35,.64,cos(26.*v+2.4*y))*smoothstep(.19,.35,v)*(1.-smoothstep(.61,.77,v));
+      pigment=mix(pigment,vec3(1.,.98,.87),.89*stripes);
+      pigment+=.24*smoothstep(.15,.93,-y);
+      vec2 pupil=vec2(17.*(v-.79),3.9*(y-.23));
+      float r=dot(pupil,pupil);
+      pigment=mix(pigment,vec3(.011,.032,.071),1.-smoothstep(.51,.97,r));
+      pigment+=exp(-15.*dot(pupil-.29,pupil-.29));
+    }else{
+      float vein=pow(abs(sin(a)),8.)+.25*sq(cos(37.*v-8.*u));
+      pigment*=.39+.65*v+.16*vein;
+      pigment+=.26*smoothstep(.67,.99,v)+.11*vein;
+    }
+    c.rgb=pigment*(.8+.21*n.y+.15*n.x)+blue*(.11+.26*rim)+shine*(gloss+.54*rim);
     return c;
   }
   ${waveSample}

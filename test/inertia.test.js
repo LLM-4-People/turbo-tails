@@ -111,32 +111,57 @@ test('streamed kart vertices and normals survive reuse between rival and chase v
   const vehicle = createVehicle()
   const road = {
     power: 2,
-    frame: () => ({ s: 0, c: 1, slope: 0.06, z: 12 }),
+    frame: d => ({ s: 0, c: 1, slope: 0.06, z: d - 88 }),
     at: (d, x, y = 0) => [x, y, d],
   }
   const seams = cars.map(() => 0.5)
   function mesh(render, p, self, vectors) {
     const data = []
     const quad = (a, b, c, d, color, m, uv, alpha, na, nb = na, nc = na, nd = na) => {
-      if (na) data.push(...a, ...b, ...c, ...d, ...na, ...nb, ...nc, ...nd, ...uv)
+      if (na) data.push(...a, ...b, ...c, ...d, ...na, ...nb, ...nc, ...nd, color, m, alpha, ...uv)
     }
     render({ quad, billboard() {}, vectors }, road, p, self, 172.5, seams, 0)
-    return Float32Array.from(data)
+    return Float64Array.from(data)
   }
   const racer = rig(6, { v: 95, steer: 0.8, roll: 0.16, boost: 15 }).players[0]
   const rival = rig(4, { v: 60, steer: -1, route: sky, deploy: 0.46, climb: 2 }).players[0]
+  const coast = { ...racer, d: 104.5, steer: -0.26, roll: -0.01, boost: 0, charge: 0, shield: 1 }
+  const far = { ...coast, d: 169 }
   const ski = { ...racer, route: glacier, deploy: 1 }
   const dive = { ...rival, car: 11, route: water, deploy: 1 }
   const vectors = []
   // Alternate the wide spring coils with narrow ducts. A fresh renderer
   // never sees corners left by a different driver or level of detail.
-  for (const [p, self] of [[racer, true], [rival, false], [ski, true], [dive, false], [racer, true]]) {
+  for (const [p, self] of [
+    [racer, true], [rival, false], [ski, true], [far, false], [coast, false], [dive, false], [racer, true],
+  ]) {
+    road.power = p === coast ? 0 : 2
     const first = vectors[0]
     for (const point of vectors) point.fill(NaN)
     const actual = mesh(vehicle, p, self, vectors)
     assert.ok(vectors.length && actual.length && actual.every(Number.isFinite))
     assert.deepEqual(actual, mesh(createVehicle(), p, self))
     if (first) assert.equal(vectors[0], first)
+  }
+})
+
+test('the rolling tyre shares hub positions and parallel normals while inspection keeps its cap segments', () => {
+  const render = createVehicle()
+  const p = rig(6, { v: 70, steer: -0.78, x: 0.9 }).players[0]
+  const frame = () => ({ s: 0, c: 1, slope: -0.09, z: 7 })
+  const at = (d, x, y = 0) => [x, y, d]
+  for (const studio of [false, true]) {
+    const hubs = new Set()
+    const quad = (a, b, c, d, color, material, uv, alpha, na, nb, nc, nd) => {
+      if (material !== -6 || uv[0] !== uv[2]) return
+      assert.equal(a === d, !studio)
+      assert.equal(na, nb)
+      assert.equal(nc, nd)
+      hubs.add(a)
+    }
+    render({ quad, billboard() {} }, { frame, at, studio }, p, true, 19)
+    if (studio) assert.ok(hubs.size > 4)
+    else assert.equal(hubs.size, 4)
   }
 })
 

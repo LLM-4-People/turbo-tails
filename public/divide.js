@@ -1,8 +1,9 @@
 import { channel, cutBridge, cutEdge, cutEdgeDepth, depth, express, routeLength, scenic } from './branches.js'
 import { archFloor, environment, guardRail, outerShore, projectedStrip } from './environment.js'
+import { emblem } from './pickups.js'
 import { spire } from './expansion.js'
 import { footprint, rooted } from './landscape.js'
-import { mix, sides, smooth } from './math.js'
+import { clamp, mix, sides, smooth } from './math.js'
 import { surface } from './monuments.js'
 import { roadHalfWidth } from './track.js'
 import { instanceBy } from './instance.js'
@@ -19,9 +20,9 @@ const gold = 0xffc02c,
   mint = 0x36ffdd
 const wallMaterial = [-48, -32, -48, -41, -42, -48]
 const rock = [-32, -32, -34, -41, -42, -44]
-export const cliff = [0xb38a61, 0xe4864b, 0x272553, 0x409bd8, 0x674459, 0x785032]
+const cliff = [0xb38a61, 0xe4864b, 0x272553, 0x409bd8, 0x674459, 0x785032]
 const trim = [0xffedce, 0xffbc69, 0x79efff, 0xebffff, 0xf29862, 0xfae68b]
-export const crown = [0x699b3b, 0xffb462, 0x8464f4, 0xbce6ff, 0x655470, 0x679937]
+const crown = [0x699b3b, 0xffb462, 0x8464f4, 0xbce6ff, 0x655470, 0x679937]
 const canopy = [-44, -32, -34, -41, -42, -44]
 const height = [19, 25, 28, 26, 24, 22]
 // The crown is a half-section from centre to cable saddle. Continue
@@ -200,14 +201,16 @@ export function forkSurvey(track, seed, f, d, bankLimit) {
   return instanceBy(f, surveyKey, environment(track, seed), survey, track.id)(d, bankLimit)
 }
 
-function project({ at, sea }, row, view = [[], []]) {
+function projectPoint({ at, sea }, v, out) {
+  const p = at(v[2], v[0], v[1], out)
+  if (v[3]) p[1] = mix(p[1], sea, v[3])
+  return p
+}
+
+function project(world, row, view = [[], []]) {
   for (let i = 0; i < row.arms.length; i++) {
     const source = row.arms[i].v, target = view[i]
-    for (let j = 0; j < source.length; j++) {
-      const v = source[j]
-      const p = target[j] = at(v[2], v[0], v[1], target[j])
-      if (v[3]) p[1] = mix(p[1], sea, v[3])
-    }
+    for (let j = 0; j < source.length; j++) target[j] = projectPoint(world, source[j], target[j])
   }
   return view
 }
@@ -426,82 +429,121 @@ function cascade({ quad, billboard }, world, id, a, b, i, phase, t) {
   return true
 }
 
+// The trim under the arrow sets the clearance for airborne approaches.
+const gateLift = archFloor + 4.6 - (6.03 - .17)
+const panelFront = -.21
+
+// Both halves use one model. Sweep a section along each path, assigning
+// the route color to its unpainted facets when the fork is drawn.
+function gateModel() {
+  const vertices = [], faces = []
+  const hull = 0x15234a, steel = 0x354675, chrome = 0xb8d6e9, light = null
+  const face = (a, b, c, d, color) => faces.push({ a, b, c, d, color })
+  function shell(path, profile, brace) {
+    const n = profile.length
+    function cap(row, flip) {
+      for (let i = 1; i < n - 2; i += 2) {
+        const a = row[i], b = row[i + 2]
+        face(row[0], flip ? b : a, row[i + 1], flip ? a : b, steel)
+      }
+    }
+    let last
+    for (const [x, y, dx, dy] of path) {
+      const row = profile.map(([k, z, , lip = 0]) =>
+        vertices.push({ x: x + dx * k, y: y + dy * k + lip, z }) - 1)
+      if (!last) cap(row, !brace)
+      else {
+        const a = brace ? last : row, b = brace ? row : last
+        for (let i = 0; i < n; i++) {
+          const j = (i + 1) % n
+          face(a[i], b[i], b[j], a[j], profile[i][2])
+        }
+      }
+      last = row
+    }
+    // The mirrored braces share an entire section at the road centre.
+    if (!brace) cap(last, false)
+  }
+
+  // Sink each foot below the verge. The light strip follows the shoulder
+  // onto the lintel and continues across the opposite face.
+  shell([
+    [guardRail + .07, -gateLift - .32, .94, 0],
+    [9.47, 5.34, 1.01, .24],
+    [8.16, 6.53, .69, 1.23],
+    [0, 6.76, 0, 1.23],
+  ], [
+    [.13, .09, hull], [.36, .06, light], [.64, .06, hull], [.87, .09, chrome],
+    [1, .21, steel], [1, .77, chrome],
+    [.87, .9, hull], [.64, .93, light], [.36, .93, hull], [.13, .9, chrome],
+    [0, .77, steel], [0, .21, chrome],
+  ], true)
+
+  // A rolled enamel housing with a fine highlight on the lower lip.
+  // The rear plate fits into the face of the supporting beam.
+  shell([
+    [.13, 7.04, 0, .45],
+    [.89, 6.21, 0, 2.26],
+    [6.98, 6.03, 0, 2.23],
+    [8.69, 6.55, 0, 1.16],
+    [9.03, 6.84, 0, .61],
+  ], [
+    [0, panelFront, 0x13254a], [1, panelFront, light], [1, -.075, steel, .17], [1, .105, light, .17],
+    [1, .225, hull], [0, .225, white], [0, .21, light, -.055], [0, .105, steel, -.17],
+    [0, -.075, light, -.17], [0, -.195, white, -.055],
+  ], false)
+  return { vertices, faces }
+}
+const forkFrame = gateModel()
+
 // Two open lanes and no centre post. A driver approaching exactly on
 // the seam can still read both arrows and cross the line safely.
-function gateway({ quad, billboard, atlas }, { at }, f, t) {
-  // Leave space above the high camera for airborne approaches. The
-  // lowest point is the trim under the outer corner of the arrow.
-  const lift = archFloor + 4.6 - (6.03 - 0.17)
+function gateway(draw, { at }, f, t) {
+  const { quad, billboard } = draw
+  const ink = panelFront - .027
   for (const s of sides) {
+    const vectors = draw.vectors ?? []
     const fast = s === f.side
     const tint = fast ? gold : mint
-    const pt = (x, y, z = 0) => at(f.start + z, s * x, y + lift * Math.min(1, y / 5.15))
-    const bar = (x, y, u, v, w, h, color, m = -34) => {
-      const a = pt(x, y),
-        b = pt(u, v),
-        c = pt(u + w, v + h),
-        d = pt(x + w, y + h)
-      quad(a, b, c, d, color, m, [0, 0, Math.hypot(u - x, v - y), w + h])
-      quad(a, b, pt(u, v, 0.86), pt(x, y, 0.86), 0x354675, m)
-      quad(d, c, pt(u + w, v + h, 0.86), pt(x + w, y + h, 0.86), color, m)
+    const pt = (x, y, z, out) => at(f.start + z, s * x, y + gateLift, out)
+    for (let i = 0; i < forkFrame.vertices.length; i++) {
+      const { x, y, z } = forkFrame.vertices[i]
+      vectors[i] = pt(x, y, z, vectors[i])
     }
-    bar(9.15, 0.12, 9.55, 5.15, 0.94, 0, 0x23416b)
-    bar(9.55, 5.15, 8.17, 7.36, 0.94, 0, trim[0])
-    bar(0, 6.76, 8.67, 6.53, 0, 1.23, 0x15234a)
-    const rim = [
-      [0.13, 7.49, 7.04],
-      [0.89, 8.47, 6.21],
-      [6.98, 8.26, 6.03],
-      [8.69, 7.71, 6.55],
-      [9.03, 7.45, 6.84],
-    ]
-    for (let j = 1; j < rim.length; j++) {
-      const [x, y, h] = rim[j - 1],
-        [u, v, k] = rim[j]
-      const plate = (a, b, c, d, z, color, m = -1) =>
-        quad(pt(x, a, z), pt(u, b, z), pt(u, c, z), pt(x, d, z), color, m)
-      plate(h - 0.17, k - 0.17, v + 0.17, y + 0.17, -0.16, tint)
-      plate(h, k, v, y, -0.19, 0x13254a, -34)
-      plate(h - 0.059, k - 0.059, k, h, -0.22, white)
+    for (const { a, b, c, d, color } of forkFrame.faces) {
+      const m = color === null ? -1 : -34
+      if (s > 0) quad(vectors[a], vectors[b], vectors[c], vectors[d], color ?? tint, m)
+      else quad(vectors[a], vectors[d], vectors[c], vectors[b], color ?? tint, m)
     }
     const arrow = (x, y, color) => {
-      const v = (a, b) => pt(x + a, y + b, -0.24)
+      const v = (a, b) => pt(x + a, y + b, ink)
       for (const k of sides) quad(v(0, 0), v(-0.94, k * 0.77), v(-0.06, k * 0.77), v(0.97, 0), color)
     }
-    const mark = atlas.icons[fast ? 'cone' : 'box']
-    const badge = (x, y) => pt(2.52 + s * x, 7.32 + y, -0.27)
-    quad(
-      badge(-1.19, 1.19),
-      badge(1.19, 1.19),
-      badge(1.19, -1.19),
-      badge(-1.19, -1.19),
-      white,
-      -2,
-      mark
-    )
+    emblem(draw, at, f.start, pt(2.52, fast ? 6.35 : 7.32, -.95), fast, t)
     for (let j = fast ? 0 : 1; j < 2; j++) {
       const x = fast ? 4.35 + j * 1.82 : 5.63
       const pulse = 0.5 + 0.5 * Math.sin(t * 0.093 - j * 1.6)
       arrow(x, 7.39 - 0.037 * x, j ? white : tint)
       if (!fast)
         quad(
-          pt(3.98, 7.38, -0.24),
-          pt(5.97, 7.31, -0.24),
-          pt(5.97, 6.99, -0.24),
-          pt(3.98, 7.06, -0.24),
+          pt(3.98, 7.38, ink),
+          pt(5.97, 7.31, ink),
+          pt(5.97, 6.99, ink),
+          pt(3.98, 7.06, ink),
           white
         )
       billboard(pt(x, 7.39 - 0.037 * x, -0.34), 2.8, 2.5, undefined, tint, 0.11 + 0.36 * pulse, -9)
     }
-    quad(
-      pt(9.28, 0.78, -0.025),
-      pt(9.6, 4.78, -0.025),
-      pt(9.81, 4.78, -0.025),
-      pt(9.54, 0.78, -0.025),
-      tint
-    )
-    billboard(pt(9.66, 4.55, -0.15), 3.6, 3.6, undefined, tint, 0.74, -9)
+    billboard(pt(9.9, 4.55, -.08), 3.6, 3.6, undefined, tint, .74, -9)
   }
+}
+
+// A narrow triangular section keeps the same front face and stays
+// visible when the camera looks down the length of the barrier.
+function upright(quad, a, b, c, d, heel, head, color, uv) {
+  quad(a, b, c, d, color, -34, uv)
+  quad(b, heel, head, c, color, -34, uv)
+  quad(heel, a, d, head, color, -34, uv)
 }
 
 // Inward arrows on the two outer barriers warn of the shared lane
@@ -509,19 +551,28 @@ function gateway({ quad, billboard, atlas }, { at }, f, t) {
 function mergeMarker({ quad, billboard }, { at }, arm, d, tint) {
   const { q, s, w } = arm
   const p = (x, h, z = 0) => at(d + z, q.center + s * (w + x), q.y + h)
-  quad(p(1.91, 0.84), p(2.21, 0.84), p(2.21, 2.32), p(1.91, 2.32), 0x19355c, -34)
+  const back = .16, steel = 0x19355c
+  const left = p(1.91, 2.32, back), right = p(2.21, 2.32, back), head = p(2.06, 2.32, back + .23)
+  // Root the foot below even the sloped, distant guardrail profile.
+  upright(quad, p(1.91, .5), p(ridgeStart - .02, .5), right, left, p(2.01, .5, .18), head, steel)
+  quad(left, right, head, head, steel, -34)
   for (const y of sides) {
-    const band = (x, u, h, col, z) =>
-      quad(
-        p(x, 2.53, z),
-        p(x + 0.89, 2.53 + y * h, z),
-        p(u + 0.89, 2.53 + y * h, z),
-        p(u, 2.53, z),
-        col
-      )
-    band(1.6, 2.94, 0.93, tint, 0)
-    band(1.75, 2.77, 0.81, 0x19355c, -0.034)
-    band(1.93, 2.49, 0.65, white, -0.076)
+    // The two halves share their centre edge. Close only the outline,
+    // leaving the dark keyline and reflective stripe on the front.
+    const band = (x, u, h, z) => {
+      const a = p(x, 2.53, z), b = p(x + .89, 2.53 + y * h, z)
+      const c = p(u + .89, 2.53 + y * h, z), e = p(u, 2.53, z)
+      return s === y ? [a, b, c, e] : [e, c, b, a]
+    }
+    const rim = z => band(1.6, 2.94, .93, z)
+    const [a, b, c, e] = rim(0), [A, B, C, E] = rim(back)
+    quad(a, b, c, e, tint)
+    quad(E, C, B, A, steel, -34)
+    quad(a, A, B, b, steel, -34)
+    quad(b, B, C, c, steel, -34)
+    quad(c, C, E, e, steel, -34)
+    quad(...band(1.75, 2.77, .81, -.034), steel)
+    quad(...band(1.93, 2.49, .65, -.076), white)
   }
   billboard(p(2.08, 2.53, -0.14), 2.2, 2.2, undefined, tint, 0.43, -9)
 }
@@ -610,6 +661,14 @@ function mast(draw, world, row, next, id) {
   }
 }
 
+function stayBack(a, b, next) {
+  return [
+    mix((a[0] + b[0]) * .5, next[0], .04),
+    mix((a[1] + b[1]) * .5, next[1], .04),
+    mix((a[2] + b[2]) * .5, next[2], .04),
+  ]
+}
+
 function viaduct({ quad, billboard }, { at }, a, b, t) {
   for (const s of sides) {
     const point = (r, h, n = 0) => {
@@ -620,14 +679,15 @@ function viaduct({ quad, billboard }, { at }, a, b, t) {
       B = point(b, b.cable)
     const above = ([x, y, z]) => [x, y + 0.28, z]
     quad(A, B, above(B), above(A), 0xf5fcff, -34, [a.d, 0, b.d, 0.28])
-    quad(A, B, point(b, b.cable, 0.29), point(a, a.cable, 0.29), 0x328aae)
+    const outer = point(b, b.cable, .29)
+    quad(A, B, outer, point(a, a.cable, .29), 0x328aae)
     if (a.station % 6 === 0 && a.cable > 0.001) {
-      quad(point(a, 0), point(a, 0, 0.13), point(a, a.cable, 0.13), A, 0x21c8bc, -34, [
-        0,
-        0,
-        0.13,
-        a.cable,
-      ])
+      // Interpolate the rear edge along the actual cable and deck.
+      // Both ends enter existing geometry, so no end plates are needed.
+      const root = -.34
+      const foot = point(a, root), toe = point(a, root, .13), tip = point(a, a.cable, .13)
+      upright(quad, foot, toe, tip, A, stayBack(foot, toe, point(b, root)),
+        stayBack(A, tip, outer), 0x21c8bc, [0, 0, .13, a.cable])
       billboard(A, 2.3, 2.3, undefined, mint, 0.46 + 0.25 * Math.cos(a.d * 0.24 - t * 0.075), -9)
     }
   }
@@ -687,6 +747,21 @@ function headland({ quad, billboard }, world, row, id, t) {
   }
 }
 
+// A straight sill crossing a folded surface can leave a triangular
+// opening. Inspect the intersection in the rendered XZ plane after both
+// ends have been seated. Convex folds and buried edges need no support.
+function sill(quad, a, b, l, r, tint) {
+  const u = b[0] - a[0], v = b[2] - a[2], w = r[0] - l[0], t = r[2] - l[2]
+  const x = l[0] - a[0], z = l[2] - a[2], det = u * t - v * w
+  if (!det) return
+  const i = (x * t - z * w) / det, j = (x * v - z * u) / det
+  if (i <= 0 || i >= 1 || j < 0 || j > 1) return
+  const floor = mix(l[1], r[1], j)
+  if (mix(a[1], b[1], i) - floor <= .035) return
+  const tip = [a[0] + u * i, floor - .025, a[2] + v * i]
+  quad(a, b, tip, tip, tint, -34)
+}
+
 const flat = { height: () => 0 }
 const landmark = [
   [0, 3, 0, 1, 2],
@@ -701,9 +776,7 @@ const lowPlants = [
   [1, 0, 1],
   [1, 0, 1, 0, 0],
 ]
-// Plant each card directly on the two projected triangles beneath it.
-// Even the trailing corners of the root skirt follow a banked road.
-function plant(draw, world, id, arm, p, q, j, t, index, large) {
+function plant(draw, world, id, arm, p, q, j, t, index, large, sample, armIndex, fork) {
   const { quad, atlas, billboard } = draw
   const v = arm.v
   const span = Math.abs(v[j + 1][0] - v[j][0])
@@ -725,13 +798,29 @@ function plant(draw, world, id, arm, p, q, j, t, index, large) {
   const h = Math.min(0.91 * span, size * (0.84 + 0.31 * Math.sin(z * 0.62)))
   const u = span * 0.5
   const x = 10 + u
+  // A foundation can span several strips on either side of its centre.
+  // Reuse the two drawn rows and project only the extra corners it needs.
+  let ahead, behind
+  const edge = (step, side) => {
+    if (!step) return q[j + side]
+    if (step === -1) return p[j + side]
+    const points = step > 0 ? (ahead ??= []) : (behind ??= [])
+    const k = 2 * (step > 0 ? step - 1 : -step - 2) + side
+    return points[k] ??= projectPoint(world, sample(z + 3 * step, world.bankLimit).arms[armIndex].v[j + side])
+  }
+  let left, right, across
   const floor = (d, a) => {
-    const r = (a - 10) / span,
-      s = 1 + (d - z) / 3
-    const c = Math.min(r, s),
-      k = Math.abs(r - s)
-    const corner = r > s ? p[j + 1] : q[j]
-    const mixAxis = (i) => p[j][i] * (1 - c - k) + corner[i] * k + q[j + 1][i] * c
+    const r = clamp((a - 10) / span, 0, 1)
+    const end = clamp(z + 3 * Math.ceil((d - z) / 3), fork.start + 3, fork.end)
+    const step = (end - z) / 3
+    const s = clamp(1 + (d - end) / 3, 0, 1)
+    // Use the same near-left to far-right diagonal as the terrain quad.
+    left = edge(step - 1, 0)
+    right = edge(step, 1)
+    across = r > s
+    const corner = across ? edge(step - 1, 1) : edge(step, 0)
+    const c = Math.min(r, s), k = Math.abs(r - s)
+    const mixAxis = i => left[i] * (1 - c - k) + corner[i] * k + right[i] * c
     return [mixAxis(0), mixAxis(1), mixAxis(2)]
   }
   const base = floor(z, x)
@@ -750,7 +839,20 @@ function plant(draw, world, id, arm, p, q, j, t, index, large) {
       ? Math.sin(t * 0.032 + z) * 0.018
       : 0
   const pivot = id >= 3 ? 0.403 : site || sapling ? 0.389 : 0.267
-  rooted(quad, floor, flat, z, x, h * (index % 2 ? 1 : -1), h, sprite, pivot, sway, 0, world)
+  // Straight edges of a foundation have consecutive corners at equal
+  // depth. Reuse the diagonal already sampled for those corners.
+  let previous, row, side, seams
+  const foot = (d, a) => {
+    const point = floor(d, a)
+    if (d === row && d !== z && side !== across) (seams ??= []).push(previous, point, left, right)
+    previous = point
+    row = d
+    side = across
+    return point
+  }
+  rooted(quad, foot, flat, z, x, h * (index % 2 ? 1 : -1), h, sprite, pivot, sway, 0, world)
+  if (seams) for (let k = 0; k < seams.length; k += 4)
+    sill(quad, seams[k], seams[k + 1], seams[k + 2], seams[k + 3], cliff[id])
   if (!world.compact && base[2] < 105 && (id === 2 || id >= 4)) {
     const tint = id === 2 ? 0x72cbff : id === 4 ? 0xff7736 : 0xeeff8a
     const dot = [
@@ -781,7 +883,7 @@ export function roadFork(draw, world, w, p, z, f, t) {
       index = local + i * 3 + f.shape
     const place = (j, large) => {
       const cell = Math.floor(index / 5) + j + Math.floor(f.phase * 3)
-      plant(draw, world, id, arm, first[i], last[i], j, t, cell, large)
+      plant(draw, world, id, arm, first[i], last[i], j, t, cell, large, sample, i, f)
     }
     if (!wet && b.rise > 0.64) {
       if (index % 6 === 1) place(20, true)
@@ -796,7 +898,7 @@ export function roadFork(draw, world, w, p, z, f, t) {
   forkStructures(draw, world, f, a, b, id, t)
 }
 
-export function forkStructures(draw, world, f, a, b, id, t) {
+function forkStructures(draw, world, f, a, b, id, t) {
   if (a.d === f.start) gateway(draw, world, f, t)
   if (f.end - a.d === 30) {
     mergeMarker(draw, world, a.arms[0], a.d, gold)

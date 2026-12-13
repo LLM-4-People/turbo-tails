@@ -3,7 +3,7 @@ import { biomeFor } from './catalog.js'
 // Keeping the manifest free of DOM dependencies lets transfer tests price
 // the exact set used by the browser.
 export const scenery = [['horizon','props','places'],['wilds','vistas']]
-export const common = ['grid','surfaces','life','rewards','garden','grid2','powers','tempest']
+export const common = ['grid','surfaces','rewards','garden','grid2','powers','tempest']
 export const regionFor = circuit => biomeFor(circuit) < 3 ? 0 : 1
 
 const directUploads = new Set(['grid2', 'surfaces', 'tempest', 'props', 'places', 'wilds'])

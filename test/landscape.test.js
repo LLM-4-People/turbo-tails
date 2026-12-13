@@ -12,7 +12,8 @@ import { daylight, vista } from '../public/vista.js'
 const at = (d, x, y) => [x, y, d]
 const bank = { height: (d, s, x) => s * (x - 9) * 0.05 + d * 0.1 }
 const leaf = [0.26, 0.52, 0.345, 0.605]
-const atlas = { life: Array(9).fill(leaf) }
+const tiles = Array(9).fill(leaf)
+const atlas = { foliage: tiles, props: tiles, places: tiles }
 
 test('a late view seeks directly to the first site and keeps ties at both edges of the seam', () => {
   const length = 512
@@ -79,16 +80,27 @@ test('the two cameras see the same relief across a lap seam on every course', ()
           out[0] = x
           out[2] = q.z
         },
-        frame: d => ({ x: 0, y: 0, z: d - origin, c: 1, s: 0, slope: 0 }),
+        frame: d => ({ x: 0, y: .13 * (d - origin), z: d - origin, c: 1, s: 0, slope: .017 }),
       }
-      vista({ quad(a, b, c, e, colour, material, uv, alpha) {
+      vista({ quad(a, b, c, e, colour, material, uv, alpha, na, nb, nc, ne) {
         if (!samples.length) interrupt?.()
         assert.ok(alpha > 0 && alpha <= 1)
         for (const p of [a, b, c, e]) {
           assert.ok(p.every(Number.isFinite))
           assert.ok(Math.abs(p[0]) > 50)
         }
-        samples.push([colour, ...a, ...c])
+        // Each sector spans its actual angle, including the wrap.
+        const arc = (uv[2] - uv[0]) * 2 * Math.PI
+        assert.ok(arc > 0 && arc < Math.PI)
+        assert.ok(Math.abs(Math.cos(arc) - na[0] * nb[0] - na[2] * nb[2]) < 1e-10)
+        // Uneven rings share one height datum and scale, even on a slope.
+        assert.equal(uv[1], uv[3])
+        assert.ok(na[1] > 0 && [nb, nc, ne].every(n => n[1] === na[1]))
+        if (c[0] === e[0] && c[2] === e[2]) {
+          const summit = (c[1] - uv[3]) * nc[1]
+          assert.ok(summit > .9 && summit <= 1 + 1e-10)
+        }
+        samples.push([colour, ...a, ...c, ...uv, ...na, ...nb])
       } }, world, w, { d: origin })
       return samples
     }
@@ -108,7 +120,7 @@ test('leaves bend in the wind while the roots hug the bank and stay off the road
       (a, b, c, d, col, m, uv, alpha, ...normals) => {
         for (const [i, p] of [a, b, c, d].entries()) {
           assert.ok(Math.abs(p[0]) > 9.58)
-          if (normals[i][1] < 0.15) {
+          if (normals[i][1] === -1) {
             const depth = bank.height(p[2], side, Math.abs(p[0])) - p[1]
             assert.ok(depth >= 0 && depth < 0.03)
             feet.push(p)
@@ -164,15 +176,31 @@ test('manta meshes retain their markings only within one renderer and detail lev
   assert.deepEqual(second, full)
 })
 
+test('every edge of the grandstand floor meets a closed wall down to the bank', () => {
+  for (const z of [9, 18, 117, 126]) {
+    const world = { track: { id: 2 }, players: [] }
+    const faces = []
+    const side = terrace((...face) => faces.push(face.slice(0, 4)), undefined, at, bank, world, z, 0, 4)
+    const [floor] = faces
+    for (const [i, a] of floor.entries()) {
+      const b = floor[(i + 1) % floor.length]
+      const walls = faces.slice(1).filter(face => face.includes(a) && face.includes(b))
+      assert.equal(walls.length, 1)
+      for (const [x, , d] of [a, b])
+        assert.ok(walls[0].some(([u, y, v]) => x === u && d === v && y < bank.height(d, side, Math.abs(x))))
+    }
+  }
+})
+
 test('the grandstand follows both banks and cheers for passing drivers on this road', () => {
   const gallery = (z, speed, tick, route = 0) => {
     const w = { track: { id: 1 }, players: [{ d: z, v: speed, x: 0, route }] }
     const fans = []
     const side = terrace(
       (a, b, c, d, col, m) => {
-        if (m === -2) fans.push([a, b, c, d])
+        if (m === -16) fans.push([a, b, c, d])
       },
-      atlas,
+      undefined,
       at,
       bank,
       w,
@@ -200,7 +228,7 @@ test('foliage and drifting pollen stay continuous across launch on the main road
   function sample(tick) {
     const plants = [], pollen = []
     const draw = {
-      atlas: { foliage: atlas.life, props: atlas.life, places: atlas.life },
+      atlas,
       distance: visibility,
       quad(a, b, c, d, color, material) { if (material === -10) plants.push(...a) },
       billboard(pos, width, height, uv, color, alpha, material) {

@@ -1,6 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { circuits, makeTrack } from '../public/track.js'
+import { circuits, flyoverTicks, hz, makeTrack, maxRacers } from '../public/track.js'
+import { cameraFor, raceView } from '../public/camera.js'
+import { createGame } from '../public/game.js'
+import { environment } from '../public/environment.js'
+import { landmarks } from '../public/wildways.js'
 import { express, scenic, glacier } from '../public/branches.js'
 import { frozenLane } from '../public/glacier.js'
 import { flyover, shot } from '../public/flyover.js'
@@ -22,6 +26,33 @@ test('the glacier flyover descends from the snowy shoulder onto the actual ice l
     assert.equal(Math.abs(view.x - center) < radius, t > 0)
     if (previous) assert.ok(view.d > previous.d && view.eye < previous.eye)
     previous = view
+  }
+})
+
+test('the grid crane clears all landmarks in solo and both split views', () => {
+  const seed = 71
+  for (const circuit of circuits.keys()) {
+    const w = createGame(seed, { circuit, racers: maxRacers }, [{}, {}], true)
+    const { track } = w
+    const { route } = landmarks(track, environment(track, seed))
+    let end = 0
+    for (const [d, span] of route) {
+      assert.ok(d >= end && span > 0)
+      end = d + span
+    }
+    for (const [seat, width, split] of [[0, 1280, false], [0, 640, true], [1, 390, true]]) {
+      // The opening, the gallery shot and the last frame before the lights.
+      for (const tick of [-3 * hz - flyoverTicks / 3, -252, -3 * hz - 1]) {
+        w.tick = tick
+        const fly = shot(w, 1 + (tick + 3 * hz) / flyoverTicks, seat, split)
+        assert.ok(fly.grid)
+        const p = { d: fly.d, x: fly.x, v: 0, route: 0, lateral: 0, boost: 0 }
+        const camera = cameraFor(track, p, undefined, seat)
+        camera.flyover = fly
+        const world = raceView(w, p, camera, width, 0)
+        assert.ok(end - track.length <= world.start, circuits[circuit] + ' at ' + tick)
+      }
+    }
   }
 })
 

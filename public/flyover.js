@@ -1,4 +1,5 @@
 import { circuits } from './track.js'
+import { gridApproach } from './environment.js'
 import * as words from './dictionary.js'
 import { tr } from './i18n.js'
 import { touchKeys } from './controls.js'
@@ -30,7 +31,7 @@ export function shot(w, f, seat = 0, splitView = false) {
       grid: true,
       seat,
       land: k,
-      d: p.d - (1 - t) ** 2 * (p.d + 58),
+      d: p.d - (1 - t) ** 2 * (p.d + gridApproach),
       x: p.x + (side * 0.74 - p.x) * (1 - k) - orbit * 0.19,
       eye: 13.4,
       horizon: 63 + 186 * k,

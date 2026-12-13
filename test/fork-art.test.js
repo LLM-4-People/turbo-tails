@@ -3,7 +3,7 @@ import test from 'node:test'
 import { cutEdge, express } from '../public/branches.js'
 import { rearTrack } from '../public/chassis.js'
 import { forkSurvey, roadFork } from '../public/divide.js'
-import { archFloor, environment } from '../public/environment.js'
+import { archFloor, environment, guardRail } from '../public/environment.js'
 import { circuits, makeTrack, maxLaps } from '../public/track.js'
 
 test('the two roads share a crest and only the unprotected side loses its guardrail', () => {
@@ -110,5 +110,54 @@ test('bridge floors survive the horizon fade and a recovery changes the open edg
       }
     }
     assert.ok(beyond > 0, circuits[id])
+  }
+})
+
+test('fork entry panels and grounded braces close around both routes, including the centre seam', () => {
+  const seed = 53, track = makeTrack(seed, 4, 1), layout = environment(track, seed)
+  for (const side of [-1, 1]) {
+    const f = { ...track.forks[0], side }
+    function at(d, x, y, out = []) {
+      out[0] = x
+      out[1] = y
+      out[2] = d - f.start
+      return out
+    }
+    function frame(vectors) {
+      const faces = []
+      function quad(a, b, c, d, color, m) {
+        if (m !== -34 && !(m === -1 && (color === 0xffc02c || color === 0x36ffdd))) return
+        const points = [a, b, c, d]
+        if (points.some(p => Math.abs(p[2]) > 1)) return
+        if (m === -1) assert.equal(color, side * (a[0] + c[0]) > 0 ? 0xffc02c : 0x36ffdd)
+        faces.push(vectors ? points.map(p => p.slice()) : points)
+      }
+      const world = { at, layout, compact: !!vectors, sideLimit: Infinity, sea: -5 }
+      roadFork({ quad, billboard() {}, vectors }, world, { track, seed }, { d: f.start - 40 }, f.start, f, 0)
+      return faces
+    }
+    const faces = frame(), vectors = []
+    assert.deepEqual(frame(vectors), faces)
+    const pool = vectors.slice()
+    assert.deepEqual(frame(vectors), faces)
+    assert.ok(pool.length && vectors.every((v, i) => v === pool[i]))
+
+    const edges = new Map(), roots = new Set(), panels = new Set()
+    for (const points of faces) {
+      const s = Math.sign(points[0][0])
+      if (points.some(p => p[1] < archFloor + 4)) assert.ok(points.every(p => s * p[0] > guardRail))
+      if (points.some(p => p[1] < 0)) roots.add(s)
+      if (points.some(p => p[2] < -.1) && points.some(p => p[2] > .1)) panels.add(s)
+      for (let i = 0; i < 4; i++) {
+        const a = points[i].join(), b = points[(i + 1) % 4].join()
+        assert.notEqual(a, b)
+        const directed = a + '/' + b
+        assert.ok(!edges.has(directed))
+        edges.set(directed, b + '/' + a)
+      }
+    }
+    assert.equal(roots.size, 2)
+    assert.equal(panels.size, 2)
+    for (const reverse of edges.values()) assert.ok(edges.has(reverse), reverse)
   }
 })

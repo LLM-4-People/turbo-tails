@@ -1,9 +1,14 @@
 import { sides, tau } from './math.js'
+import { spar } from './mesh.js'
+import { anchored, sceneryModel } from './scenery-model.js'
 import { fromSeed, mod, clamp } from './track.js'
 import { roadConditions } from './weather.js'
+import { insect } from './insects.js'
+import { unitRing } from './mesh.js'
 import { reserved } from './exposure.js'
 import { landmarks } from './wildways.js'
 import { instance } from './instance.js'
+import { spectators } from './spectators.js'
 import { footprints, gateSpacing, standLength } from './environment.js'
 
 // Draw these soft contact patches before the foliage. Otherwise the faint
@@ -57,68 +62,27 @@ const particles = [
   [0xfff477, 0x75faff],
 ]
 
-// A planted sprite wraps over a rounded footprint. Its lower edge flares
-// toward the camera and samples the slope below each root. Move just the
-// crown in the breeze so the base never swings away from its shadow.
+// Keep the full width and the swaying crown clear of the guard rail.
+// Ground contact stays in the track frame as the camera rotates past it.
 export function rooted(quad, at, layout, z, x, width, height, uv, pivot, sway = 0, base = 0, world) {
   const side = Math.sign(x)
-  const grass = uv[0] < 1 && uv[2] - uv[0] < 0.102
-  const foot = Math.min(pivot + 0.5, grass ? 0.795 : 0.899)
-  const root = at(z, x, layout.height(z, side, Math.abs(x)) + base)
-  const spread = clamp((Math.min(76, 26 + height * 4) - root[2]) * 0.058, 0, 1)
-  const columns = spread ? 2 : 1
-  const tip = height * foot
-  const depth = spread * Math.min(height * (grass ? 0.224 : 0.092), 1.15)
   const room = Math.max(0, Math.abs(x) - 9.7)
   width = clamp(width, -1.84 * room, 1.84 * room)
-  const bend = side * Math.max(Math.abs(width) * 0.5 - room, side * sway * tip)
-  // Keep the toe just inside the soil, fading before the clipped portion
-  // of the art. Near cards subdivide smoothly into a shallow curved skirt.
-  let last
-  for (let i = 0; i <= columns; i++) {
-    const u = i / columns
-    const edge = u * 2 - 1
-    const left = uv[0] + (uv[2] - uv[0]) * u
-    const row = []
-    for (let j = 0; j <= columns; j++) {
-      const v = j === columns ? 1 : j * 0.72
-      const t = uv[1] + (uv[3] - uv[1]) * foot * v
-      const normal = [u, 1 - v * (grass ? 0.855 : 1), 0]
-      const skirt = v === 1
-      const flare = skirt ? 1 - spread * (grass ? 0.27 : 0.084) : 1
-      // Rotate the skirt across the bank with the camera. A side view
-      // would otherwise see only the thin edge of a tree or building.
-      const lateral = width * 0.5 * edge * flare
-      const front = depth * ((1 - edge * edge) * (0.13 + 0.87 * v) + (skirt ? 0.43 : 0))
-      const a = x + (world?.orbit ? world.cos * lateral - world.sin * front : lateral)
-      const d = z - (world?.orbit ? world.sin * lateral + world.cos * front : front)
-      const p = at(d, a, layout.height(d, side, Math.abs(a)) + base)
-      p[0] += (1 - v) * bend
-      p[1] += (1 - v) * tip + (skirt ? -0.016 : 0)
-      row.push({ p, normal, left, t })
-      if (i && j) {
-        const a = last[j - 1],
-          b = row[j - 1],
-          c = row[j],
-          d = last[j]
-        quad(
-          a.p,
-          b.p,
-          c.p,
-          d.p,
-          0xffffff,
-          -10,
-          [a.left, a.t, left, t],
-          1,
-          a.normal,
-          b.normal,
-          c.normal,
-          d.normal
-        )
-      }
-    }
-    last = row
+  const limit = (.5 * Math.abs(width) - room) / (height * (.5 + pivot))
+  sway = side * Math.max(limit, side * sway)
+  if (world?.at === at && layout === world.layout && layout.edge) {
+    anchored(quad, world, z, x, width, height, uv, pivot, sway, base)
+    return
   }
+  // Forks supply their own interpolator over the exact deck triangles.
+  // Their cross-section can run right to left, opposite to the road frame.
+  const point = (d, u) => at(d, u, layout.height(d, side, Math.abs(u)) + base)
+  const root = point(z, x), right = point(z, x + 1)
+  const frame = world?.frame?.(z) ?? { c: 1, s: 0 }
+  const reverse = (right[0] - root[0]) * frame.c < (right[2] - root[2]) * frame.s ? -1 : 1
+  const floor = (dx, dz) => point(z + dz, x + reverse * dx)
+  sceneryModel(quad, root, frame, width * reverse, height, uv, 0xffffff, 1, sway * reverse,
+    pivot, world?.sideLimit, floor)
 }
 
 // One planting plan per route, shared by split views and every lap. Small
@@ -185,36 +149,80 @@ function gust(w, z) {
 
 // Butterflies rest over flower beds. As a kart nears, both wings fold
 // faster and the insect banks out of reach, then settles over its patch.
-function butterfly(quad, billboard, pos, id, a, b, t, lift) {
+function butterfly(quad, billboard, pos, id, a, b, t, lift, s) {
   const phase = t * (0.041 + 0.008 * a) + b * 26
   const sweep = 0.6 * Math.sin(phase) + 0.36 * Math.sin(phase * 0.51)
   const size = (id === 5 ? 0.61 : 0.42) * (0.78 + 0.38 * b)
   const height = 1.86 + 0.23 * Math.sin(phase * 2.4) + lift * 1.73
-  const center = pos(11.3 + sweep + lift * 1.58, 2.26 * Math.cos(phase * 0.76) - 0.67, height)
+  const u = 11.3 + sweep + lift * 1.58, v = 2.26 * Math.cos(phase * 0.76) - 0.67
+  const center = pos(u, v, height)
   const bank = 0.24 * Math.cos(phase) * Math.sin(phase * 0.51) + lift * 0.36
   const beat = Math.sin(t * 0.34 + 7.1 * a + phase * 1.07 + lift * 3)
   const color = id === 5 ? 0x50faff : id === 2 ? 0xff6edc : id === 1 ? 0xff7735 : 0x029aea
   const edge = id === 2 ? 0x67fff3 : id === 5 ? 0x8263ff : 0x202453
-  const [x, y, z] = center
-  for (const s of sides) {
-    const angle = 0.46 + beat * 0.68 + s * bank
-    const dx = s * Math.cos(angle)
-    const dy = Math.sin(angle)
-    const wing = (u, v) => [
-      x + size * (dx * u - v * sweep * 0.32),
-      y + size * (dy * u + 0.63 * v),
-      z + size * (0.73 * v + 0.15 * u),
-    ]
-    const base = wing(0, -0.08),
-      top = wing(0.82, 0.44),
-      corner = wing(0.72, -0.03)
-    quad(base, wing(0.29, 0.33), top, corner, color)
-    quad(top, wing(0.99, 0.49), wing(0.8, -0.1), corner, edge)
-    quad(base, corner, wing(0.59, -0.48), wing(0.28, -0.54), edge)
-    quad(wing(0.26, -0.22), wing(0.62, -0.18), wing(0.53, -0.39), wing(0.35, -0.43), color)
-  }
-  billboard([x, y, z - 0.01], size * 0.18, size * 0.67, undefined, edge, 1, -4)
+  const dx = s * (0.6 * Math.cos(phase) + 0.1836 * Math.cos(phase * 0.51))
+  insect(quad, center, pos(u + s, v, height), size, dx, 0.52 + lift + 0.34 * Math.cos(phase * 2.4),
+    -1.7176 * Math.sin(phase * 0.76), beat, bank, color, edge)
   if (id >= 2) billboard(center, size * 2.75, size * 2.75, undefined, color, 0.52, -9)
+}
+
+// The stalk starts inside its grass tuft. Give each bank an inward tilt
+// in the road frame, so the flower keeps its bearing through a camera orbit.
+function blossom(quad, billboard, base, frame, side, h, wind, lift, d, seed) {
+  const c = frame?.c ?? 1, s = frame?.s ?? 0
+  const x = base[0] + wind * c - .25 * lift * s
+  const y = base[1] + 1.25 * h
+  const z = base[2] - wind * s - .25 * lift * c
+  const center = [x, y, z]
+  const rx = .8 * c - .6 * side * s, rz = -.8 * s - .6 * side * c
+  const tilt = .46 + .2 * seed + .19 * wind * side
+  const up = Math.sin(tilt), out = Math.cos(tilt)
+  function head(u, v, depth) {
+    const fore = out * depth - up * v
+    return [x + rx * u + rz * fore, y + v * out + depth * up, z + rz * u - rx * fore]
+  }
+
+  // The four sides taper into the centre of the head.
+  const foot = [], neck = [], corners = unitRing(4)
+  for (let i = 0; i < 4; i++) {
+    const [u, v] = corners[i]
+    const dx = .039 * (c * u + s * v), dz = .039 * (c * v - s * u)
+    foot.push([base[0] + dx, base[1], base[2] + dz])
+    neck.push([x + dx * .63, y, z + dz * .63])
+  }
+  for (let i = 0; i < 4; i++) {
+    const j = (i + 1) % 4
+    quad(foot[i], foot[j], neck[j], neck[i], leaves[0][i])
+  }
+  quad(foot[3], foot[2], foot[1], foot[0], 0x38742b)
+  quad(neck[0], neck[1], neck[2], neck[3], 0x7aad37)
+
+  // Cup both halves of each petal around the solid pollen cone.
+  const pink = seed < .5
+  const tint = pink ? 0xff72df : 0x58efff
+  const petal = unitRing(5), phase = d + .8 * wind
+  const a = h * Math.cos(phase), b = h * Math.sin(phase)
+  for (let i = 0; i < 5; i++) {
+    const [u, v] = petal[i]
+    const r = u * a - v * b, q = u * b + v * a
+    const tip = (length, width, depth) => head(r * length - q * width, q * length + r * width, depth)
+    const left = tip(.28, -.136, .023), right = tip(.28, .136, .023)
+    quad(center, left, right, center, pink ? 0xfa40bb : 0x1ccdec, -16)
+    quad(left, tip(.463, -.084, .13), tip(.463, .084, .13), right, tint, -16)
+  }
+  const radius = .092 + .052 * h
+  const top = head(0, 0, radius * .78), back = head(0, 0, -.66 * radius)
+  const ring = unitRing(8)
+  const first = head(radius, 0, .02)
+  let last = first
+  for (let i = 1; i < 8; i += 2) {
+    const mid = head(radius * ring[i][0], radius * ring[i][1], .02)
+    const next = i === 7 ? first : head(radius * ring[i + 1][0], radius * ring[i + 1][1], .02)
+    quad(top, last, mid, next, i < 4 ? 0xfffea0 : 0xffda44)
+    quad(back, next, mid, last, i < 4 ? 0xfbad36 : 0xd66a1c)
+    last = next
+  }
+  billboard(center, 1.8, 1.8, undefined, tint, .63, -9)
 }
 
 const canopies = [
@@ -226,16 +234,20 @@ const canopies = [
   [0x245b47, 0xff739d, 0xffefab],
 ]
 
+// The roof mast seats in the centre of the outer column.
+const standCenter = 13.68
+export const standPost = { x: standCenter + 2.9, z: .815 }
+
 // All parts of a stand use the same bank-relative footing. Plant the feet
 // while spectators sway and let the wake of each passing kart start a cheer.
-export function terrace(quad, atlas, at, layout, w, z, t, variant, world) {
+export function terrace(quad, vectors, at, layout, w, z, t, variant, world) {
   const id = w.track.id
   const s = mod(z, 18) === 0 ? 1 : -1
   const [frame, bright, stripe] = canopies[id]
   const timber = id === 1 || id === 5
   const metal = timber ? -33 : -34
   const pt = (u, y, v = 0) => {
-    const x = 13.68 + u
+    const x = standCenter + u
     return at(z + v, x * s, layout.height(z + v, s, x) + y)
   }
   const near = pt(0, 0)[2] < 98
@@ -244,29 +256,37 @@ export function terrace(quad, atlas, at, layout, w, z, t, variant, world) {
     quad(pt(u, h, a), pt(u, h, b), pt(u, k, b), pt(u, k, a), col, m)
   const face = (u, v, y, h, k, col, m = metal) =>
     quad(pt(u, h, y), pt(v, h, y), pt(v, k, y), pt(u, k, y), col, m)
-  const count = variant % 5 === 0 ? 2 : 3
   const steps = variant % 2 ? 8 : 6
   const cheer = gust(w, z)[s < 0 ? 0 : 1]
-  quad(pt(-3, deck, -1.38), pt(3, deck, -1.38), pt(3, deck, 1.32), pt(-3, deck, 1.32), frame, metal)
-  face(-3, 3, -1.38, -2.8, deck, frame)
-  side(-3, -1.38, 1.32, -2.8, deck, frame)
+  const platform = [pt(-3, deck, -1.38), pt(3, deck, -1.38), pt(3, deck, 1.32), pt(-3, deck, 1.32)]
+  const foot = [pt(-3, -2.8, -1.38), pt(3, -2.8, -1.38), pt(3, -2.8, 1.32), pt(-3, -2.8, 1.32)]
+  quad(...platform, frame, metal)
+  // A reverse camera or a return bend can expose any of the four walls.
+  for (let i = 0; i < 4; i++) {
+    const next = (i + 1) % 4
+    quad(foot[i], foot[next], platform[next], platform[i], frame, metal)
+  }
   face(-3, 3, -1.4, deck - 0.31, deck, bright, -1)
   side(-3.02, -1.38, 1.32, deck - 0.31, deck, bright, -1)
   face(-2.86, 2.86, 1.09, deck, deck + 0.93, frame)
   face(-2.86, 2.86, 1.08, deck + 0.82, deck + 0.93, bright, -1)
   if (near) {
-    side(3, -1.38, 1.32, -2.8, deck, frame)
     face(-2.83, 2.83, -1.42, deck - 0.084, deck, stripe, -1)
     side(-3.04, -1.38, 1.32, deck - 0.084, deck, stripe, -1)
   }
   for (const direction of sides) {
-    const x = direction * 2.9
-    face(x - 0.11, x + 0.11, 0.68, deck, 4.14, frame)
-    side(x - 0.11, 0.68, 0.95, deck, 4.14, frame)
-    face(x - 0.12, x + 0.12, 0.65, 3.39, 3.72, stripe, -1)
+    const x = direction * (standPost.x - standCenter)
+    const a = standPost.z - .135, b = standPost.z + .135
+    const left = x - .11, right = x + .11, top = 4.31
+    face(left, right, a, deck, top, frame)
+    face(left, right, b, deck, top, frame)
+    side(left, a, b, deck, top, frame)
+    side(right, a, b, deck, top, frame)
+    quad(pt(left, top, a), pt(left, top, b), pt(right, top, b), pt(right, top, a), frame, metal)
+    face(left, right, a - .004, 3.39, 3.72, stripe, -1)
     if (near) {
       face(x - 0.22, x + 0.22, -1.43, deck - 0.42, deck, stripe, -1)
-      quad(pt(x, 2.54, 0.68), pt(x, 4.112, -1.08), pt(x, 4.112, -0.83), pt(x, 2.82, 0.68), frame)
+      spar(quad, vectors, pt(x, 2.68, standPost.z), pt(x, top, -.95), pt(right, 2.68, standPost.z), .123, frame)
     }
   }
   const lip = (i, v) => {
@@ -290,39 +310,7 @@ export function terrace(quad, atlas, at, layout, w, z, t, variant, world) {
     bot = b
     rear = c
   }
-  for (let k = 0; k < count; k++) {
-    const phase = t * 0.093 + variant + k * 1.43
-    const power = 0.11 * Math.max(0, Math.sin(phase * 0.3)) + cheer
-    const hop = 0.32 * power * Math.max(0, Math.sin(phase))
-    const sway = (0.071 + power * 0.11) * Math.sin(phase * 0.69)
-    const u = ((k - (count - 1) * 0.5) * 5.46) / count
-    if (near)
-      quad(
-        pt(u - 0.86, deck + 0.045, -0.6),
-        pt(u + 0.86, deck + 0.045, -0.6),
-        pt(u + 0.86, deck + 0.045, 0.44),
-        pt(u - 0.86, deck + 0.045, 0.44),
-        0x0a0921,
-        -4,
-        footprint,
-        0.57 - 0.31 * hop
-      )
-    const h = 2.54 + 0.11 * Math.cos(variant + k) + (count === 2 ? 0.13 : 0)
-    const y = deck + hop - h * 0.049
-    const x = h * 0.5
-    const fan = (dx, height) => world?.orbit
-      ? pt(u + dx * world.cos, height, -s * dx * world.sin)
-      : pt(u + dx, height)
-    quad(
-      fan(-x + sway, y + h),
-      fan(x + sway, y + h),
-      fan(x, y),
-      fan(-x, y),
-      0xffffff,
-      -2,
-      atlas.life[6 + mod(variant + k, 3)]
-    )
-  }
+  spectators(quad, vectors, platform, s, t, variant, cheer, world, footprint)
   return s
 }
 
@@ -553,30 +541,11 @@ export function landscape({ quad, billboard, atlas, distance }, world, w, p, sta
           )
           quad(l, m, tip, tip, color, -16, undefined, 1, n, n, light, light)
         }
-        if (forest && c > 0.17) {
-          const [x, y, z] = base,
-            v = y + 1.25 * h
-          const center = [x + wind, v, z - lift * 0.25]
-          quad(base, [x + 0.067, y, z], [x + wind + 0.05, v, center[2]], center, 0x7aad37)
-          const tint = a < 0.5 ? 0xff72df : 0x58efff
-          for (let i = 0; i < 5; i++) {
-            const angle = d + 1.2566 * i + 0.8 * wind
-            const tip = (j, r) => [
-              center[0] + Math.cos(angle + j) * r * h,
-              v + Math.sin(angle + j) * r * h,
-              center[2] - 0.18 * r,
-            ]
-            const l = tip(-0.45, 0.31),
-              r = tip(0.45, 0.31)
-            quad(center, l, r, center, tint, -16)
-            quad(l, tip(-0.18, 0.47), tip(0.18, 0.47), r, tint, -16)
-          }
-          billboard(center, 1.8, 1.8, undefined, tint, 0.63, -9)
-          billboard([center[0], v, center[2] - 0.13], 0.31, 0.31, undefined, 0xfff171, 1, -4)
-        }
+        if (forest && c > 0.17)
+          blossom(quad, billboard, base, world.frame?.(z + v), s, h, wind, lift, d, a)
         if (a > 0.78 && b > 0.19) {
-          butterfly(quad, billboard, pos, id, a, b, t, lift)
-          if (!compact && c > 0.47) butterfly(quad, billboard, pos, id, b, c, t + 63, lift)
+          butterfly(quad, billboard, pos, id, a, b, t, lift, s)
+          if (!compact && c > 0.47) butterfly(quad, billboard, pos, id, b, c, t + 63, lift, s)
         }
       }
       if (wild || c > 0.29)

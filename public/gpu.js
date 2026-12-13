@@ -1,19 +1,18 @@
 import { definitions, visualDefaults } from './visual-options.js'
-import { surfaceBuffer, fallScale, ink, rgb, stride, surfaceStream } from './stream.js'
-import { chaseFrame, raceHorizon, trailing, projector } from './camera.js'
-import { chaseMotion, routed, stabilizeChase } from './channels.js'
+import { surfaceBatch, surfaceBuffer, fallScale, ink, rgb, stride } from './stream.js'
+import { raceView } from './camera.js'
+import { routed } from './channels.js'
 import { daylight, vista } from './vista.js'
 import { bottle, flight } from './toss.js'
 import { roadFork } from './divide.js'
 import { skySection, skyView } from './stratosphere.js'
-import { glacierBoard, glacierSection, glacierSky } from './blizzard.js'
+import { glacierSection, glacierSky } from './blizzard.js'
 import { transitionWakes } from './wakes.js'
 import { diveSection, diveState } from './submerge.js'
-import { drawPerils } from './hazard-art.js'
+import { beacon, drawPerils } from './hazard-art.js'
 import {reserved, tunnelAt,lightAt} from './exposure.js'
 import {tunnels} from './tunnels.js'
-import { swayRoll } from './fizz.js'
-import { pearlScale } from './bonus.js'
+import { bonus } from './pickups.js'
 import {prizeRadius} from './challenges.js'
 import {ravine} from './ravine.js'
 import {encounters} from './encounters.js'
@@ -23,23 +22,27 @@ import { mix, smooth, sides, tau } from './math.js'
 import { atmosphereField, weatherScene, flash } from './atmosphere.js'
 import { frontAt, amount, weatherTypes, sunlight, rain, frost } from './weather.js'
 import { festival, reactions, gate } from './festival.js'
+import { spar } from './mesh.js'
 import { gantry } from './gantry.js'
 import { landmarks } from './wildways.js'
-import { landscape, rooted, footprint, terrace } from './landscape.js'
+import { landscape, rooted, footprint, standPost, terrace } from './landscape.js'
+import { registerScenery } from './scenery-model.js'
 import { renderRuns } from './monuments.js'
+import { skyParade, desertRails, waysideTraffic } from './procession.js'
 import {
   environment, guardRail, gateAt, gateSpacing, standLength, outerShore,
-  shorelinePoint, projectedStrip,
+  shorelinePoint, projectedStrip, vergeStart,
   visibleSites,
   visibleObjects,
   visibility,
   sight,
+  orbitCoverage,
   racerVisibility,
   visibleRacer,
   labelVisibility,
   objectVisibility,
 } from './environment.js'
-import { pipeline, passes, shadowEdge } from './lighting.js'
+import { pipeline, passes, shadowEdge, skyDistance } from './lighting.js'
 import { family, materials, translucentFamily, panoramaOverlap } from './shaders.js'
 import {
   mod,
@@ -62,7 +65,7 @@ const lights = daylight.map(({haze, sun, grade, trim, road}) => ({
 }))
 
 export const atlasLayout = {
-  size: 2048, roadsideX: 1080, iconRow: 1290,
+  size: 2048, roadsideX: 1080, iconRow: 1792,
   roadside: [['props', 0], ['places', 640]],
 }
 const { size, roadsideX, iconRow, roadside } = atlasLayout
@@ -73,34 +76,20 @@ const up = [0, 1, 0],
   rightBottom = [1, 0, 0]
 const sheet = (x, y, w, h) => [x / size, y / size, (x + w) / size, (y + h) / size]
 const square = [0, 0, 1, 1]
-export function cells(img, x, y, n) {
+function cells(img, x, y, n) {
   const s = img.width / 3
   return Array.from({ length: n }, (_, i) =>
     sheet(x + (i % 3) * s + 4, y + Math.floor(i / 3) * s + 4, s - 8, s - 8)
   )
 }
-export function pack({ document, grid, life, garden, pickup, hint, flag }) {
+export function roadsideCells(art, name, y) {
+  return registerScenery(name, cells(art[name], roadsideX, y, 6))
+}
+export function pack({ document, grid, garden, flag }) {
   const map = document.createElement('canvas')
   map.width = map.height = size
   const c = map.getContext('2d', { willReadFrequently: true })
   c.drawImage(grid, 0, 0)
-  c.drawImage(life, 0, 960)
-  const icons = {}
-  const kinds = ['box', 'star', 'cone', 'moving', 'rock', 'gum', 'geyser', null, 'hint']
-  kinds.forEach((type, i) => {
-    if (!type) return
-    const x = roadsideX + (i % 4) * 236,
-      y = iconRow + Math.floor(i / 4) * 250
-    icons[type] = sheet(x, y, 232, 242)
-    c.save()
-    c.beginPath()
-    c.rect(x, y, 232, 242)
-    c.clip()
-    if (type === 'hint') hint(c, { x: x + 737.7, y: y + 225, s: 58.1 }, 1)
-    // Keep the entire two-tone pearl rim inside its atlas tile.
-    else pickup(c, { type, x: 0 }, { x: x + 116, y: y + (type === 'box' ? 225 : 213), s: 89 }, 0, true)
-    c.restore()
-  })
   c.drawImage(flag(), 1540, 1800)
   const foliage = Array.from({ length: 9 }, (_, i) => {
     const x = i === 8 ? 1340 : 680 + 191 * (i % 2),
@@ -122,14 +111,12 @@ export function pack({ document, grid, life, garden, pickup, hint, flag }) {
   return {
     map,
     pennant: sheet(1542, 1802, 196, 220),
-    wilds: Array.from({ length: 9 }, (_, i) => {
+    wilds: registerScenery('wilds', Array.from({ length: 9 }, (_, i) => {
       const x = 1 + (i % 3) / 3,
         y = Math.floor(i / 3) / 3
       return [x + 0.004, y + 0.005, x + 0.329, y + 0.325]
-    }),
-    icons,
-    foliage,
-    life: cells(life, 0, 960, 9),
+    })),
+    foliage: registerScenery('foliage', foliage),
   }
 }
 
@@ -150,7 +137,7 @@ function texture(gl, unit, image) {
 
 function installRoadside(gl, art, atlas, [name, y]) {
   gl.texSubImage2D(gl.TEXTURE_2D, 0, roadsideX, y, gl.RGBA, gl.UNSIGNED_BYTE, art[name])
-  atlas[name] = cells(art[name], roadsideX, y, 6)
+  atlas[name] = roadsideCells(art, name, y)
 }
 
 // Upload four bounded strips while the shaders link. Leave the empty
@@ -185,6 +172,7 @@ export function sceneCoverage(world, a, b, c, d, material = -1) {
   if (far < .27) return 0
   const side = world.sideLimit * far + 6
   if (Math.min(a[0], b[0], c[0], d[0]) > side || Math.max(a[0], b[0], c[0], d[0]) < -side) return 0
+  if (world.groupCoverage !== undefined) return world.groupCoverage
   if (material >= 0 || material === -49 || material <= -60 || far >= world.radius + 2) return 1
   const gap = world.radius - .25 * (a[2] + b[2] + c[2] + d[2])
   if (gap <= .86 || Math.abs(world.sin) < .001) return 1
@@ -197,7 +185,7 @@ export function sceneCoverage(world, a, b, c, d, material = -1) {
   const low = base + .32
   if (a[1] <= low + x * a[0] + z * a[2] && b[1] <= low + x * b[0] + z * b[2] &&
       c[1] <= low + x * c[0] + z * c[2] && d[1] <= low + x * d[0] + z * d[2]) return 1
-  return 1 - smooth((gap - .86) / .87) * Math.min(1, 3 * Math.abs(world.sin))
+  return orbitCoverage(world.sin, smooth((gap - .86) / .87))
 }
 
 const skyTravel = .066
@@ -289,12 +277,8 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
       texture(gl,11,art.vistas)
     }
   }
-  const capacity = 32768
-  const { data, point } = surfaceStream(capacity * 4)
-  // Keep shader masks contiguous so batching never has to read each
-  // material back out of the vertex stream.
-  const masks = new Uint8Array(capacity)
-  const { elements, upload } = surfaceBuffer(gl, data)
+  let batch = surfaceBatch()
+  const { elements, upload } = surfaceBuffer(gl)
   const paint = pipeline(gl, programs, elements)
   gl.enable(gl.DEPTH_TEST)
   gl.depthFunc(gl.LEQUAL)
@@ -305,7 +289,16 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
     wetPatches = false,
     opacity = 1,
     coverage = 1,
-    translucent = data.length
+    translucent = batch.data.length
+  // Intersect compatible programs while emitting the opaque prefix.
+  // Keep one slot and end per run, reusing the list across both seats.
+  const runs = []
+  let cursor = 0, compatible = -1
+  const indexCount = () => (6 * n) / (stride * 4)
+  function endRun() {
+    runs[cursor++] = compatible & -compatible
+    runs[cursor++] = indexCount()
+  }
   function distance(gap, limit) {
     opacity = visibility(gap, limit, draw.bounds)
     return opacity > 0
@@ -338,9 +331,25 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
     if (coverage < 1) alpha = alpha === 1 && !soft && coverage !== fallScale ? -coverage : alpha * coverage
     // Reserve the full face once. Local offsets avoid mutating the
     // shared stream cursor for every scalar of every vertex.
-    const base = soft ? (translucent -= 4 * stride) : n
-    if (!soft) n += 4 * stride
-    masks[base / (stride * 4)] = mask
+    if (n === translucent) {
+      const next = surfaceBatch(batch, n)
+      translucent += next.data.length - batch.data.length
+      batch = next
+    }
+    const { point } = batch
+    let base
+    if (soft) base = translucent -= 4 * stride
+    else {
+      const common = compatible & mask
+      if (common) compatible = common
+      else {
+        if (!mask) throw Error('Unknown material')
+        endRun()
+        compatible = mask
+      }
+      base = n
+      n += 4 * stride
+    }
     const stamp = ink(m, color)
     point(base, a, stamp, uv[0], uv[1], alpha, na)
     point(base + stride, b, stamp, uv[2], uv[1], alpha, nb)
@@ -355,6 +364,15 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
     coverage = 1
   }
   const corners = [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]
+  // Quad submission copies each corner and UV into the stream immediately.
+  const glow = square.slice()
+  function corner(i, x, y, z) {
+    const p = corners[i]
+    p[0] = x
+    p[1] = y
+    p[2] = z
+    return p
+  }
   function billboard(pos, width, height, uv, color = white, alpha = 1, m = -2, angle = 0) {
     if(m===-9 && (!uv || uv===square)){
       const radius=1-Math.sqrt(.0079/alpha)
@@ -362,25 +380,20 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
       width*=radius
       height*=radius
       const r=(1-radius)*.5
-      uv=[r,r,1-r,1-r]
+      glow[0] = glow[1] = r
+      glow[2] = glow[3] = 1 - r
+      uv = glow
     }
-    const [x, y, z] = pos
-    const s = Math.sin(angle),
-      c = Math.cos(angle)
-    const pt = (i, u, v) => {
-      const a = corners[i]
-      a[0] = x + u * c - v * s
-      a[1] = y + u * s + v * c
-      a[2] = z
-      return a
-    }
-    const w = width * 0.5,
-      h = height * 0.5
+    const x = pos[0], y = pos[1], z = pos[2]
+    const s = Math.sin(angle), c = Math.cos(angle)
+    const w = width * .5, h = height * .5
+    const wx = w * c, wy = w * s, dx = h * s, dy = h * c
+    const left = x - wx, right = x + wx, low = y - wy, high = y + wy
     draw.quad(
-      pt(0, -w, h),
-      pt(1, w, h),
-      pt(2, w, -h),
-      pt(3, -w, -h),
+      corner(0, left - dx, low + dy, z),
+      corner(1, right - dx, high + dy, z),
+      corner(2, right + dx, high - dy, z),
+      corner(3, left + dx, low - dy, z),
       color,
       m,
       uv,
@@ -410,9 +423,10 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
     shell.falling = entry.falling = falling
     active.push(entry, shell)
   }
+  sceneryQuad.renderer = quad
   const draw = {
     quad, billboard, atlas, distance, driver, vehicle: art.vehicle, material: art.material, seams: art.seams, corners, vectors: [],
-    backdrop() { return (6 * n) / (stride * 4) },
+    backdrop: indexCount,
     coverage(alpha, falling) { coverage = falling ? alpha * fallScale : alpha },
     fade(alpha) { opacity *= alpha },
   }
@@ -422,20 +436,11 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
     const { id, circuit: course = id } = w.track
     const t = w.tick
     const { turn, pitch } = camera
-    const speed = chaseMotion(p, camera.flyover || camera.replay || camera.exhibit ? null : history, w.tick)
-    const view = stabilizeChase(speed, camera.chase?.movement)
-    const { zoom } = view
-    const focal = camera.exhibit?.lens ?? clamp(viewport * 0.73, 330, 634) * (camera.replay?.zoom ?? 1 - zoom)
     const route = junction(w.track, p.d)
     const cold = glacierSky(w.track, route, p.d)
     const ascent = skyView(route, p.d)
-    const rise=(camera.flyover || camera.replay) ? 0 : ascent
-    const skyline = camera.exhibit?.horizon ?? camera.replay?.horizon ?? camera.flyover?.horizon ?? raceHorizon(camera, rise)
-    const rig = chaseFrame(camera.chase, viewport, focal, trailing(focal, view.pace), skyline, 294 + 30 * view.pace, camera)
-    const lens = rig?.lens ?? focal
-    const horizon = rig?.horizon ?? skyline
-    const world=projector(w,p,camera,lens,viewport,rise,view,rig)
-    const bank = world.bend * view.roll * world.cos + swayRoll * (camera.sway ?? 0)
+    const world = raceView(w, p, camera, viewport, ascent, history)
+    const { lens, skyline, horizon, bank } = world
     const wet = diveState(w.track, p.d, world.rear, 0, world.eye)
     world.immersion=camera.immersion=wet[0]
     const ground=clamp(1-Math.max(ascent,wet[0],cold[0])/.3,0,1)
@@ -474,26 +479,21 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
       light[2] = x * sin + z * cos
     }
     const projection = [(2 * lens) / viewport, (2 * lens) / 720, 1 - horizon / 360, bank]
-    n = 0
-    translucent = data.length
+    n = cursor = 0
+    compatible = -1
+    translucent = batch.data.length
     opacity = 1
     world.compact = compact
     world.power = w.power
     world.sideLimit = (viewport * 0.54) / lens
     world.layout = environment(w.track, w.seed)
-    const sky = (x, y) => [(x * 494) / lens, ((horizon - y) * 494) / lens, 494]
+    const sky = (x, y) => [(x * skyDistance) / lens, ((horizon - y) * skyDistance) / lens, skyDistance]
     const { top, bottom, v0, v1 } = crop
     panoramaPanels(crop, world.yaw, (left, right, u, v, blend) => {
       quad(sky(left, top), sky(right, top), sky(right, bottom), sky(left, bottom), blend ? 0 : white, -3,
         [u, v0, v, v1], 1, cold)
     })
-    art.traffic(id, viewport, horizon, turn, t, w.seed % 1573, (i, x, y, s, flip = false, angle = 0) => {
-      if (i === 1 || i === 2 || i === 3) return
-      const pos = sky(x - viewport / 2, y)
-      const height = (s * pos[2]) / lens
-      // Sky traffic sits in front of the backdrop, outside the track fog.
-      billboard(pos, height * (flip ? -1 : 1), height, atlas.life[i], white, clearSky, -13, angle)
-    }, world.yaw)
+    skyParade(quad, world, w, turn, t, clearSky)
     draw.bounds = world.orbit ? world : undefined
     draw.quad = world.orbit ? sceneryQuad : quad
     const castStart = surroundings(draw, world, w, p, t, ground, tunnel)
@@ -501,26 +501,25 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
     if(front && sheltered>.024)weatherScene(draw,world,w,p,t,front,lightning)
     active.length=0
     const labels = drawActors(draw, world, w, p, t, camera, viewport, horizon, bank)
-    if (n > translucent) throw Error('Scene vertex capacity exceeded')
-    const count = (6 * n) / (stride * 4)
+    const { data } = batch
+    const count = indexCount()
+    if (count) endRun()
     const tail = data.length - translucent
     data.copyWithin(n, translucent)
-    masks.copyWithin(count / 6, translucent / (stride * 4))
-    upload(n + tail)
+    upload(data, n + tail)
     const racers=pass=>drawPilots(active,pass,projection,light,world.plane,eyes.shade,wet[0],local,haze,grade)
 
-    let configured=0
+    const mist = front && rgb(weatherTypes[front.type].haze)
+    let configured=0, run = 0
     function drawBatch(start,end,reflections) {
-      // Merge neighbouring quads while one program can handle the entire
-      // span. Scan in draw order, including the reversed alpha tail.
-      let mask=-1,begin=start,face=start/6
-      for(let i=start;i<=end;i+=6){
-        const next=i===end?0:masks[face++]
-        if (mask&next){mask&=next;continue}
-        if(!next&&i!==end)throw Error('Unknown material')
-        if (begin===i)break
-        // All sprites in the reversed tail share the same depth-write state.
-        const slot=begin>=count && mask&translucentFamily ? translucentFamily : mask&-mask
+      // The reversed tail uses the layer program in a single run.
+      const soft = start === count
+      // One sequence spans the optional solid sky and the rest of
+      // the opaque stream. A render-state change may split a run.
+      while (start < end) {
+        const slot = soft ? translucentFamily : runs[run]
+        const limit = soft ? end : Math.min(runs[run + 1], end)
+        if (!soft && limit === runs[run + 1]) run += 2
         const loc=surface[31-Math.clz32(slot)]
         loc.use()
         if(!(configured&slot)){
@@ -549,29 +548,28 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
           gl.uniform3fv(loc('lightDir'),light)
           gl.uniform4fv(loc('lens'),projection)
           if(front) {
-            gl.uniform4fv(loc('front'),[front.type*front.side,local,beyond,lightning*beyond])
-            gl.uniform4fv(loc('band'),[front.start,front.end,front.power,front.phase])
-            gl.uniform3fv(loc('mistColor'),rgb(weatherTypes[front.type].haze))
-          }else gl.uniform4fv(loc('front'),[0,0,0,0])
+            gl.uniform4f(loc('front'),front.type*front.side,local,beyond,lightning*beyond)
+            gl.uniform4f(loc('band'),front.start,front.end,front.power,front.phase)
+            gl.uniform3fv(loc('mistColor'),mist)
+          }else gl.uniform4f(loc('front'),0,0,0,0)
           if (tunnel || ascent) gl.uniform3f(loc('trackForward'), -world.sin, world.cos, world.radius * world.sin)
           if(tunnel){
-            gl.uniform4fv(loc('passage'),[tunnel.start,tunnel.end,p.d-world.rear,1])
-            gl.uniform4fv(loc('beam'),[p.x*roadHalfWidth,p.steer||0,world.rear,eyes.shade])
-          }else gl.uniform4fv(loc('passage'),[0,0,0,0])
+            gl.uniform4f(loc('passage'),tunnel.start,tunnel.end,p.d-world.rear,1)
+            gl.uniform4f(loc('beam'),p.x*roadHalfWidth,p.steer||0,world.rear,eyes.shade)
+          }else gl.uniform4f(loc('passage'),0,0,0,0)
         }
-        elements(begin, i)
-        mask=next
-        begin=i
+        elements(start, limit)
+        start = limit
       }
     }
     paint({
-      drawBatch, racers, reflects, castStart,
+      drawBatch, racers, reflects, castStart, sky: world.yaw ? 0 : 6,
       count,
       total: count + (6 * tail) / (stride * 4),
       rect,
       compact,
       id: course,
-      speed: Math.min(1, speed.zoom * 8.5)*(camera.replay?.shutter??1)*camera.speedEffects,
+      speed: Math.min(1, world.zoom * 8.5)*(camera.replay?.shutter??1)*camera.speedEffects,
       lens: projection,
       light,
       plane: world.plane,
@@ -589,7 +587,7 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
   const plane=[-1,0,0]
   const count=6
   quad([-1,1,2],[1,1,2],[1,-1,2],[-1,-1,2],white,-1)
-  upload(n)
+  upload(batch.data, n)
   const neutral=[1,1,1]
   const pilot=[{skin:0,detail:0,bones:joints(studioFrame(0),{skin:0},0,{}),alpha:1}]
   const racers=pass=>drawPilots(pilot,pass,lens,light,plane,0,0,0,neutral,neutral)
@@ -606,6 +604,13 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
       gl.uniform4fv(loc('lens'),lens)
       gl.uniform3fv(loc('lightDir'),light)
       elements(0, count)
+      if ((1 << i) === family(-3)) {
+        // Warm the opaque sky pipeline as well as the orbit overlap.
+        gl.disable(gl.BLEND)
+        gl.disable(gl.DEPTH_TEST)
+        elements(0, count)
+        gl.enable(gl.DEPTH_TEST)
+      }
     }
     paint({count,total:count*2,rect,compact:false,reflects:true,id:0,speed:0,lens,light,plane,
         sunPosition:[0,0,0],weather:[0,0,0,1],exposure:[0,0],drawBatch,
@@ -801,6 +806,11 @@ function visibleTunnel(track, p, world) {
 export function surroundings(draw, world, w, p, t, ground = 1, tunnel = visibleTunnel(w.track, p, world)) {
   const { track } = w
   const { start, end } = world
+  // Flight gates and the actor pass need the very same projected axle.
+  if (world.orbit && p.route === airLane) {
+    const pilot = world.pilot = routed(world, track, p)
+    pilot.point = axle(pilot.space, pilot.actor)
+  }
   if (!draw.simple) vista(draw, world, w, p, ground)
   // The sky, traffic and distant skyline never enter either light pass.
   const castStart = draw.backdrop?.()
@@ -818,14 +828,16 @@ export function surroundings(draw, world, w, p, t, ground = 1, tunnel = visibleT
   }
   if (!draw.simple) landscape(draw, world, w, p, start, t)
   scenery(draw, world, w, p, start, t)
-  if (!draw.simple || track.circuit > track.id)
-    renderRuns(draw, world, w, p, start, t, landmarks(track, world.layout).route)
-  if (!draw.simple) festival(draw, world, w, p, t)
+  waysideTraffic(draw, world, w, p, t)
+  renderRuns(draw, world, w, p, start, t, landmarks(track, world.layout).route)
+  if (!draw.simple || track.id === 0) festival(draw, world, w, p, t)
   if (tunnel) tunnels(draw, world, w, p, start, t)
   if (!draw.simple) encounters(draw, world, w, p, t)
   drawPerils(draw, world, w, p, t)
   return castStart
 }
+
+const axle = (space, r) => space.at(r.d, r.x * roadHalfWidth, hoverHeight(r))
 
 export function drawActors(draw, world, w, p, t, camera, viewport, horizon, bank) {
   const { track } = w
@@ -834,14 +846,13 @@ export function drawActors(draw, world, w, p, t, camera, viewport, horizon, bank
   const actors = []
   const margin = world.orbit ? Math.sqrt(1 + world.sideLimit ** 2) : 0
   let focus
-  const axle = (space, r) => space.at(r.d, r.x * roadHalfWidth, hoverHeight(r))
   // A broadside view can put a leader between the driver and the eye.
   // Reuse the routed axle for sorting, culling and obstruction testing.
   const queue = (item, driver) => {
-    const { space, actor } = routed(world, track, item)
+    const { space, actor, point: projected } = (item === p && world.pilot) || routed(world, track, item)
     let point
     if (world.orbit) {
-      point = driver ? axle(space, actor) : space.at(actor.d, actor.x * roadHalfWidth)
+      point = projected ?? (driver ? axle(space, actor) : space.at(actor.d, actor.x * roadHalfWidth))
       if (item === p) focus = point
       else {
         // Expand the side planes by a world-space radius. Wide split
@@ -941,7 +952,7 @@ function roadRow({ at, layout, sea, frame, compact }, d, row = []) {
     const s = sides[i]
     const bank = row[i] ??= { rail: [] }
     const width = bank.width = layout.width(d, s)
-    bank.inner = at(d, 9 * s, layout.height(d, s, 9), bank.inner)
+    bank.inner = at(d, vergeStart * s, layout.height(d, s, vergeStart), bank.inner)
     bank.outer = at(d, width * s, layout.height(d, s, width), bank.outer)
     bank.foot = shorelinePoint(at, sea, section, d, s * (width + section.taper), bank.foot)
     bank.shore = shorelinePoint(at, sea, section, d, s * outerShore, bank.shore)
@@ -1039,7 +1050,7 @@ function roadway({ quad, corners }, world, track, z, tick, material) {
     }
     const width = front.width, next = rear.width
     quad(front.inner, front.outer, rear.outer, rear.inner, tint, verge,
-      [s * 9, z, s * width, end, s * 9, s * next])
+      [s * vergeStart, z, s * width, end, s * vergeStart, s * next])
     const left = width + taper,
       right = next + taper
     quad(
@@ -1061,6 +1072,7 @@ function roadway({ quad, corners }, world, track, z, tick, material) {
       section.floor,
       [s * left, z, s * outerShore, end, s * right]
     )
+    if (id === 1 && (track.circuit ?? id) === id) desertRails(quad, at, s, z, section.shelf, corners)
     if (night) {
       quad(
         at(z, s * width, -0.18, corners[0]),
@@ -1149,7 +1161,7 @@ function scenery(
   t
 ) {
   const { track } = w
-  const { at, frame, sideLimit, layout, sea, end, orbit } = world
+  const { at, frame, sideLimit, layout, end, orbit } = world
   const { id, length } = track
   const night = id === 2
   const canyon = id === 1 || id === 4
@@ -1214,50 +1226,6 @@ function scenery(
         -9
       )
   }
-  // Give boats open water, the train a dedicated strip of desert, and
-  // dolphins a moving arc that starts and ends below the waterline.
-  if (id < 2 && (track.circuit ?? id) === id) {
-    for (let i = 0; i < 3; i++) {
-      const z = mod(w.seed * 37 + (i * length) / 3 + t * (canyon ? 0.46 : 0.092), length)
-      const origin = orbit ? start : p.d
-      const d = origin + mod(z - origin, length)
-      if (!distance(d - p.d)||reserved(track,d,18,12)) continue
-      const side = i % 2 ? -1 : 1
-      const x = side * (canyon ? 60 : 55)
-      if (canyon) {
-        billboard(at(d, x, 3.57), 12, 12, atlas.life[3])
-        for (let j = 0; j < 7; j++)
-          billboard(
-            at(d - j * 0.82, x, 7.1 + j * 0.59 + 0.37 * Math.sin(t * 0.093 + j)),
-            1 + j * 0.31,
-            1 + j * 0.34,
-            square,
-            0xffecce,
-            0.63 - j * 0.058,
-            -4
-          )
-      } else {
-        const waterline = (z, u, height) => {
-          const pt = at(z, u)
-          pt[1] = sea + height
-          return pt
-        }
-        billboard(waterline(d, x, 4.4 + 0.12 * Math.sin(t * 0.043)), 10, 10, atlas.life[1])
-        const phase = mod(t + w.seed, 362) / 114
-        if (phase < 1)
-          billboard(
-            waterline(d + 13, side * (49 + phase * 9), -2.5 + phase * (1 - phase) * 24),
-            5,
-            5,
-            atlas.life[2],
-            white,
-            1,
-            -2,
-            (phase - 0.5) * 2.4
-          )
-      }
-    }
-  }
   for (let z = end; z >= start; z -= 3) {
     const section = mod(z, length)
     const rand = mod((z / 3) * 163 + w.seed, 73)
@@ -1268,30 +1236,30 @@ function scenery(
     if (gate) gantry(quad, at, w, z, t, f.z, world.compact, vectors)
     if (z % 33 === 0 && sector > 51 && sector < gateSpacing - 18 && Math.abs(curve(track, z)) > 0.51) {
       const dir = Math.sign(curve(track, z))
-      billboard(at(z, -10.71 * dir, 1.76), dir * 2.96, 3.13, atlas.icons.hint)
+      beacon({ quad, billboard }, at, z, -dir)
     }
     const stand = sector >= 6 && sector < standLength && z % 9 === 0
-      ? terrace(quad, atlas, at, layout, w, z, t, rand, world)
+      ? terrace(quad, vectors, at, layout, w, z, t, rand, world)
       : 0
     // Raise flags over the spectators from their outer roof supports.
     if (!gate && (stand || (z % 18 === 0 && (night || sector < 54 || sector > gateSpacing - 35))))
       for (const s of sides) {
         if (stand && stand !== s) continue
-        const k = (stand ? 16.58 : 10.02) * s
-        const rise = stand ? layout.height(z, s, Math.abs(k)) : 0
-        const floor = stand ? 4.02 + rise : -1
+        const k = (stand ? standPost.x : 10.02) * s
+        const d = stand ? z + standPost.z : z
+        const rise = layout.height(d, s, Math.abs(k))
+        const floor = rise + (stand ? 3.9 : -.27)
         const h = rise + (night ? 6.9 : stand ? 6.27 : 4.5)
-        quad(at(z, k - 0.09, floor), at(z, k + 0.09, floor), at(z, k + 0.09, h), at(z, k - 0.09, h), support)
+        spar(quad, vectors, at(d, k, floor), at(d, k, h), at(d, k + s, floor), .118, support)
         if (night) {
-          const light = (x, y) => at(z - 0.06, k - x * s, h - y)
-          quad(light(0, 0), light(2.35, 0.4), light(2.35, 0.65), light(0, 0.28), accent)
-          billboard(light(1, 0.39), 5, 2.65, square, trim || 0x45e6ff, 0.64, -9)
+          spar(quad, vectors, at(d, k, h - .12), at(d, k - 2.35 * s, h - .52), at(d, k, h), .16, accent)
+          billboard(at(d, k - s, h - .39), 5, 2.65, square, trim || 0x45e6ff, 0.64, -9)
         } else {
           const flag = (i, knot) =>
             at(
-              z - 0.03 + 0.23 * Math.sin(0.088 * t + i + z),
-              k + s * i * 0.43,
-              h - knot - 0.13 * i + 0.14 * Math.cos(t * 0.076 + i + z)
+              d + i * .06 * Math.sin(.088 * t + i + z),
+              k + s * (.04 + i * .43),
+              h - knot - .08 - .13 * i + i * .035 * Math.cos(t * .076 + i + z)
             )
           for (let i = 0; i < 4; i++)
             for (let j = 0; j < 2; j++) {
@@ -1307,100 +1275,6 @@ function scenery(
         }
       }
   }
-}
-
-function bonus({ quad, billboard, atlas }, { at }, o, t) {
-  const { type, d } = o,
-    x = o.x * roadHalfWidth
-  if (type === 'frost') {
-    // Three short strips make the ice trail match the physical trap.
-    const spot = (u, v) => at(d + v, x + u, 0.06)
-    quad(spot(-1.57, -2.29), spot(1.57, -2.29), spot(1.57, 2.29), spot(-1.57, 2.29), 0xe6ffff, 8, [
-      x - 1.6,
-      d - 2.29,
-      x + 1.6,
-      d + 2.29,
-    ])
-    for (let i = 0; i < 9; i++) {
-      const off = 1.34 * Math.sin(i * 2.39),
-        v = 1.65 * Math.cos(i * 2.39)
-      const q = at(d + v, x + off, 0.38 + 0.29 * Math.sin(t * 0.07 + i))
-      billboard(q, 0.083, 0.49, square, 0x61fbff, 0.87, -4, 0.36)
-      billboard(q, 0.43, 0.06, square, white, 0.92, -4, 0.36)
-    }
-    return
-  }
-  const icon = atlas.icons[type]
-  const ramp = type === 'ramp'
-  const y = ramp ? 1.1 : 0.07
-  if (!icon) {
-    const pt = o.route === glacier ? glacierBoard(at, d, x, y)
-      : (a, b, h = 0.04) => at(d + b, x + a, h + ((b + 2) * y) / 4)
-    const board = (r, f, b, col, h) => quad(pt(-r, f, h), pt(r, f, h), pt(r, b, h), pt(-r, b, h), col)
-    const accent = ramp ? 0xff6c30 : type === 'gold' ? 0xffcf29 : 0x31faff
-    if (ramp) {
-      const bottom = (s, b) => at(d + b, x + s * 1.73, 0)
-      for (const s of sides)
-        quad(bottom(s, -2), bottom(s, 2), pt(1.73 * s, 2), pt(1.73 * s, -2), 0x551d37)
-      quad(bottom(-1, 2), bottom(1, 2), pt(1.73, 2), pt(-1.73, 2), 0xe35322)
-    }
-    board(1.73, -2, 2, 0x292441)
-    board(1.69, -1.92, 1.96, accent, 0.047)
-    for (const s of sides) {
-      const gleam = pt(s * 1.51, mod(0.05 * t, 3.5) - 1.75, 0.13)
-      billboard(gleam, 1.5, 1.2, square, accent, 0.91, -9)
-    }
-    board(1.61, -1.86, 1.88, ramp ? 0xff592e : type === 'gold' ? 0xffb600 : 0x00bcd9, 0.068)
-    for (const side of sides)
-      for (const step of [-1.35, -0.12, 1.11]) {
-        quad(
-          pt(side * 1.32, step - 0.24, 0.097),
-          pt(0, step + 0.3, 0.097),
-          pt(0, step + 0.77, 0.097),
-          pt(side * 1.32, step + 0.21, 0.097),
-          white
-        )
-      }
-    return
-  }
-  const hover = type === 'box' || type === 'star'
-  const fx = hover || type === 'geyser'
-  const scale = type === 'gum' ? 3.05 : 2.76 * (type === 'box' ? pearlScale : 1)
-  const h = scale * (type === 'gum' ? 0.19 : 0.373) + (hover ? 0.29 + Math.sin(t * 0.07 + x) * 0.17 : 0)
-  const shadow = (a, b) => at(d + b, x + a, 0.086)
-  quad(shadow(-2, -1), shadow(2, -1), shadow(2, 1), shadow(-2, 1), 0x080724, -4, square, 0.56)
-  if (hover) {
-    const aura = type === 'box' ? 0x108bff : 0xffd423
-    const r = 1.45 + 0.09 * Math.sin(t * 0.053 + x)
-    quad(shadow(-r, -r), shadow(r, -r), shadow(r, r), shadow(-r, r), aura, -8, square, 0.65)
-    billboard(at(d, x, h), scale * 2.1, scale * 2.1, square, aura, 0.48, -9)
-  }
-  if (fx)
-    billboard(
-      at(d + 0.01, x, h),
-      scale * 1.78,
-      scale * 1.78,
-      square,
-      type === 'star' ? 0xffde33 : 0x49ffff,
-      0.63,
-      -9
-    )
-  billboard(
-    at(d, x, h),
-    scale,
-    scale,
-    icon,
-    white,
-    1,
-    -2,
-    type === 'rock' ? t * 0.042 : hover ? 0.11 * Math.sin(t * 0.03) : 0
-  )
-  if (fx)
-    for (let i = 0; i < 8; i++) {
-      const a = i * 2.39 + t * 0.035
-      const pos = at(d + Math.cos(a) * 1.1, x + Math.sin(a) * 1.34, mod(t * 0.047 + 2.3 * i, 3.1))
-      billboard(pos, 0.12, 0.12, square, white, 0.95, -4)
-    }
 }
 
 // The prize rolls on a transverse axis and squashes briefly at each bounce.

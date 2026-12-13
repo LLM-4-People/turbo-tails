@@ -143,8 +143,7 @@
   display: block;
   left: 73%;
   top: 46%;
-  width: min(36vw, 69dvh);
-  animation: pre-grid 2.27s ease-in-out infinite alternate;
+  width: min(46vw, 79dvh);
 }
 .departure .soft {
   position: absolute;
@@ -177,7 +176,7 @@
   .departure .lineup {
     left: 50%;
     top: 28%;
-    width: min(64vw, 46dvh);
+    width: min(83vw, 45dvh);
   }
   .departure .soft {
     left: 50%;

@@ -16,7 +16,8 @@
   inset: calc(100% / 9) 10% 0;
 }
 
-.persona canvas {
+.persona canvas,
+.lineup canvas {
   display:block;
   width:100%;
   height:100%;
@@ -56,18 +57,17 @@
   display: none;
   position: absolute;
   left: 50%;
-  top: 55%;
+  top: 48%;
   translate: -50% -50%;
-  width: min(64%, 48dvh);
+  width: min(64%, 56dvh);
   aspect-ratio: 1;
-  transform-origin: 50% 84%;
   filter: drop-shadow(0 0.9vmin 1vmin #00133288);
   pointer-events: none;
 }
-.lineup::before {
+.lineup:not(:has(.assembled))::before {
   content: '';
   position: absolute;
-  inset: 60% -14% -4%;
+  inset: 74% 4% -1%;
   border-radius: 50%;
   background:
     radial-gradient(ellipse, #041333d9 14%, #021c46a8 43%, transparent 60%),
@@ -79,42 +79,17 @@
     0 1.3vmin 3vmin #052649b0;
   z-index: -1;
 }
-.lineup .shell {
-  position: absolute;
-  inset: 0;
-}
-.lineup .bonnet {
-  clip-path: var(--bonnet);
-}
-.lineup .seat {
-  position: absolute;
-  width: 51%;
-  aspect-ratio: 1;
-  left: var(--seat);
-  top: var(--dash);
-  translate: -50% -100%;
-  scale: -1 1;
+.lineup canvas.assembled {
+  animation: grid-entry .25s var(--ease);
 }
 .showroom .stage {
   cursor: pointer;
 }
 .stage.warming .lineup {
   display: block;
-  animation: pre-grid 1.8s ease-in-out infinite alternate;
 }
-@keyframes pre-grid {
-  0% {
-    transform: perspective(35em) rotateY(-7deg) translateY(1%);
-  }
-  35% {
-    transform: perspective(35em) rotateY(4deg) translateY(-2%);
-  }
-  76% {
-    transform: perspective(35em) rotateY(9deg) translateY(0.6%);
-  }
-  100% {
-    transform: perspective(35em) rotateY(5deg) translateY(-1.4%);
-  }
+@keyframes grid-entry {
+  from { opacity: .58; transform: translateX(3%) }
 }
 @media (aspect-ratio < 1/1) {
   .lineup {

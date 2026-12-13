@@ -1,17 +1,17 @@
 import { finishCoast } from './replay.js'
 import { instance, instanceBy } from './instance.js'
-import { partitionPoint, sides, smooth, tau } from './math.js'
+import { mix, partitionPoint, sides, smooth, tau } from './math.js'
 import { biomeFor, circuits, fromSeed, mod, curve, clamp, rearSight, sight, hz } from './track.js'
 
 // Both renderers use metres along the racing line, including around bends.
 // The last stretch dissolves into the horizon before geometry is recycled.
 export { sight, visibleObjects } from './track.js'
-export { rearSight }
 
 // Reallocate a single stretch of track as the lens swings around the
 // kart. At a broadside angle include both banks out to the waterline.
 // Keep the unrounded extents for fading so crossing a road cell is smooth.
 export const outerShore = 86
+export const gridApproach = 58
 export function viewBounds(d, rig, rear = 12) {
   let ahead = sight, behind = Math.max(12, rear)
   if (rig?.orbit) {
@@ -47,21 +47,28 @@ export function visibleRacer(r, p, rear, tick, replay, world) {
     return { ...r, d, coastAlpha: smooth((2 - (tick - r.finish) / hz) / .74) }
 }
 
-// Both points are the tyre contact centres in camera space. Reproject
-// the local kart to its pursuer's depth. A side-by-side rival stays solid
-// until it leaves the image. Only a kart masking the local driver needs
-// to dissolve while passing between the player and their camera.
+// Reproject the local driver's silhouette onto the foreground object.
+// Measure from the cockpit, even when the vehicle leaves the pavement.
+const cockpit = 1.95
+export function obstruction(focus, x, y, z, radius) {
+  if (z <= 0 || z >= focus[2]) return 0
+  const ratio = z / focus[2]
+  const dx = x - focus[0] * ratio
+  const dy = y - (focus[1] + cockpit) * ratio
+  const separation = Math.max(Math.abs(dx), Math.abs(dy) * .68) / (radius + ratio)
+  return (1 - smooth((separation - .5) / .91)) * smooth((focus[2] - z - .46) / 2.84)
+}
+
+// Hand back to the chase view continuously when recentering the arm.
+export const orbitCoverage = (sin, blocked) => 1 - blocked * Math.min(1, 3 * Math.abs(sin))
+
+// Both points are tyre contact centres in camera space. A side-by-side
+// rival stays solid until it leaves the image.
 export function racerVisibility(focus, rival) {
   const rear = focus[2], z = rival[2]
   if (z <= nearPlane) return 0
   if (z >= rear) return 1
-  const ratio = z / rear
-  const dx = rival[0] - focus[0] * ratio
-  const dy = rival[1] + 1.95 - (focus[1] + 1.95) * ratio
-  const separation = Math.max(Math.abs(dx), Math.abs(dy) * .68) / (1 + ratio)
-  const obstruction = 1 - smooth((separation - .5) / .91)
-  const between = smooth((rear - z - .46) / 2.84)
-  return smooth((z - nearPlane) / 1.5) * (1 - .8 * obstruction * between)
+  return smooth((z - nearPlane) / 1.5) * (1 - .8 * obstruction(focus, rival[0], rival[1] + cockpit, z, 1))
 }
 
 // Sharing a row is exactly when two identical karts need their names.
@@ -110,6 +117,7 @@ export function gateAhead(track, d) {
 // A gate belongs to one three-metre road row in either renderer.
 export const gateAt = (track, d) => gateAhead(track, d - 2) < 3
 
+export const vergeStart = 9
 export const guardRail = 9.11
 export const archFloor = 7.21
 
@@ -296,7 +304,7 @@ function plan(track, seed) {
     if (id === 2) return -0.22
     const ridge =
       id === 1 ? 0.065 + 0.057 * Math.sin(a * 6 + side) : 0.042 + 0.032 * Math.sin(a * 4 + side)
-    return near + (x - 9) * ridge
+    return near + (x - vergeStart) * ridge
   }
   return { width, height, edge: edgeProfile(track.circuit ?? id), sites: sites.sort((a, b) => a.d - b.d), gates }
 }
@@ -340,4 +348,20 @@ export function shorelinePoint(at, sea, profile, d, x, out) {
   const p=at(d,x,profile.shelf,out)
   if(profile.seaLevel)p[1]=sea
   return p
+}
+
+// Follow the same two slopes as the verge mesh. Extending the first
+// incline past the edge of a narrow bank leaves roots above the shore.
+export function bankPoint({ at, vergeAt = at, layout, sea }, d, x, out) {
+  const side = Math.sign(x), radius = Math.abs(x)
+  const width = layout.width(d, side)
+  if (radius <= width) return vergeAt(d, x, layout.height(d, side, radius), out, width)
+  const { edge } = layout
+  const k = (radius - width) / edge.taper
+  if (k >= 1) return shorelinePoint(at, sea, edge, d, x, out)
+  const top = layout.height(d, side, width)
+  if (!edge.seaLevel) return at(d, x, mix(top, edge.shelf, k), out)
+  const root = at(d, x, top, out)
+  root[1] = mix(root[1], sea, k)
+  return root
 }

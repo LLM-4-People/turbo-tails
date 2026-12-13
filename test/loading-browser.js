@@ -20,7 +20,11 @@ export async function loadingBrowser({ page, go, wait }) {
     await go(p, 'race')
     const departure = p.locator('.departure')
     await departure.waitFor()
-    assert.ok(await departure.locator('.shell.pos1').count())
+    // The selected kart and its pilot must take the stage even while
+    // the circuit artwork is still waiting for the network.
+    const preview = departure.locator('.lineup > canvas.assembled[data-driver][data-lineup="1"]')
+    await preview.waitFor()
+    assert.ok(await preview.evaluate(c => c.width > 1 && c.height > 1))
     await p.keyboard.press('Escape')
     assert.equal(await p.evaluate(() => document.activeElement.dataset.go), 'race')
     await p.keyboard.press('Enter')

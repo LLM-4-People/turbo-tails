@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { projectedStrip } from '../public/environment.js'
-import { unitRing, vectorAt } from '../public/mesh.js'
-import { rgb, shaderPalette, stride, surfaceBuffer } from '../public/stream.js'
+import { faceAxis, spar, unitRing, vectorAt } from '../public/mesh.js'
+import { rgb, shaderPalette, stride, surfaceBatch, surfaceBuffer } from '../public/stream.js'
 
 test('lighting and texture palettes preserve RGB order and their selected precision', () => {
   for (let i = 0; i < 256; i++) {
@@ -47,6 +47,33 @@ test('retained meshes and overflow vertices never alias the streaming pool', () 
   assert.deepEqual(Object.keys(pool), ['0'])
 })
 
+test('closed mast facets, sleeves and end caps carry outward unit normals at every tilt', () => {
+  for (const steps of [4, 6]) for (const tip of [[0, 5, 0], [2, -.4, 0], [-.23, 7, .25]]) {
+    const edges = new Map()
+    const normals = []
+    const collect = (a, b, c, d, _, material, uv, alpha, n, m = n, p = n, q = n) => {
+      assert.equal(material, -16)
+      const axis = faceAxis(a, b, c, d, (x, y, z) => [x, y, z])
+      normals.push(axis)
+      for (const v of [n, m, p, q]) {
+        assert.ok(Math.abs(Math.hypot(...v) - 1) < 1e-12)
+        assert.ok(axis[0] * v[0] + axis[1] * v[1] + axis[2] * v[2] > 0)
+      }
+      for (const [u, v] of [[a, b], [b, c], [c, d], [d, a]]) {
+        const key = u + '/' + v
+        assert.ok(!edges.has(key))
+        edges.set(key, v + '/' + u)
+      }
+    }
+    spar(collect, [], [0, 0, 0], tip, [1, 0, 0], .12, 1, steps === 6 ? 2 : 0, steps)
+    for (const reverse of edges.values()) assert.ok(edges.has(reverse), 'open seam')
+    for (const j of [0, 1, 2]) {
+      assert.ok(normals.some(v => v[j] > .01))
+      assert.ok(normals.some(v => v[j] < -.01))
+    }
+  }
+})
+
 test('each view reuses exactly two projected edges and resamples both after a seek', () => {
   const key = Symbol('strip'), world = { shift: 4 }
   let samples = 0
@@ -74,7 +101,6 @@ test('each view reuses exactly two projected edges and resamples both after a se
 })
 
 test('short surface indices preserve all four corners across pages and split passes', () => {
-  const capacity = 32768
   const main = []
   let page = main, pattern, draws, cursor, active
   const buffers = [], allocation = [], uploads = []
@@ -130,20 +156,27 @@ test('short surface indices preserve all four corners across pages and split pas
       draws++
     },
   }
-  const data = new Int32Array(capacity * 4 * stride)
-  const { upload, elements: emit } = surfaceBuffer(gl, data)
+  const { upload, elements: emit } = surfaceBuffer(gl)
   assert.ok(pattern instanceof Uint16Array && !pattern.includes(65535))
-  assert.ok(pattern.byteLength <= capacity * 6)
   const faces = pattern.length / 6
   const first = faces * 4 * stride
-  upload(0)
-  upload(first)
-  assert.deepEqual(allocation, [first * data.BYTES_PER_ELEMENT])
+  const initial = surfaceBatch()
+  assert.equal(initial.data.length, 2 * first)
+  upload(initial.data, 0)
+  upload(initial.data, first)
+  const bytes = first * initial.data.BYTES_PER_ELEMENT
+  assert.deepEqual(allocation, [bytes])
   active = null
-  upload(first + 4 * stride)
-  upload(data.length)
-  assert.deepEqual(allocation, [first * data.BYTES_PER_ELEMENT, data.byteLength])
-  assert.deepEqual(uploads, [first, first + 4 * stride, data.length])
+  upload(initial.data, first + 4 * stride)
+  upload(initial.data, initial.data.length)
+  assert.deepEqual(allocation, [bytes, bytes * 2])
+  const { data } = surfaceBatch(initial, first)
+  const capacity = data.length / (4 * stride)
+  assert.equal(capacity, faces * 3)
+  upload(data, data.length)
+  upload(data, first)
+  assert.deepEqual(allocation, [bytes, bytes * 2, bytes * 3])
+  assert.deepEqual(uploads, [first, first + 4 * stride, initial.data.length, data.length, first])
   for (const [first, end, calls] of [
     [0, faces, 1], [0, capacity, 3], [faces - 1, faces + 1, 2],
     [faces + 43, 2 * faces, 1], [capacity - 1, capacity, 1], [1, 10, 1],
@@ -160,8 +193,8 @@ test('short surface indices preserve all four corners across pages and split pas
     [/vertex array unavailable/, { createVertexArray: () => null }],
   ]) {
     buffers.length = 0
-    const second = surfaceBuffer({ ...gl, ...failure }, data)
-    assert.throws(() => second.upload(data.length), message)
+    const second = surfaceBuffer({ ...gl, ...failure })
+    assert.throws(() => second.upload(data, data.length), message)
   }
-  assert.throws(() => surfaceBuffer({ ...gl, createBuffer: () => null }, data), /buffers unavailable/)
+  assert.throws(() => surfaceBuffer({ ...gl, createBuffer: () => null }), /buffers unavailable/)
 })

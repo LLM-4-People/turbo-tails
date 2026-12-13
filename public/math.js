@@ -1,6 +1,8 @@
 export const mod = (x, n) => ((x % n) + n) % n
 export const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
 export const mix = (a, b, t) => a + (b - a) * t
+export const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
+export const cross = (a, b) => [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]]
 export const sides = Object.freeze([-1, 1])
 export const tau = 2 * Math.PI
 export const fromSeed = (seed) => () => {

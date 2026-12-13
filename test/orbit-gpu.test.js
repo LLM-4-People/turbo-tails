@@ -5,6 +5,7 @@ import { flash, weatherScene, weatherLayers, stormBackdrop } from '../public/atm
 import { reactions } from '../public/festival.js'
 import { glacierBackdrop } from '../public/blizzard.js'
 import { family, materials, panoramaOverlap } from '../public/shaders.js'
+import { passes } from '../public/lighting.js'
 import { diveBackdrop, diveFog } from '../public/submerge.js'
 import { tunnelMaterial } from '../public/tunnels.js'
 import { forkSurvey } from '../public/divide.js'
@@ -14,7 +15,8 @@ import { createGame } from '../public/game.js'
 import { vertexStride, jointOf, meshIndices } from '../public/sculpt.js'
 import { createStudio } from '../public/studio.js'
 import { players } from '../public/driver3d.js'
-import { createRenderer, panoramaPanels, sceneCoverage, skyFrame, sunView } from '../public/gpu.js'
+import { renderTarget } from './render-target.js'
+import { panoramaPanels, sceneCoverage, skyFrame, sunView } from '../public/gpu.js'
 import { visibility } from '../public/environment.js'
 import { bodyFrame, seatFrame, transform } from '../public/joints.js'
 import { cars, sight } from '../public/track.js'
@@ -25,7 +27,7 @@ import { frontAt, rain } from '../public/weather.js'
 
 const same = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, a + ' vs ' + b)
 
-test('panorama, weather and underwater effects compile only in the programs that draw them', () => {
+test('panorama, weather, underwater effects and the grid atlas compile only where drawn', () => {
   const using = helper => materials.reduce(
     (mask, [, fragment], i) => fragment.includes(helper) ? mask | (1 << i) : mask, 0)
   const sky = family(-3)
@@ -37,8 +39,28 @@ test('panorama, weather and underwater effects compile only in the programs that
   assert.equal(using(weatherLayers), family(-21))
   assert.equal(using(outcropMaterial), family(-47))
   assert.equal(using(tunnelMaterial), family(-26))
+  assert.equal(using('uniform sampler2D grid2;'), family(-7))
+  assert.equal(using('texture(grid2,'), family(-7))
+  // Reflected sprites and their shadows use the same second grid page.
+  assert.ok(passes[0][1].includes('texture(grid2,'))
   assert.ok(family(-26) & family(-27) & family(-34))
   assert.equal(sky & (family(-47) | family(-26) | family(0)), 0)
+})
+
+test('the asphalt fast path keeps the full filtered width of stripes and curb shading', () => {
+  const [, ground] = materials[Math.log2(family(0))]
+  const paint = ground.slice(ground.indexOf('float line=paintBand('), ground.indexOf('if(!hasPatch)return c;'))
+  assert.match(paint, /if\(line!=0\.\)\{[^}]*line\*dash/)
+  // Screen derivatives and mip selection must stay outside divergent branches.
+  assert.doesNotMatch(paint, /\b(fwidth|dFdx|dFdy|tile|texture\w*)\(/)
+  const [, gate] = paint.match(/if\(x\+spread>=([\d.]+)\)/)
+  const [, curb] = paint.match(/smoothstep\(([\d.]+),8\.,x\)/)
+  const [, chalk, grain] = paint.match(/smoothstep\(([\d.]+)-spread,[^,]+,x\+grit\*([\d.]+)\)/)
+  const shade = ground.slice(ground.indexOf('vec3 edgeShade('), ground.indexOf('float distantPaint('))
+  const [, penumbra] = shade.match(/smoothstep\(([\d.]+),8\.,x\)/)
+  // With normalized grain, even the largest fleck moves the chalk by
+  // less than its coefficient. Both other fades depend only on x.
+  assert.ok(+gate <= Math.min(+curb, +chalk - grain, +penumbra))
 })
 
 test('a tunnel ahead of a merge never lights the end of the longer deck', () => {
@@ -237,20 +259,12 @@ test('the grid warms one mesh per frame and keeps the pilot and chassis equally 
 })
 
 test('the driver and shell share coverage in every pass at the sight limit and during recovery', async () => {
-  const session = new AbortController()
   const passes = [[], [], []]
   let pass, opacity, part, reflection, clipping = false
   const clipped = []
-  const noop = () => {}, handle = () => ({})
   // Record the uniforms consumed by each actor draw, including the shadow
   // and reflected passes. Surface draws have no joint palette.
-  const gl = new Proxy({
-    MAX_TEXTURE_SIZE: 1, MAX_VIEWPORT_DIMS: 2, FRAMEBUFFER_COMPLETE: 3,
-    getParameter: key => key === 1 ? 4096 : [4096, 4096],
-    getProgramParameter: () => true, getUniformLocation: (_, key) => key,
-    checkFramebufferStatus: () => 3, fenceSync: handle,
-    get drawingBufferWidth() { return this.canvas.width },
-    get drawingBufferHeight() { return this.canvas.height },
+  const { gpu, gl, canvas, dispose } = await renderTarget({
     uniform1i(key, value) {
       if (key === 'pass') pass = value
       if (key === 'falling') clipping = value
@@ -265,29 +279,7 @@ test('the driver and shell share coverage in every pass at the sight limit and d
       if (part) passes[pass].push([part, opacity])
       part = undefined
     },
-  }, { get: (target, key) => target[key] ?? (key.startsWith('create') ? handle : noop) })
-  const ctx = new Proxy({ getImageData: handle }, { get: (target, key) => target[key] ?? noop })
-  const window = { performance, requestAnimationFrame: cb => queueMicrotask(cb) }
-  const document = {
-    defaultView: window,
-    createElement: () => ({
-      setAttribute: noop, addEventListener: noop, remove: noop,
-      getContext(type) {
-        if (type === '2d') return ctx
-        gl.canvas = this
-        return gl
-      },
-    }),
-  }
-  const canvas = { ownerDocument: document, width: 640, height: 360, before: noop }
-  const image = { width: 960 }
-  const art = {
-    document, vehicle: createVehicle(), material: () => 0, pickup: noop, hint: noop, flag: noop,
-    traffic: noop, garden: image, life: image, props: image, places: image,
-  }
-  const studio = createStudio({ window, signal: session.signal })
-  const gpu = await createRenderer(canvas, art, Promise.resolve(), noop, studio, session.signal)
-  await gpu.install(0)
+  })
   const w = createGame(1234, { circuit: 0 }, [{}, {}])
   w.players.length = 2
   const [driver, rival] = w.players
@@ -338,8 +330,7 @@ test('the driver and shell share coverage in every pass at the sight limit and d
     assert.equal(clipping, false)
     same(glow, rescue > reformTick ? 0 : full * alpha)
   }
-  gpu.dispose()
-  session.abort()
+  dispose()
 })
 
 test('lightning and shock flashes can be suppressed independently of rain and rings at tick zero', () => {

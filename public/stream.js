@@ -36,8 +36,9 @@ export function bindSurface(gl, first = 0) {
 
 // WebGL2 reserves 0xffff for primitive restart. Reuse one short index
 // pattern by moving all attribute origins together on larger views.
-export function surfaceBuffer(gl, data) {
-  const faces = 16383
+const faces = 16383
+const words = faces * 4 * stride
+export function surfaceBuffer(gl) {
   const indices = new Uint16Array(faces * 6)
   for (let i=0, v=0; i<indices.length; i+=6, v+=4) {
     indices[i]=indices[i+3]=v
@@ -49,11 +50,9 @@ export function surfaceBuffer(gl, data) {
   const buffer = gl.createBuffer()
   if (!vertices || !buffer) throw Error('Surface buffers unavailable')
   const pages = []
-  const words = faces * 4 * stride
-  // One page holds a typical race. Keep the full CPU capacity for the
-  // two-ended stream and grow the GPU allocation once for crowded grids.
+  // Allocate a page only when the upload actually crosses into it.
   function reserve(limit) {
-    gl.bufferData(gl.ARRAY_BUFFER, limit * data.BYTES_PER_ELEMENT, gl.DYNAMIC_DRAW)
+    gl.bufferData(gl.ARRAY_BUFFER, limit * Int32Array.BYTES_PER_ELEMENT, gl.DYNAMIC_DRAW)
     // On growth a failed allocation may leave the smaller buffer bound.
     // The initial allocation is already checked with the render targets.
     if (pages.length && gl.getError()) throw Error('Surface buffer could not grow')
@@ -70,10 +69,10 @@ export function surfaceBuffer(gl, data) {
   gl.bindBuffer(gl.ARRAY_BUFFER, vertices)
   reserve(words)
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW)
-  function upload(count) {
+  function upload(data, count) {
     if (!count) return
     gl.bindBuffer(gl.ARRAY_BUFFER, vertices)
-    if (count > words && pages.length === 1) reserve(data.length)
+    if (count > pages.length * words) reserve(Math.ceil(count / words) * words)
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, count)
   }
   const draw = (start, count) => gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, start * 2)
@@ -108,6 +107,19 @@ export function surfaceStream(vertices) {
     value[i + 9] = normal[2]
   }
   return { data, point }
+}
+
+// Opaque faces grow from the front, blended faces from the back. When
+// they meet, insert an index page between the runs without reordering
+// either one. Keep raw words intact, including packed material bytes.
+export function surfaceBatch(previous, split) {
+  const next = surfaceStream(((previous?.data.length ?? words) + words) / stride)
+  if (previous) {
+    const { data } = previous
+    next.data.set(data.subarray(0, split))
+    next.data.set(data.subarray(split), split + next.data.length - data.length)
+  }
+  return next
 }
 
 // A driver can fold division by 255 into a rounded reciprocal. Expand the

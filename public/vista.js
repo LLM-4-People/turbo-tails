@@ -64,30 +64,25 @@ function plan(layout,{track:{id,circuit=id,length},seed}){
         const shift=city?0:(random()-.5)*depth*.61
         const n=city||j?8:12
         const phase=random()
-        const rim=Array.from({length:n},(_,k)=>{
-          const a=tau*((k+(city?.5:random()*.52))/n+phase)
-          return {x:Math.cos(a),z:Math.sin(a),r:city?1:.70+random()*.45,rise:city?1:.77+random()*.37}
-        })
-        const vertices=[],faces=[]
-        let last
-        for(const [v,r] of profile){
-          const row=rim.map(({x,z,r:spread,rise})=>{
-            const vertex={
+        // Keep one light axis and relief scale per column. Natural walls
+        // follow the actual azimuth, city windows keep their fixed phase.
+        const vertices=Array(profile.length*n),rim=[]
+        for(let k=0;k<n;k++){
+          const u=(k+(city?.5:random()*.52))/n+phase
+          const x=Math.cos(tau*u),z=Math.sin(tau*u)
+          const spread=city?1:.70+random()*.45,rise=city?1:.77+random()*.37
+          rim.push({u:city?phase+k/n:u,axis:[side*x,1/h,z]})
+          let index=k
+          for(const [v,r] of profile){
+            vertices[index]={
               x:side*(center+width*x*r*spread),
               dz:Math.round(depth*z*r*spread+shift*v),
-              y:h*v*(1+(rise-1)*r),
-              normal:[side*x,v,z], index:vertices.length
+              y:h*v*(1+(rise-1)*r),v
             }
-            vertices.push(vertex)
-            return vertex
-          })
-          if(last)for(let k=0;k<n;k++){
-            const l=(k+1)%n
-            faces.push({a:last[k],b:last[l],c:row[l],e:row[k],uv:[phase+k/n,last[k].normal[1],phase+(k+1)/n,v]})
+            index+=n
           }
-          last=row
         }
-        list.push({side,d,depth:depth*1.15,color,vertices,faces})
+        list.push({side,d,depth:depth*1.15,color,vertices,rim})
       }
     }
   }
@@ -118,28 +113,35 @@ export function vista({quad,vectors=[]},world,w,p,alpha=1){
   if(world.orbit)visible.sort((a,b)=>a.range-b.range)
   // A draw consumes each site immediately. Reuse the renderer's vectors
   // for the next one without storing any view coordinates on the track.
-  const clip=[]
+  const clip=[],uv=[0,0,0,0]
   for(let i=visible.length-1;i>=0;i--){
     const {site,z,fade}=visible[i]
-    const {side,vertices,faces,color}=site
+    const {side,vertices,rim,color}=site
     const ground=floor(world.frame(z),side)
-    for(const vertex of vertices){
-      const {x,y,dz,normal,index}=vertex
+    uv[1]=uv[3]=ground
+    for(let index=0;index<vertices.length;index++){
+      const {x,y,dz,v}=vertices[index]
       const point=vectorAt(vectors,index)
       const q=world.frame(z+dz)
       // Rotate around the shoulder on tight inside turns. At the summit
       // the hill can be wider than the turn radius.
       const offset=side*52+x*.1
-      const v=normal[1]
       world.offset(q,x,offset,point)
       point[1]=floor(q,side)*(1-v)+ground*v+y-(v?0:2.5)
       const limit=world.sideLimit*Math.max(0,point[2])+.1*Math.abs(point[1])+1
       clip[index]=point[0]>limit?1:point[0]<-limit?2:0
     }
-    for(const {a,b,c,e,uv} of faces){
-      if(clip[a.index]&clip[b.index]&clip[c.index]&clip[e.index])continue
-      quad(vectors[a.index],vectors[b.index],vectors[c.index],vectors[e.index],
-        color,-47,uv,fade,a.normal,b.normal,c.normal,e.normal)
+    // Walk the ring strips directly. Only the closing edge wraps.
+    const n=rim.length
+    for(let row=0;row+n<vertices.length;row+=n)for(let k=0;k<n;k++){
+      const l=k+1===n?0:k+1
+      const a=row+k,b=row+l
+      if(clip[a]&clip[b]&clip[b+n]&clip[a+n])continue
+      const left=rim[k],right=rim[l]
+      uv[0]=left.u
+      uv[2]=right.u+(l?0:1)
+      quad(vectors[a],vectors[b],vectors[b+n],vectors[a+n],
+        color,-47,uv,fade,left.axis,right.axis,right.axis,left.axis)
     }
   }
 }
@@ -169,6 +171,13 @@ vec3 evening(vec3 land,vec2 p){
   float row=course==6?4.:course==7?2.:course==9?3.:0.;
   vec2 sky=vec2(mirror(1.+drift.x),clamp(v*(course==7?.63:1.24)+.02*n.r,.016,.96));
   vec3 cloud=texture(tempest,vec2(sky.x,(row+sky.y)/6.)).rgb;
+  float period=11.*u;
+  if(course==9){
+    float fold=v-.28-.17*sin(period+clock*.0043)-n.g*.19;
+    float rays=texture(weatherField,vec2(u*9.+clock*.00026,v*.17)).g;
+    vec3 veil=trimLight*exp(-8.*abs(fold))*rays;
+    return mix(cloud,land,smoothstep(.27,.56,v+.18*n.g))+veil;
+  }
   if(course==6){
     float sunbeam=length((p-vec2(.367,.346))*vec2(3.8,1.));
     vec3 pink=cloud*vec3(.93,.68,.62)+vec3(.36,.095,.085);
@@ -177,18 +186,12 @@ vec3 evening(vec3 land,vec2 p){
   }
   if(course==7){
     float dune=v+.075*sin(19.*u+.34)+.029*sin(33.*u)+.024*n.r;
-    float crest=v+.078*sin(11.*u)+.039*sin(22.*u)+.04*n.g;
+    float crest=v+.078*sin(period)+.039*sin(22.*u)+.04*n.g;
     float slope=.51+.47*cos(19.*u+.34);
     vec3 ridge=mix(vec3(.64,.27,.087),sun*.95,slope);
     vec3 sand=mix(ridge,land,smoothstep(.61,.84,dune)*.53);
     vec3 farBank=mix(cloud*vec3(.79,1.03,1.07),haze*.93,smoothstep(.48,.50,crest));
     return mix(farBank,sand,smoothstep(.564,.573,dune));
-  }
-  if(course==9){
-    float fold=v-.28-.17*sin(11.*u+clock*.0043)-n.g*.19;
-    float rays=texture(weatherField,vec2(u*9.+clock*.00026,v*.17)).g;
-    vec3 veil=trimLight*exp(-8.*abs(fold))*rays;
-    return mix(cloud,land,smoothstep(.27,.56,v+.18*n.g))+veil;
   }
   float plume=abs(u-.784);
   float ridge=v+.29*n.r+.32*exp(-12.*plume);
@@ -217,37 +220,42 @@ export const outcropMaterial = `
 // Project local fragments of the same painted rock, water and glass
 // onto the relief. Keep the light direction independent of the texture.
 vec3 outcrop(vec3 base){
-  vec2 grain=texture(weatherField,uv).rg-.5;
-  float key=.81+.37*dot(normal.xz,lightDir.xz)+.24*normal.y;
+  // A single datum per site keeps courses of stone and glass level
+  // even where neighbouring vertices rise by different amounts.
+  vec2 st=vec2(uv.x,(view.y-uv.y)*normal.y);
+  vec2 grain=texture(weatherField,st).rg-.5;
+  float key=.81+.37*dot(normal.xz,lightDir.xz)+.24*st.y;
   if(course==7)return base*key*(.86+.12*grain.y);
-  vec4 zone=circuit==0 ? vec4(.221,.149,.209,.238):
-            circuit==1 ? vec4(.007,.196,.208,.476):
+  // Pick clean rock, ice and bark from the painted skyline. Narrow
+  // patches wrap more often to preserve the scale of the brushwork.
+  vec4 zone=circuit==0 ? vec4(.011,.514,.058,.255):
+            circuit==1 ? vec4(.061,.414,.058,.178):
             circuit==2 ? vec4(.321,.071,.039,.235):
-            circuit==3 ? vec4(.765,.149,.132,.324):
+            circuit==3 ? vec4(.765,.121,.118,.234):
             circuit==4 ? vec4(.713,.441,.163,.159):
-                         vec4(.239,.278,.218,.418);
-  vec2 sampleAt=vec2(mirror(uv.x*2.),1.-uv.y);
-  if(circuit!=2)sampleAt+=grain*.18;
+                         vec4(.16,.184,.106,.435);
+  vec2 sampleAt=vec2(mirror(st.x*(circuit==0||circuit==5?4.:2.)),1.-st.y);
+  if(circuit!=2)sampleAt+=grain*(circuit==1?.097:circuit==4?.18:.056);
   vec3 art=skyline(zone.xy+sampleAt*zone.zw);
-  vec3 rock=mix(art,base,.19)*key;
+  vec3 rock=mix(art,base,circuit==1?.27+.5*smoothstep(.82,1.,st.y):.19)*key;
   if(course==9){
-    float plane=abs(fract(uv.x*8.)-.5);
-    return mix(rock,base,.48)*key+trimLight*(.3*smoothstep(.4,.5,plane)+.57*pow(normal.y,4.));
+    float plane=abs(fract(st.x*8.)-.5);
+    return mix(rock,base,.48)*key+trimLight*(.3*smoothstep(.4,.5,plane)+.57*pow(max(0.,st.y),4.));
   }
   if(circuit==2){
-    vec2 panel=abs(fract(uv*vec2(48.,30.))-.5);
+    vec2 panel=abs(fract(st*vec2(48.,30.))-.5);
     float window=1.-smoothstep(.19,.45,max(panel.x,panel.y));
-    float crown=smoothstep(.941,.962,normal.y)*(1.-smoothstep(.971,.992,normal.y));
+    float crown=smoothstep(.941,.962,st.y)*(1.-smoothstep(.971,.992,st.y));
     rock+=mix(sun,vec3(1.,.39,.73),smoothstep(.1,.27,grain.x))*(window*.27+crown*.91);
-    if(course==8)rock+=trimLight*window*step(.45,fract(uv.y*7.+.14*grain.r));
+    if(course==8)rock+=trimLight*window*step(.45,fract(st.y*7.+.14*grain.r));
   }else{
-    float grit=texture(weatherField,uv*vec2(5.,2.7)+grain*.34).r-.5;
+    float grit=texture(weatherField,st*vec2(5.,2.7)+grain*.34).r-.5;
     rock*=1.+.66*grit+.36*grain.y;
-    if(circuit==1)rock+=vec3(.055,.071,.046)*sin(77.*(normal.y+.054*grain.y+.02*grit));
-    if(circuit==3)rock+=vec3(.67,.51,.6)*smoothstep(.61,.95,normal.y+grit*.42);
+    if(circuit==1)rock+=vec3(.032,.038,.022)*sin(77.*(st.y+.084*grain.y+.026*grit));
+    if(circuit==3)rock+=vec3(.67,.51,.6)*smoothstep(.61,.95,st.y+grit*.42);
     if(circuit==4)rock+=art*art*.55*(.86+.14*sin(clock*.037+grain.y*8.));
   }
-  return mix(rock,haze,.067+.18*(1.-smoothstep(.0,.31,normal.y)));
+  return mix(rock,haze,.067+.18*(1.-smoothstep(.0,.31,st.y)));
 }
 // @endglsl
 `

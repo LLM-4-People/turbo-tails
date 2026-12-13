@@ -9,7 +9,7 @@ import { underwater, diveBackdrop, diveFog, submergeMaterial, surfMaterial } fro
 import { weatherShader, weatherLayers, stormBackdrop, roadWeather, airWeather } from './atmosphere.js'
 import { expansionMaterial } from './expansion.js'
 import { monumentMaterial } from './monuments.js'
-import { lighting, artSampling } from './lighting.js'
+import { lighting, artSampling, clipDepth } from './lighting.js'
 // Positive Z points away from the lens. The sky and road share the same lens.
 export const vertex = `#version 300 es
 // @glsl
@@ -26,7 +26,7 @@ void main(){
   normal=axis;
   float z=point.z;
   vec2 screen=vec2(point.x-lens.w*point.y, point.y+lens.w*point.x);
-  gl_Position=vec4(screen*lens.xy+vec2(0.,lens.z*z),z*1.001-.55,z);
+  gl_Position=vec4(screen*lens.xy+vec2(0.,lens.z*z),${clipDepth('z')},z);
 // @endglsl
 }`
 
@@ -53,7 +53,7 @@ for (const [mask, ...codes] of [
   [ground, 11, 20, 48, 49, 50],
   [objects, 5, 6, 7, 14, 28],
   [sky, 3],
-  [scenery, 13, 26, 27, 47],
+  [scenery, 26, 27, 47],
   [voyage, 61, 63, 64, 65],
 ])for (const code of codes)masks[code] = mask
 
@@ -66,6 +66,9 @@ function program(type) {
   // A ground draw mixes pavement, architecture and sprites. Its flat
   // material selects exactly one of these blocks per primitive.
   const match = type === ground ? 'else if' : 'if'
+  // Only the object program uses the second atlas for the grid.
+  const grid = !!(type & family(-7))
+  const curbStart = 6.9
   const header = `#version 300 es
 // @glsl
 precision highp float;
@@ -75,7 +78,7 @@ in vec3 normal;
 in vec3 view;
 flat in int material;
 out vec4 pixel;
-${type === sky ? '' : artSampling}
+${type === sky ? '' : artSampling(grid)}
 uniform sampler2D vistas;
 uniform sampler2D skies;
 uniform sampler2D surfaces;
@@ -343,13 +346,20 @@ vec3 floorColor(int materialID,vec3 sky,bool hasPatch,vec3 tint){
   float crossing=dx*.54,span=dy*.41;
   float spread=crossing*fade;
   float line=paintBand(x-${laneMark}+grit*.042,.059-spread,.078+crossing);
-  float mark=abs(mod(d+${(dashSpacing - dashLength) / 2},${dashSpacing}.)-${dashSpacing / 2});
-  float dash=1.-smoothstep(${dashLength / 2 - .08}-span*fade,${dashLength / 2}.+span,mark);
-  dash=mix(dash,${dashLength}./${dashSpacing}.,fade*smoothstep(${dashLength}.,${dashSpacing}.,dy));
-  c=mix(c,chalk,line*dash*saturate(.58+1.61*stone-.17*rubber));
-  c*=1.-.21*smoothstep(6.9,8.,x);
-  c=mix(c,chalk,smoothstep(7.76-spread,7.81+spread,x+grit*.091)*saturate(.94+stone));
-  c=tint*edgeShade(c,x);
+  // Solve the longitudinal pattern only inside the filtered paint band.
+  if(line!=0.){
+    float mark=abs(mod(d+${(dashSpacing - dashLength) / 2},${dashSpacing}.)-${dashSpacing / 2});
+    float dash=1.-smoothstep(${dashLength / 2 - .08}-span*fade,${dashLength / 2}.+span,mark);
+    dash=mix(dash,${dashLength}./${dashSpacing}.,fade*smoothstep(${dashLength}.,${dashSpacing}.,dy));
+    c=mix(c,chalk,line*dash*saturate(.58+1.61*stone-.17*rubber));
+  }
+  // Include the pixel footprint before skipping all three edge treatments.
+  if(x+spread>=${curbStart}){
+    c*=1.-.21*smoothstep(${curbStart},8.,x);
+    c=mix(c,chalk,smoothstep(7.76-spread,7.81+spread,x+grit*.091)*saturate(.94+stone));
+    c=edgeShade(c,x);
+  }
+  c*=tint;
   if(!hasPatch)return c;
   // The contact edge comes directly from the moving physics patch.
   // Let the road grain break it into a wet fringe, a shallow transparent
@@ -439,12 +449,6 @@ ${type & layers ? `  if (m==-60 || m==-62) {pixel=cloudSurface(c,m);return;}
     return;
   }` : ''}
 ${type === scenery ? `  if (m==-27 || m==-26) { c.rgb=tunnelSurface(m,c.rgb); pixel=c; return; }
-  if(m==-13) {
-    c*=sprite(m,uv);
-    if(c.a<.035) discard;
-    pixel=c;
-    return;
-  }
   if(m==-47)c.rgb=outcrop(c.rgb);` : ''}
 ${type & ground ? `  if(m==12){c=snowRun(c);
   }else if(m>=0){
@@ -534,21 +538,21 @@ ${type & architecture ? `  ${match}(m<=-41&&m>=-46){c.rgb=formation(m,c.rgb);
 ${type & layers ? `  if(m==-19){
     c.a*=exp(-6.*sq(uv.x-.5))*(1.-smoothstep(.04,1.,uv.y));
   }` : ''}
-${type & solid ? `  ${match}(${type & surface ? 'm==-2 || m==-7 || ' : ''}m==-10){
+${type & solid ? `  ${match}(m==-10${type & surface?' || m==-2':''}${grid?' || m==-7':''}){
     c*=sprite(${type & surface?'m':'-10'},uv);
     if(c.a<.035) discard;
     if(m==-10){
-      // Local coordinates on a scenery quad. Shade the base, soften the
-      // silhouette and bring the highlights into the ambient palette.
-      bool sprig=uv.x<1. && fwidth(uv.x)<.102*fwidth(normal.x);
-      c.a*=smoothstep(sprig?.147:.006,sprig?.26:.085,normal.y)*smoothstep(.003,sprig?.14:.069,min(normal.x,1.-normal.x));
-      c.a*=smoothstep(.0,.021,1.-normal.y);
-      c.rgb*=mix(vec3(.52,.51,.67),vec3(1.),smoothstep(.03,.25,normal.y));
-      c.rgb=mix(c.rgb,haze,.028+.055*smoothstep(.4,1.,normal.y));
+      // The art supplies surface detail. Actual normals distinguish
+      // foliage overhangs, steep rock, side walls and sunlit roofs.
+      vec3 n=normalize(normal);
+      float key=saturate(dot(n,lightDir));
+      float sky=.5+.5*n.y;
+      c.rgb*=vec3(.746,.76,.81)+.12*sky+sun*(.29*key+.04);
+      c.rgb=mix(c.rgb,haze,.035);
       c.rgb*=circuit==1?vec3(1.09,.91,.79):circuit==2?vec3(.83,.84,1.):vec3(.99,1.,1.02);
     }
-${type & surface ? `    if(m==-7||m==-2){
-      vec3 n=m==-2?vec3(0.,.7,.7):normalize(normal);
+${type & surface ? `    else{
+      vec3 n=${grid?'m==-7?normalize(normal):':''}vec3(0.,.7,.7);
       float spec=pow(saturate(dot(reflect(normalize(view),n),lightDir)),18.);
       float side=max(0.,dot(n,lightDir));
       c.rgb=c.rgb*(vec3(.93,.933,.98)+sun*.17*side)+sun*spec*.22;

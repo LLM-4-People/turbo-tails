@@ -109,6 +109,56 @@ test('each glacier view has a clear span, bounded mesh and falling snow even at 
   assert.equal(palettes.size, circuits.length)
 })
 
+test('ski markers grip both projected banks and wave only beyond the stitched edge', () => {
+  const { w, world, f } = fixture(0)
+  const pennant = [.125, .32, .375, .77]
+  for (const compact of [true, false]) for (const z of [f.start + 6, f.start + 42, f.end - 6]) {
+    for (const yaw of [0, Math.PI / 2, Math.PI]) {
+      const s = Math.sin(yaw), c = Math.cos(yaw)
+      const view = { ...world, compact, orbit: true, sin: s, eye: 2, radius: 10, ahead: 150, behind: 150,
+        at: (d, x, y) => [c * x - s * (d - z), y - .08 * x, 8 + s * x + c * (d - z)] }
+      const shot = (t, vectors) => {
+        const banks = [], cloth = [], tips = [], feet = []
+        glacierSection({
+          vectors, atlas: { pennant },
+          quad(a, b, c, d, color, m, uv, alpha, n) {
+            if (m === -49 && uv[0] === 9.7 && uv[2] === 12) banks.push([a, b])
+            if (m === -16 && color === 0x21345c && n[1] === -1) feet.push([...a])
+            if (m === -2) cloth.push([a, b, c, d, uv])
+          },
+          billboard(p, width, height, uv, color) {
+            if (color === 0xff8bca) tips.push(p)
+          },
+        }, view, w, { d: z }, z, f, t)
+        assert.equal(tips.length, 2)
+        for (let i = 0; i < 2; i++) {
+          const [a, b] = banks[i], [x, y, depth] = tips[i]
+          const u = Math.hypot(x - a[0], depth - a[2]) / Math.hypot(b[0] - a[0], b[2] - a[2])
+          assert.ok(u > 0 && u < 1)
+          const ground = a[1] + u * (b[1] - a[1])
+          assert.ok(feet.some(p => p[1] < ground && Math.hypot(p[0] - x, p[2] - depth) < .15))
+          assert.ok(y > ground + 3)
+          const panels = cloth.slice(i * cloth.length / 2, (i + 1) * cloth.length / 2)
+          const [knot] = panels[0]
+          assert.ok(Math.hypot(knot[0] - x, knot[2] - depth) < .09)
+          assert.equal(panels[0][4][0], pennant[0])
+          assert.equal(panels.at(-1)[4][2], pennant[2])
+          for (let j = 1; j < panels.length; j++) {
+            const prev = panels[j - 1], next = panels[j]
+            assert.deepEqual([prev[1], prev[2], prev[4][2]], [next[0], next[3], next[4][0]])
+          }
+        }
+        return { tips, cloth }
+      }
+      const still = shot(0), wind = shot(37, [])
+      assert.deepEqual(shot(0, []), still)
+      assert.deepEqual(wind.tips, still.tips)
+      assert.deepEqual(wind.cloth[0][0], still.cloth[0][0])
+      assert.notDeepEqual(wind.cloth[0][1], still.cloth[0][1])
+    }
+  }
+})
+
 test('paint clears the sloping jump deck and the flat pad stays below the runners', () => {
   const { f } = fixture(0)
   const d = f.start + 92
