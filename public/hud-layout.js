@@ -49,7 +49,9 @@ export function hudLayout(width, cssHeight, right, controls, settings, lesson = 
   const narrow = W < 1000 || edge - W / 2 < 415
   const showMap = !lesson && (settings.minimap ?? visualDefaults.minimap)
   const overhead = showMap && H > W * 1.26
-  const nameEnd = narrow || overhead ? edge - 182 : (W - eventWidth) / 2 - 10
+  // A wide route badge reaches 18 + 220 × 1.05 units left of center.
+  // Leave six more for the name outline and tall accents.
+  const nameEnd = narrow || overhead ? edge - 182 : W / 2 - 255
   let mapWidth = 0
   if (showMap) {
     // Reserve the whole item stack even with an empty inventory. The

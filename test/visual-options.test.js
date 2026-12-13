@@ -130,6 +130,7 @@ test('split names clear the event description and clock across the wide layout b
       if (q.narrow || q.overhead) assert.equal(q.nameEnd, q.edge - 182)
       else {
         assert.ok(q.nameEnd + 10 <= (q.W - eventWidth) / 2)
+        assert.ok(q.nameEnd + 6 <= q.W / 2 - 18 - 220 * 1.05)
         assert.ok((q.W + eventWidth) / 2 + 10 < q.edge - 170)
       }
     }
