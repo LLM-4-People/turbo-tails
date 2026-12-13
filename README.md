@@ -63,10 +63,10 @@ Extract both files into the same folder. Open a terminal there and run `node ser
 **Docker** · [GitHub Container Registry](https://github.com/LLM-4-People/turbo-tails/pkgs/container/turbo-tails)
 
 ```sh
-docker run --rm -p 3000:3000 ghcr.io/llm-4-people/turbo-tails:latest
+docker run --rm --name turbo-tails -p 3000:3000 ghcr.io/llm-4-people/turbo-tails:latest
 ```
 
-For a private image, [sign in to the registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry) first. You can also build the image locally with `docker build -t ghcr.io/llm-4-people/turbo-tails:latest .` from the source directory.
+Build the same image locally with `docker build -t ghcr.io/llm-4-people/turbo-tails:latest .` from the source directory.
 
 **From source** · Node.js `>=22.14` and npm
 
@@ -84,6 +84,23 @@ For local play on the full server, choose **Multiplayer → Split screen**.
 - **LAN** · Use the host's network address and port. `HOST` and `PORT` default to `0.0.0.0:3000`.
 - **Internet** · Set `SITE_ORIGIN` to the public HTTPS origin. Forward the original host header and WebSocket upgrades on `/race` through your proxy, or supply `TLS_KEY` and `TLS_CERT` file paths for direct HTTPS.
 - **Rooms** · Each server keeps its rooms in memory. `MAX_ROOMS` defaults to 128. Use `INVITE_ORIGIN` to override local invite links. See [all settings](scripts/runtime.js).
+
+## Race reports
+
+Open **Settings → General → Race reports**. The game keeps the latest 20 attempts in this browser by default. Download them as NDJSON, clear the history or switch recording off. The public demo stays local. On a game server, **Share with server** asks before sending future reports. Changing the setting affects this browser across tabs. Turning sharing off also covers a race in progress. Clearing local history does not delete server logs.
+
+Each report covers the first local driver. It records race settings, language, screen orientation, renderer, input type, finish or exit, progress, timing, gameplay counters and interruptions. It excludes names, room codes, account and device identifiers, raw input, sensor readings, route traces and error messages. A network request still exposes its source address to the host. Review proxy logs separately and set an appropriate retention period.
+
+**For hosts** · Each accepted upload to `/race-report` produces one JSON line on standard output. The request body is limited to 3072 bytes. The server allows 60 submissions per minute by default. Set `CLIENT_REPORTS_PER_MINUTE=0` to disable collection and hide the sharing option. See [server settings](scripts/runtime.js) for concurrency and timeout limits. Keep raw logs private.
+
+From a source checkout, turn a player export or captured server output into a standalone dashboard. Unrelated log lines are ignored.
+
+```sh
+npm run --silent insights -- Turbo-Tails-races.ndjson > race-report.html
+docker logs turbo-tails | npm run --silent insights > race-report.html
+```
+
+The second command uses a container named `turbo-tails`. Open the HTML file locally. Compare similar samples by build, circuit, car, driver, display and input. A report represents a single player's attempt. Several players can report the same race, so counts cannot identify unique players. Online action estimates use confirmed snapshots and may combine events occurring between updates. Frame timing excludes countdowns, background intervals and network holds. The build label comes from the loaded client in local exports and the receiving server in server logs.
 
 ## Contribute
 

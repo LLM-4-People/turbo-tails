@@ -8,6 +8,7 @@
 !scripts/messages.js
 !scripts/translation-build.js
 !scripts/preview.js
+!scripts/reports.js
 !scripts/runtime.js
 !public/index.html
 !public/*.css

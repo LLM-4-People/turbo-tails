@@ -17,12 +17,14 @@ import { hostGrid, raceClock } from './grid.js'
 test('listener, benchmark and server resolve the same tuning without sharing listener settings', () => {
   const defaults = runtimeLimits()
   assert.ok(Object.isFrozen(defaults))
+  assert.equal(defaults.clientReportsPerMinute, 60)
   const env = {
     PORT: '0',
     HOST: '::1',
     INVITE_ORIGIN: 'http://192.168.1.5',
     SITE_ORIGIN: 'https://kart.example',
     MAX_ROOMS: '2',
+    CLIENT_REPORTS_PER_MINUTE: '0',
     GZIP_LEVEL: '0',
     UNRELATED: 'ignored',
   }
@@ -32,7 +34,7 @@ test('listener, benchmark and server resolve the same tuning without sharing lis
   assert.equal(inviteOrigin, env.INVITE_ORIGIN)
   assert.equal(siteOrigin, env.SITE_ORIGIN)
   assert.deepEqual(tuningFrom({ ...env, TLS_KEY: 'unused' }), options)
-  assert.deepEqual(runtimeLimits(options), { ...defaults, maxRooms: 2, gzipLevel: 0 })
+  assert.deepEqual(runtimeLimits(options), { ...defaults, maxRooms: 2, gzipLevel: 0, clientReportsPerMinute: 0 })
   assert.equal(serverOptions({}).port, 3000)
   assert.equal(serverOptions({}).host, '0.0.0.0')
   assert.equal(raceUrl('localhost:3000'), 'ws://localhost:3000/race')
@@ -53,6 +55,9 @@ test('invalid settings fail before creating sockets, timers or loading a partial
     ['MAX_ROOMS', 0],
     ['MAX_PAYLOAD_BYTES', '1.5'],
     ['MESSAGE_BURST', NaN],
+    ['CLIENT_REPORTS_PER_MINUTE', -1],
+    ['CLIENT_REPORT_SLOTS', 0],
+    ['CLIENT_REPORT_TIMEOUT_MS', 0],
     ['PING_MS', 2 ** 31],
     ['STALE_INPUT_MS', stalledInputMs],
     ['SNAPSHOT_TICKS', predictionTicks],

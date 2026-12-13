@@ -55,6 +55,8 @@ import { roomScreens, roomError, reactionText, pointsLabel, field } from './room
 import { cameraRoll, replayAt, showLength } from './replay.js'
 import { cameraNames } from './camera.js'
 import { enableSound, loadPreferences, preferenceMenu } from './preferences.js'
+import { reportMenu } from './report-menu.js'
+import { raceDiagnostics } from './diagnostics.js'
 import { profileStorage } from './profile-storage.js'
 import { soundEnabled, soundOptions } from './sound-options.js'
 import { bindingEditor } from './bindings-ui.js'
@@ -105,6 +107,7 @@ const symbols = {
   items: 'lightning',
   settings: 'gear-six',
   language: 'globe',
+  reports: 'flag-checkered',
   bindings: 'keyboard',
   multi: 'users',
   room: 'users',
@@ -198,6 +201,9 @@ export function createSession(window, locale) {
   }
   const touch = createMobile(window, session, button, icon, notice)
   const { tilt } = touch
+  const localReports = localPlay || document.documentElement.hasAttribute('data-no-reports')
+  const diagnostics = raceDiagnostics(window, session, touch, localReports, signal)
+  const { journal } = diagnostics
   // A driver name follows the persona until the player explicitly names
   // that seat. Text equality alone loses a chosen name like 'Roxy'.
   const named = profiles.map((p,i) => saved.named?.[i] === true || p.name !== pilots[p.skin])
@@ -584,9 +590,10 @@ export function createSession(window, locale) {
       save()
     },
   })
+  const reports = reportMenu({ modal, dialog, button, notice, journal })
   const settingsSeat = () => document.body.dataset.device ? controls.profileSlot(activeSeat) : 0
   function preferences() {
-    const resume = ['test', 'pair', 'help', 'bindings', 'language'].includes(session.screen)
+    const resume = ['test', 'pair', 'help', 'bindings', 'language', 'reports'].includes(session.screen)
     prefs.open(settingsSeat(), resume)
     soundIcon()
   }
@@ -1081,6 +1088,7 @@ export function createSession(window, locale) {
     prev?.close(closeCode.normal)
   }
   function waitForRecovery() {
+    diagnostics.network(true)
     session.paused = true
     touch.show(false)
     silence()
@@ -1106,8 +1114,10 @@ export function createSession(window, locale) {
         notice(tr(words.menuStandingsSaved))
         return
       }
-      if (session.world) quit()
-      else disconnect()
+      if (session.world) {
+        diagnostics.end('disconnect')
+        quit()
+      } else disconnect()
       multiplayer()
       notice(message)
     }
@@ -1129,6 +1139,7 @@ export function createSession(window, locale) {
     ws.onclose = (event) => {
       window.clearTimeout(timeout)
       if (socket !== ws) return
+      diagnostics.count('socketDrops')
       // The authority may have launched just before our first start arrived.
       if (session.room && ticket && (event.code === closeCode.lost || (resuming && event.code === closeCode.normal))) {
         const now = performance.now()
@@ -1189,6 +1200,8 @@ export function createSession(window, locale) {
         const rebase = resuming
         confirmedAt = performance.now()
         if (resuming) {
+          diagnostics.count('reconnects')
+          diagnostics.network(false)
           retiring?.close(closeCode.normal)
           retiring = null
           controls.consumeItems()
@@ -1213,6 +1226,7 @@ export function createSession(window, locale) {
   async function steerByTilt() {
     if (tilt.status === 'active') {
       tilt.center()
+      diagnostics.count('centers')
       return notice(tr(words.touchCentered))
     }
     const enabled = await tilt.request()
@@ -1246,8 +1260,9 @@ export function createSession(window, locale) {
     const config = series ? { ...options, circuit: series.courses[series.played] } : options
     begin(seed, config, profiles.slice(0, mode === 'split' ? 2 : 1), undefined, series)
   }
-  function begin(seed, config, drivers, slot, series) {
-    if (loading.wait(config.circuit, drivers[0], () => begin(seed, config, drivers, slot, series))) return
+  function begin(seed, config, drivers, slot, series, requestedAt = performance.now()) {
+    if (loading.wait(config.circuit, drivers[0], () => begin(seed, config, drivers, slot, series, requestedAt))) return
+    diagnostics.end('restart')
     reset()
     silence()
     session.world = createGame(seed, config, stageGrid(series, drivers), true)
@@ -1260,11 +1275,12 @@ export function createSession(window, locale) {
     lastDrift = false
     online = slot !== undefined
     session.local = online ? [slot] : drivers.map((_, i) => i)
+    diagnostics.begin(online, cup, requestedAt)
     assists = session.local.map(createAssist)
     session.paused = false
     film = session.world.lesson ? null : cameraRoll(session.world, session.local)
     prediction = online
-      ? predictRace(session.world, slot, film, () => notice(tr(words.menuUnstableConnection)))
+      ? predictRace(session.world, slot, film, () => notice(tr(words.menuUnstableConnection)), diagnostics.confirm)
       : null
     clips = []
     playback = null
@@ -1281,6 +1297,7 @@ export function createSession(window, locale) {
     revealGrid(session.world.track, document)
   }
   function endRace() {
+    diagnostics.end('left')
     film = playback = null
     clips = []
     skip.hidden = true
@@ -1306,6 +1323,8 @@ export function createSession(window, locale) {
     if (playback) return results()
     if (!session.world || session.screen === 'results' || session.screen === 'graduated') return
     if (modal.open) return back()
+    diagnostics.count('pauses')
+    diagnostics.interrupt()
     session.paused = !online || !!resumeBy
     touch.show(false)
     silence()
@@ -1335,6 +1354,7 @@ export function createSession(window, locale) {
     )
   }
   function finishRace(officialCup) {
+    diagnostics.end('finish')
     // Commit exactly once at the finish, before the replay can be skipped,
     // reopened or interrupted. Network finishes already carry the full result.
     if (online) cup = officialCup
@@ -1559,6 +1579,10 @@ export function createSession(window, locale) {
       return
     }
     if (session.screen === 'language') return leaveLanguages()
+    if (session.screen === 'reports') {
+      if (!reports.cancel()) preferences()
+      return
+    }
     if (session.screen === 'settings' && prefs.cancel()) return
     if (session.screen === 'bindings') {
       if (!bindUI.back()) preferences()
@@ -1617,6 +1641,11 @@ export function createSession(window, locale) {
       return
     }
     if (session.screen === 'settings' && prefs.press(go)) return
+    if (act === 'reports') {
+      if (session.screen === 'settings' && !key) return reports.open()
+      if (session.screen === 'reports') return reports.press(key)
+      return
+    }
     if (act === 'language') return key ? chooseLanguage(key, true) : languageMenu()
     if (act === 'bindings') return bindUI.open(settingsSeat())
     if (act === 'bind') return bindUI.press(go)
@@ -1661,7 +1690,9 @@ export function createSession(window, locale) {
         quit()
         return dispatch('quick')
       }
+      const replay = session.world.done
       session.world.lesson.control(key)
+      if (replay && !session.world.done) diagnostics.begin(false, null, performance.now())
       session.paused=false
       closeDialog()
       last=performance.now()
@@ -2028,7 +2059,10 @@ export function createSession(window, locale) {
     canvas,
     suspend(reason, first) {
       sonyPads.suspend(reason)
-      if (first) releaseInputs()
+      if (first) {
+        diagnostics.interrupt()
+        releaseInputs()
+      }
     },
     resume: sonyPads.resume,
     menu: () => session.screen !== 'race',
@@ -2044,7 +2078,10 @@ export function createSession(window, locale) {
     alive: sonyPads.alive,
     changed: (n, lost, devices, driverLost) => {
       session.controllers = n
-      if (driverLost && online) releaseInputs()
+      if (driverLost) {
+        diagnostics.count('padDrops')
+        if (online) releaseInputs()
+      }
       padRevision++
       if(session.screen==='test')showPads(devices)
       if (session.screen === 'bindings') bindUI.refresh()
@@ -2067,6 +2104,8 @@ export function createSession(window, locale) {
   })
   listen(document, 'visibilitychange', () => {
     if (document.hidden) {
+      diagnostics.count('hidden')
+      diagnostics.interrupt()
       interruptScene()
       reset()
       silence()
@@ -2144,13 +2183,13 @@ export function createSession(window, locale) {
       const split = session.local.length === 2
       const showTouch = touch.visible(split)
       touch.show(showTouch && !modal.open)
+      const focused = !modal.open && !document.hidden && document.hasFocus()
       if (!document.hidden || online) {
         const elapsed = Math.min(catchUpSeconds, Math.max(0, now - last) / 1000)
         acc += elapsed
         let count=frameSteps(elapsed*hz,acc*hz)
         if (online) prediction.flush()
-        const active = (online || count > 0) && !modal.open && !document.hidden &&
-          document.hasFocus() && !prediction?.stalled()
+        const active = (online || count > 0) && focused && !prediction?.stalled()
         const auto = active && touch.automatic
         const tilting = active && touch.status === 'active'
         for (let i = 0; i < session.local.length; i++) {
@@ -2183,6 +2222,7 @@ export function createSession(window, locale) {
         }
         if (!online && session.world.done) {
           if (session.world.lesson){
+            diagnostics.end('finish')
             session.paused=true
             touch.show(false)
             silence()
@@ -2195,7 +2235,9 @@ export function createSession(window, locale) {
       if (!session.paused && !modal.open && !document.hidden) mix(scene, session.local)
       if (!document.hidden) {
         if (showTouch) touch.bonus(scene.players[session.local[0]])
-        render(interpolate(scene, acc * hz, online && prediction.stalled()), session.local, settings, showTouch, online, null, pads)
+        const stalled = online && prediction.stalled()
+        render(interpolate(scene, acc * hz, stalled), session.local, settings, showTouch, online, null, pads)
+        if (!session.paused) diagnostics.draw(inputs[session.local[0]], controls.padDriving, stalled, focused)
         if (!modal.open && !session.paused) cadence.draw(now)
       }
     }
@@ -2218,6 +2260,7 @@ export function createSession(window, locale) {
 
   function dispose() {
     if (signal.aborted) return
+    diagnostics.end('close')
     lifetime.abort()
     locale.cancel()
     window.cancelAnimationFrame(animation)

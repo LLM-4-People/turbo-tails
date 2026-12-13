@@ -11,6 +11,7 @@ import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { deserialize, serialize } from 'node:v8'
 import { raceUrl } from '../public/network.js'
+import { newReport, reportPath } from '../public/race-report.js'
 import { raceProtocol } from '../public/wire.js'
 import { buildHost } from '../scripts/build.js'
 import { buildClient } from '../scripts/client.js'
@@ -40,7 +41,7 @@ async function launch(cwd, args, settings, check) {
     ])
     const url = line.toString().trim().split(' ').at(-1)
     assert.equal(new URL(url).hostname, loopbackHost)
-    await check(url)
+    await check(url, child.stdout)
   } finally {
     child.kill()
     await exited
@@ -83,7 +84,7 @@ test('standalone host serves the same bytes, validators and lobby from a read-on
     const limits = runtimeLimits(tuningFrom(settings ?? {}))
     const cache = settings && new URL('../variants', dist)
     const expected = prepareFiles(undefined, cache, client, limits)
-    await launch(dist, [...permissions, 'server.mjs'], settings, async (url) => {
+    await launch(dist, [...permissions, 'server.mjs'], settings, async (url, stdout) => {
       for (const [path, asset] of expected) {
         const variants = typeof asset === 'function' ? await asset(origin) : asset
         for (const variant of variants) await compare(url + path, variant)
@@ -94,6 +95,22 @@ test('standalone host serves the same bytes, validators and lobby from a read-on
       const main = expected.get('/main.js')
       const path = url + '/' + entry
       assert.equal(entry, 'main.js' + main.revision)
+      const turboTails = newReport()
+      const build = new URL(path).searchParams.get('v')
+      const report = () => fetch(url + reportPath, {
+        method: 'POST', headers: { origin: url, 'content-type': 'application/json' }, body: JSON.stringify(turboTails),
+      })
+      const [[line], response] = await Promise.all([
+        once(stdout, 'data', { signal: AbortSignal.timeout(5000) }),
+        report(),
+      ])
+      assert.equal(response.status, 204)
+      assert.equal(line.toString(), JSON.stringify({ turboTails, build }) + '\n')
+      // A log collector going away must not close the listener.
+      const closed = once(stdout, 'close')
+      stdout.destroy()
+      await closed
+      assert.equal((await report()).status, 503)
       for (const variant of main) await compare(path, variant, limits.assetMaxAgeSeconds)
       assert.notEqual(main.revision, stale)
       await compare(url + '/main.js' + stale, main[0])

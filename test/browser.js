@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { orbitCanvasBrowser } from './orbit-canvas-browser.js'
+import { reportsBrowser } from './reports-browser.js'
 import { tiltBrowser } from './tilt-browser.js'
 import { padBrowser } from './pad-browser.js'
 import { bindingBrowser } from './bindings-browser.js'
@@ -926,10 +927,12 @@ async function setupChecks() {
 async function settingsChecks() {
   const api = { page, go, wait }
   await preferencesBrowser(api)
+  await reportsBrowser(api)
   await bindingBrowser(api)
 }
 try {
   if (uhd) await checkUHD()
+  else if (process.argv.includes('--reports')) await reportsBrowser({ page, go, wait })
   else if (process.argv.includes('--tilt')) await tiltBrowser({ page, go, wait })
   else if (process.argv.includes('--setup')) await setupChecks()
   else if (process.argv.includes('--pad')) await padBrowser({ page, go, wait })

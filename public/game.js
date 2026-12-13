@@ -160,10 +160,24 @@ export function createGame(seed, options, drivers, preview = false) {
   }
 }
 
+function raceOrder(a, b) {
+  return a.finish && b.finish ? a.finish - b.finish : a.finish ? -1 : b.finish ? 1 : b.d - a.d
+}
+
 export function standings(w) {
-  return [...w.players].sort((a, b) =>
-    a.finish && b.finish ? a.finish - b.finish : a.finish ? -1 : b.finish ? 1 : b.d - a.d
-  )
+  return [...w.players].sort(raceOrder)
+}
+
+// A single online seat needs its confirmed place on each accepted update.
+// Preserve the stable grid tie-break without copying and sorting the field.
+export function racePlace(w, slot) {
+  const p = w.players[slot]
+  let place = 1
+  for (let i = 0; i < w.players.length; i++) {
+    const delta = raceOrder(w.players[i], p)
+    if (delta < 0 || (delta === 0 && i < slot)) place++
+  }
+  return place
 }
 function signal(w, p, fx) {
   // Bottle clocks can recover their cues. Keep a simultaneous item or hit.

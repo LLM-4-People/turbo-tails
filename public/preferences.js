@@ -148,7 +148,8 @@ export function preferenceMenu({ modal, dialog, button, icon, highlight, setting
     switch (tab) {
       case 'general':
         return fields(soundOptions.filter((o) => !o.step)) + fields([rumble, ...cameras]) + bindings() +
-          link('language', tr(words.languageName, languages[language()]), 'globe')
+          link('language', tr(words.languageName, languages[language()]), 'globe') +
+          link('reports', tr(words.reportsTitle), 'flag-checkered')
       case 'audio': return fields(soundOptions)
       case 'controls':
         return bindings() + rowHTML(rumble) + link('test', tr(words.testControllers), 'game-controller') +

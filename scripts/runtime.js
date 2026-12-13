@@ -26,6 +26,9 @@ const fields = {
   skipUpdateBytes: [48 * 1024],
   messagesPerSecond: [60],
   messageBurst: [90],
+  clientReportsPerMinute: [60, 0, 60000],
+  clientReportSlots: [2 * maxRacers, 1, 256],
+  clientReportTimeoutMs: [5000, 1, 60000],
   staleInputMs: [800, stalledInputMs + 1],
   pingMs: [15000],
   directoryRefreshMs: [240],
@@ -88,6 +91,13 @@ export function webOrigin(value) {
     if (!labels.every((part) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(part))) return
   }
   return url
+}
+
+// Compare the browser's origin to the actual HTTP authority, never to a
+// forwarded host or the optional public address used in invitation links.
+export function requestOrigin(req, origin = req.headers.origin) {
+  const url = webOrigin(origin)
+  if (url && url.origin === origin && url.host === (req.authority ?? req.headers.host)) return url
 }
 
 // Node listens on bare IPv6 literals. URLs require brackets around them.

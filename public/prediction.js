@@ -20,7 +20,7 @@ function correction(offset, speed, gain) {
 const continuous = route => inTransit(route) || route === glacier
 const aligned = (a, b) => a === b || (!a && continuous(b)) || (!b && continuous(a))
 
-export function predictRace(world, slot, film, onStall) {
+export function predictRace(world, slot, film, onStall, onConfirm) {
   const history = []
   const inputs = []
   let confirmed = world.tick
@@ -102,6 +102,8 @@ export function predictRace(world, slot, film, onStall) {
     confirmed = packet.tick
     let lead = clamp(predictedTick - confirmed, 0, history.length)
     restoreState(packet, reset)
+    // Observe only accepted state, before local input replay can change it.
+    onConfirm?.(world, rebase)
     film.capture()
     completed = packet.done
     if (completed) {
