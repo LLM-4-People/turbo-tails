@@ -130,16 +130,17 @@ async function checkOrbit(page, canvasOnly) {
         // road, using one persistent colour and depth target for every kart.
         const before = frame
         const first = meshes.splice(0)
-        // Compare the visible ground with a second draw extending the
-        // texture all the way behind the track and drivers.
+        // Fill the omitted band with the same pattern on the second draw.
+        // Keeping the first rectangle identical isolates coverage from
+        // platform-specific rounding of a resized repeating pattern.
         const cropped = context.getImageData(0, 0, canvas.width, canvas.height).data
         let shortened = false
         context.fillRect = function (x, y, w, h) {
-          if (this.fillStyle instanceof CanvasPattern) {
-            shortened = h < 1440
-            h = 1440
-          }
           proto.fillRect.call(this, x, y, w, h)
+          if (this.fillStyle instanceof CanvasPattern && h < 1440) {
+            shortened = true
+            proto.fillRect.call(this, x, y + h, w, 1440 - h)
+          }
         }
         render(grid, [0], settings, false)
         delete context.fillRect

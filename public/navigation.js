@@ -29,17 +29,15 @@ export function proceedButton(document, screen) {
   return selector && document.querySelector(selector)
 }
 
-const setupKeys = { rename: 'square', random: 'triangle', 'slot-0': 'left', 'slot-1': 'right' }
-export function showHints(hints, screen, seat) {
+const setupKeys = { rename: 'square', random: 'triangle' }
+export function showHints(hints, screen, shared) {
   const document = hints.ownerDocument
-  const label = screen === 'room' ? tr(words.resultTab) : ['setup', 'browse'].includes(screen) ? tr(words.resultCategory) : ''
+  const label = screen === 'room' ? tr(words.resultTab) : !shared && ['setup', 'browse'].includes(screen) ? tr(words.resultCategory) : ''
   const tab = label ? `<span data-pad="tab">${padKey('prev')}${padKey('next')}<i>${label}</i></span>` : ''
-  const player = screen === 'browse' && seat != null
-    ? `<span data-pad="seat">${padKey('left')}${tr(words.playerTag, seat + 1)}${padKey('right')}</span>` : ''
   const extra = screen === 'home' ? `<span data-pad="settings">${padKey('menu')}${tr(words.settings)}</span>` : ''
   const move = screen === 'test' ? tr(words.resultDPad) : tr(words.navigate)
   const confirm = screen === 'browse' ? tr(words.resultChoose) : tr(words.confirm)
-  hints.innerHTML = `<span data-pad="move">${move}</span>${tab}${player}${extra}<span data-pad="ok">${confirm}</span>`
+  hints.innerHTML = `<span data-pad="move">${move}</span>${tab}${extra}<span data-pad="ok">${confirm}</span>`
   if (screen === 'setup') {
     for (const [action, key] of Object.entries(setupKeys))
       document.querySelector(`#modal [data-go="${action}"]`)?.insertAdjacentHTML('afterbegin', padKey(key))
@@ -99,8 +97,7 @@ function menuRows(screen, buttons) {
     ].filter((row) => row.length)
   if (screen === 'setup' || screen === 'race-rules') {
     // Group the pointer arrows with their value, including when focus
-    // transfers from an arrow back to the controller. Unowned seat and
-    // name buttons share a top row across separate setup containers.
+    // transfers from an arrow back to the controller.
     const owner = screen === 'setup' ? '.group,.commit' : '.carousel,footer'
     const groups = new Map([[null, []]])
     for (const b of buttons) {
@@ -152,7 +149,7 @@ export function destination(screen, buttons, current, direction) {
   }
   if (screen === 'setup') {
     if (step > 0 && current.closest('.commit')) return buttons.find((b) => b.matches('.browse'))
-    return next.find((b) => b.matches('.picked,.browse,.slots .on,[data-primary]')) || next[0]
+    return next.find((b) => b.matches('.picked,.browse,[data-primary]')) || next[0]
   }
   if (screen === 'browse' && next[0]?.closest('.lap-strip'))
     return next.find((b) => b.matches('[aria-pressed=true]')) || next[0]

@@ -59,7 +59,7 @@ test('only a seeded test page supplies a repeatable race seed, and profile setup
 function fixture(change, args = ['--ms=10500', '5', '9'], definition = nativeDefinition()) {
   const options = uhdOptions(['--4k', '--seed=5', '--racers=12', ...args])
   const rows = [], actions = [], viewCount = {}
-  let circuit, power, laps, session, seats
+  let circuit, power, laps, session, seats, launches
   const evaluate = (fn, arg) => runInNewContext('(' + fn + ')(arg)', { arg, game: () => session })
   const p = {
     keyboard: Object.fromEntries(['down', 'up', 'press'].map(key => [key, value => actions.push(key + value)])),
@@ -86,7 +86,14 @@ function fixture(change, args = ['--ms=10500', '5', '9'], definition = nativeDef
   function go(page, action) {
     actions.push(action)
     if (action === 'quit') assert.ok(!['replay', 'home'].includes(session.screen))
-    if (action === 'quick' || action === 'split') seats = action === 'quick' ? 1 : 2
+    if (action === 'quick' || action === 'split') {
+      seats = action === 'quick' ? 1 : 2
+      launches = 0
+    }
+    if (action === 'launch') launches++
+    if (action.startsWith('pick-') || action === 'browse-circuit')
+      assert.equal(launches, seats === 2 ? 2 : 0, 'Race options only on the shared step')
+    if (action === 'race') assert.equal(launches, seats === 2 ? 3 : 1, 'Commands precede every start')
     if (action.startsWith('pick-power-')) power = Number(action.split('-').at(-1))
     if (action.startsWith('pick-laps-')) laps = 1 + Number(action.split('-').at(-1))
     if (action.startsWith('pick-circuit-')) circuit = Number(action.split('-').at(-1))
@@ -127,7 +134,8 @@ test('UHD launches both modes per circuit, reports actual settings and preserves
   assert.equal(rows.at(-1).passed, true)
   assert.deepEqual(actions.slice(0, 10), ['quick', 'pick-power-2', 'browse-circuit', 'pick-circuit-5',
     'launch', 'race', 'downArrowUp', 'upArrowUp', 'pressEscape', 'quit'])
-  assert.deepEqual(actions.slice(10, 12), ['multi', 'split'])
+  assert.deepEqual(actions.slice(10, 19), ['multi', 'split', 'launch', 'launch', 'pick-power-2',
+    'browse-circuit', 'pick-circuit-5', 'launch', 'race'])
   assert.equal(actions.at(-1), 'close')
 })
 

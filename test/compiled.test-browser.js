@@ -7,6 +7,31 @@ import { demoBrowser } from './demo-browser.js'
 import { languageBrowser } from './language-browser.js'
 import { frenchPage, waitForLanguage } from './page-session.js'
 
+// Software WebGL may need several frames per shader pass. Only a higher
+// percentage of actual work completed earns another watchdog interval.
+const stallMs = 30_000
+async function waitForPreview(page, atlas, downloads, errors) {
+  const stage = '.stage:not(.warming)'
+  let last = { percent: 0 }
+  try {
+    while (last.percent < 100) {
+      const step = await page.waitForFunction(({ stage, percent }) => {
+        if (document.querySelector(stage)) return { percent: 100, phase: 'display' }
+        const gauge = document.querySelector('.priming [role=progressbar]')
+        const value = Number(gauge?.getAttribute('aria-valuenow'))
+        if (Number.isInteger(value) && value > percent && value <= 100)
+          return { percent: value, phase: document.querySelector('.priming [role=status]')?.textContent, ...resources() }
+      }, { stage, percent: last.percent }, { timeout: stallMs })
+      last = await step.jsonValue()
+      await step.dispose()
+    }
+    await page.locator(stage).waitFor({ timeout: stallMs })
+  } catch (cause) {
+    const state = { last, atlasReceived: downloads.has(atlas), images: downloads.size, errors: errors.length }
+    throw Error('Compiled preview stalled ' + JSON.stringify(state), { cause })
+  }
+}
+
 // Exercise the exact compiled page and worker. No source imports or game
 // references are available in this browser, including on a cold selection.
 const client = await buildClient()
@@ -69,7 +94,10 @@ try {
       peak,
     })
   })
-  await page.route('**/art/' + scenery[regionFor(0)][0] + '.avif*', async route => {
+  const atlas = '/art/' + scenery[regionFor(0)][0] + '.avif'
+  const intercepted = Promise.withResolvers()
+  await page.route(target => target.origin === url && target.pathname === atlas, async route => {
+    intercepted.resolve()
     await gate.promise
     await route.continue()
   })
@@ -84,8 +112,11 @@ try {
     return !('game' in window) && stage?.isConnected && before !== kart()
   })
   assert.ok(cold, 'The selector must respond while the first region is still pending')
+  const timer = setTimeout(() => intercepted.reject(Error('Missing gated request ' + atlas)), stallMs)
+  await intercepted.promise
+  clearTimeout(timer)
   gate.resolve()
-  await page.locator('.stage:not(.warming)').waitFor()
+  await waitForPreview(page, atlas, downloads, errors)
 
   const showroom = await page.evaluate(() => ({
     webgl: !!document.querySelector('#world:not([hidden])'), hud: resources().hud,

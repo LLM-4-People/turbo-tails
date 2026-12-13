@@ -5,7 +5,7 @@ import { tiltBrowser } from './tilt-browser.js'
 import { padBrowser } from './pad-browser.js'
 import { bindingBrowser } from './bindings-browser.js'
 import { preferencesBrowser } from './preferences-browser.js'
-import { frenchPage, observeSession } from './page-session.js'
+import { checkSplitStep, frenchPage, observeSession } from './page-session.js'
 import { glyphs, observeGlyphs } from './glyphs.js'
 import { sessionBrowser } from './session-browser.js'
 import { loadingBrowser } from './loading-browser.js'
@@ -162,6 +162,7 @@ async function savedRacers() {
     await p.waitForFunction(() => !!window.game)
     await go(p, 'multi')
     await go(p, 'split')
+    await checkSplitStep(p, 0)
   }
 
   // A typed name can match the original driver. It must survive a driver change after reload.
@@ -174,7 +175,8 @@ async function savedRacers() {
   const first = [pilots[0], pilots[1], cars.at(-1)]
   assert.deepEqual(await selected(), first)
 
-  await go(p, 'slot-1')
+  await go(p, 'launch')
+  await checkSplitStep(p, 1)
   await name.fill('Max')
   await name.fill('')
   await go(p, 'random')
@@ -184,20 +186,34 @@ async function savedRacers() {
   assert.notEqual(kart, cars[1])
   const second = ['Zoé 42', pilot, kart]
   await name.fill(second[0])
+  await go(p, 'launch')
+  await checkSplitStep(p, 2)
+  // Randomizing a driver leaves the shared course alone and vice versa.
+  assert.equal(await p.locator('.map .lane-name b').textContent(), circuits[0])
+  await go(p, 'random')
+  await go(p, 'browse-circuit')
+  await go(p, 'pick-circuit-1')
   assert.equal(await p.locator('.laps .choice').count(), 5)
   await go(p, 'pick-laps-3')
   assert.equal(await p.locator('.laps .picked').getAttribute('aria-label'), '4 tours')
   await go(p, 'pick-laps-4')
   await go(p, 'back')
-  await reopen()
-  assert.equal(await p.locator('.laps .picked').getAttribute('aria-label'), '5 tours')
-  assert.deepEqual(await selected(), first)
-  await go(p, 'slot-1')
+  await checkSplitStep(p, 1)
   assert.deepEqual(await selected(), second)
+  await go(p, 'back')
+  await checkSplitStep(p, 0)
+  assert.deepEqual(await selected(), first)
+  await reopen()
+  assert.deepEqual(await selected(), first)
+  await go(p, 'launch')
+  assert.deepEqual(await selected(), second)
+  await go(p, 'launch')
+  assert.equal(await p.locator('.laps .picked').getAttribute('aria-label'), '5 tours')
+  assert.equal(await p.locator('.map .lane-name b').textContent(), circuits[1])
   await go(p, 'launch')
   await go(p, 'race')
   await wait(p, 'race')
-  assert.equal(await p.evaluate(() => game().world.laps), 5)
+  assert.deepEqual(await p.evaluate(() => [game().world.laps, game().world.track.circuit]), [5, 1])
   const grid = (await snap(p))
     .slice(0, 2)
     .map(({ name, skin, car }) => [name, pilots[skin], cars[car]])
@@ -206,7 +222,21 @@ async function savedRacers() {
   console.log('Both profiles survive reloads before launch and match the starting grid')
 }
 async function editCup(p) {
-  assert.ok(await p.locator('.course-tools .course-chart').isVisible())
+  const landscape = p.viewportSize()
+  for (const viewport of [{ width: 320, height: 568 }, { width: 568, height: 320 }, landscape]) {
+    await p.setViewportSize(viewport)
+    await p.waitForFunction(() => {
+      const box = (selector) => document.querySelector(selector).getBoundingClientRect()
+      const picture = box('.map .miniature')
+      const route = box('.course-tools .course-chart')
+      const copy = box('.map .lane-copy')
+      const actions = box('.course-actions')
+      return route.width > 0 && route.right <= innerWidth && route.bottom <= copy.top &&
+        route.left > picture.left + picture.width / 2 && route.top >= picture.top &&
+        (actions.right <= route.left || actions.left >= route.right ||
+          actions.bottom <= route.top || actions.top >= route.bottom)
+    })
+  }
   await go(p, 'playlist')
   assert.ok(await p.locator('.proposal .course-chart').isVisible())
   // Use the same directional and confirm actions as a controller.
@@ -283,8 +313,9 @@ async function split() {
   await go(p, 'back')
   await go(p, 'multi')
   await go(p, 'split')
-  await go(p, 'slot-1')
+  await go(p, 'launch')
   await go(p, 'cycle-car-next')
+  await go(p, 'launch')
   await editCup(p)
   await go(p, 'launch')
   await wait(p, 'guide')

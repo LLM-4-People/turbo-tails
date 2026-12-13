@@ -1,5 +1,6 @@
 import { profileKey } from '../public/profile-storage.js'
 import assert from 'node:assert/strict'
+import { advanceToRaceSetup, checkSplitStep } from './page-session.js'
 
 // Use a touch guest whose stored solo rules conflict with the host's rules.
 // The local draft, published lobby and starting grid are separate states.
@@ -11,6 +12,7 @@ export async function raceRulesBrowser({ page, go, wait }) {
   try {
     await go(guest, 'multi')
     await go(guest, 'split')
+    await advanceToRaceSetup(guest, go)
     await go(guest, 'rules')
     await guest.keyboard.press('ArrowRight')
     assert.equal(await selected(guest, 'route'), 'Fixe')
@@ -25,7 +27,10 @@ export async function raceRulesBrowser({ page, go, wait }) {
     await go(guest, 'rules-reset')
     assert.equal(await selected(guest, 'gear'), 'Tous')
     await go(guest, 'back')
-    await go(guest, 'back')
+    for (const step of [2, 1, 0]) {
+      await checkSplitStep(guest, step)
+      await go(guest, 'back')
+    }
     await wait(guest, 'multi')
 
     await go(host, 'multi')

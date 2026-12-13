@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { advanceToRaceSetup } from './page-session.js'
 import { padTaps } from './pad-taps.js'
 
 // Exercise the real menu, capture listener and gamepad poller together.
@@ -131,6 +132,7 @@ export async function bindingBrowser({ page, go, wait }) {
   await wait(p, 'home')
   await go(p, 'multi')
   await go(p, 'split')
+  await advanceToRaceSetup(p, go)
   await go(p, 'launch')
   await wait(p, 'guide')
   const guide = await p.innerText('.commands')

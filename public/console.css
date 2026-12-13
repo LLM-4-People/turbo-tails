@@ -108,21 +108,6 @@ header #padHints {
     display: none;
   }
 }
-@container pad-hints (width < 39em) {
-  #padHints:has([data-pad='seat']) [data-pad='move'] {
-    display: none;
-  }
-}
-@container pad-hints (width < 28em) {
-  #padHints:has([data-pad='seat']) [data-pad='tab'] i {
-    display: none;
-  }
-}
-@container pad-hints (width < 22em) {
-  #padHints [data-pad='seat'] kbd {
-    display: none;
-  }
-}
 @container pad-hints (width < 18em) {
   #padHints [data-pad='tab'] i {
     display: none;
@@ -135,11 +120,6 @@ header #padHints {
   }
   #padHints:has([data-pad='tab']) [data-pad='ok']::before {
     font-size: clamp(13px, 2vmin, 19px);
-  }
-}
-@container pad-hints (width < 11em) {
-  #padHints [data-pad='seat'] {
-    display: none;
   }
 }
 @container pad-hints (width < 8em) {
@@ -419,43 +399,27 @@ body[data-device] .rail .browse.pad,
 body[data-device] .catalog .model.pad {
   background: linear-gradient(110deg, #1c74bf70, #0b326380);
 }
-body[data-device] .slots button {
-  gap: .38em;
-  padding-inline: .38em .8em;
-}
-body[data-device] .slots .pad-key {
-  font-size: .8em;
-}
-body[data-device] #modal[data-screen='setup']:has(.slots) #padHints {
+body[data-device] #modal[data-screen='setup']:has(.split-steps) #padHints {
   position: absolute;
   grid-area: auto;
   right: var(--safe-right);
   top: calc(var(--safe-top) + var(--control) + .5em);
   width: 32vw;
 }
-/* Keep the sound prompt clear of the player count in a compact split view. */
-body[data-device].blocked #modal[data-screen='setup']:has(.slots) [data-go='listen'] {
+/* Leave the left side of the second row for the current input owner. */
+body[data-device].blocked #modal[data-screen='setup']:has(.split-steps) [data-go='listen'] {
   font-size: 0;
   width: var(--control);
   height: var(--control);
   padding: 0;
 }
-body[data-device].blocked #modal[data-screen='setup']:has(.slots) [data-go='listen'] svg {
+body[data-device].blocked #modal[data-screen='setup']:has(.split-steps) [data-go='listen'] svg {
   font-size: calc(.47 * var(--control));
 }
-@media (aspect-ratio >= 1/1) and (width >= 540px) {
-  body[data-device].blocked #modal[data-screen='setup']:has(.slots) #padHints {
-    right: calc(var(--safe-right) + var(--control) + .5em);
-  }
+body[data-device].blocked #modal[data-screen='setup']:has(.split-steps) #padHints {
+  right: calc(var(--safe-right) + var(--control) + .5em);
 }
 @media (width < 940px), (aspect-ratio < 1/1) {
-  body[data-device] .slots button .avatar,
-  body[data-device] .seat-name span {
-    display: none;
-  }
-  body[data-device] .slots button {
-    padding-inline: .43em .65em;
-  }
   body[data-device] #modal:not([data-screen='rename']) [data-key='menu'] {
     min-width: 1.8em;
     height: 1.8em;
@@ -471,8 +435,7 @@ body[data-device].blocked #modal[data-screen='setup']:has(.slots) [data-go='list
   }
 }
 @media (aspect-ratio < 1/1), (width < 540px) {
-  body[data-device] #modal[data-screen='setup'] #padHints,
-  body[data-device] #modal[data-screen='setup']:has(.slots) #padHints {
+  body[data-device] #modal[data-screen='setup'] #padHints {
     position: absolute;
     grid-area: auto;
     top: calc(var(--safe-top) + var(--control) + .42em);
@@ -482,7 +445,9 @@ body[data-device].blocked #modal[data-screen='setup']:has(.slots) [data-go='list
     justify-content: start;
     font-size: clamp(11px, 3.1vmin, 21px);
   }
-  body[data-device] .slots p {
-    display: none;
+  body[data-device] #modal[data-screen='setup']:has(.split-steps) #padHints {
+    left: auto;
+    width: 45vw;
+    justify-content: end;
   }
 }

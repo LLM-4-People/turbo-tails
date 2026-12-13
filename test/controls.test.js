@@ -195,6 +195,7 @@ function menuControls(t, canvas) {
   const poll = bind({
     canvas,
     menu: () => state.screen !== 'race',
+    menuOwner: () => state.owner,
     players: () => state.split ? 2 : Number(state.live || state.screen === 'race' || state.screen === 'pause'),
     camera: (seat) => state.cameras.push(seat),
     suspend: (reason, first) => lifecycle.push([reason, first]),
@@ -206,6 +207,7 @@ function menuControls(t, canvas) {
       if (slot !== undefined) assert.deepEqual(state.events.at(-1), [slot, connected(slot).id])
       state.events.push(action)
       state.moves.push(action)
+      state.navigate?.()
     },
     pause: () => state.moves.push('pause'),
     changed: (...args) => state.changes.push(args),
@@ -326,6 +328,226 @@ test('connecting wakes the menu without selecting, then reacts to every separate
   xbox.buttons[1].pressed = true
   frame()
   assert.deepEqual(state.events.slice(-2), [[1, xbox.id], 'back'])
+})
+
+test('only the current setup seat can take focus, move or confirm, even against a higher priority press', t => {
+  const { ps, xbox, devices, frame, state } = menuControls(t)
+  const spare = devices[3] = pad(3)
+  state.screen = 'setup'
+  state.owner = 1
+  frame()
+  assert.deepEqual(state.events, [[1, xbox.id]])
+  ps.buttons[1].pressed = spare.buttons[9].pressed = xbox.buttons[15].pressed = true
+  frame()
+  assert.deepEqual(state.events.slice(1), [[1, xbox.id], 'right'])
+  ps.buttons[0].pressed = xbox.buttons[3].pressed = true
+  frame()
+  assert.deepEqual(state.events.slice(3), [[1, xbox.id], 'random'])
+  state.screen = 'guide'
+  state.owner = 0
+  xbox.buttons[9].pressed = true
+  frame()
+  ps.buttons[9].pressed = true
+  frame()
+  assert.deepEqual(state.events.slice(5), [[0, ps.id], 'proceed'])
+})
+
+test('a setup handoff uses the same announced seats as its poll, even across a missing sample', t => {
+  const { controls, root, navigator, ps, xbox, state, devices, frame } = menuControls(t)
+  state.screen = 'setup'
+  state.owner = 0
+  root.dispatchEvent(Object.assign(new Event('gamepadconnected'), { gamepad: xbox }))
+  frame()
+  let reads = 0, prompt
+  navigator.getGamepads = () => {
+    reads++
+    return devices
+  }
+  state.navigate = () => {
+    state.owner = 1
+    prompt = controls.connected(1)
+  }
+  devices[2] = null
+  ps.buttons[9].pressed = true
+  frame()
+  assert.equal(prompt?.id, xbox.id)
+  assert.equal(prompt.awaitingInput, true)
+  assert.equal(reads, 1)
+  assert.equal(controls.connected(1), undefined)
+  devices[2] = xbox
+  ps.buttons[9].pressed = false
+  frame()
+  xbox.buttons[15].pressed = true
+  frame()
+  assert.deepEqual(state.moves, ['proceed', 'right'])
+})
+
+test('the sole inactive controller cannot claim setup, and a keyboard can still navigate', t => {
+  const { ps, xbox, root, devices, state, frame, controls } = menuControls(t)
+  state.screen = 'browse'
+  state.owner = 1
+  devices[2] = null
+  frame()
+  ps.buttons[9].pressed = true
+  ps.axes[0] = 1
+  frame()
+  frame(500)
+  assert.deepEqual(state.events, [])
+  const key = keyboard(root)
+  key('ArrowLeft')
+  key('Enter')
+  assert.deepEqual(state.moves, ['left', 'ok'])
+  devices[2] = xbox
+  xbox.buttons[0].pressed = true
+  frame()
+  frame(500)
+  assert.equal(controls.connected(1), xbox)
+  assert.deepEqual(state.events, ['left', 'ok', [1, xbox.id]])
+  xbox.buttons[0].pressed = false
+  frame()
+  xbox.buttons[0].pressed = true
+  frame()
+  assert.deepEqual(state.moves, ['left', 'ok', 'ok'])
+})
+
+test('changing ownership on the same screen cancels repeats and waits for held inputs to release', t => {
+  const { ps, xbox, frame, state } = menuControls(t)
+  state.screen = 'setup'
+  state.owner = 0
+  frame()
+  ps.buttons[15].pressed = true
+  xbox.buttons[0].pressed = xbox.buttons[12].pressed = xbox.buttons[14].pressed = true
+  xbox.axes[0] = 1
+  frame()
+  state.owner = 1
+  frame(400)
+  xbox.buttons[12].pressed = false
+  frame(400)
+  xbox.buttons[14].pressed = false
+  xbox.axes[0] = -1
+  frame(400)
+  state.owner = 0
+  frame(400)
+  assert.deepEqual(state.events, [[0, ps.id], [0, ps.id], 'right'])
+  ps.buttons[15].pressed = xbox.buttons[0].pressed = false
+  xbox.axes[0] = 0
+  frame()
+  state.owner = 1
+  xbox.buttons[14].pressed = true
+  frame()
+  frame(400)
+  xbox.buttons[0].pressed = true
+  frame()
+  assert.deepEqual(state.moves, ['right', 'left', 'left', 'ok'])
+})
+
+test('releasing one side of a held D-pad chord cannot become a fresh command for the next owner', t => {
+  const { ps, xbox, frame, state } = menuControls(t)
+  state.screen = 'setup'
+  state.owner = 0
+  frame()
+  xbox.buttons[14].pressed = xbox.buttons[15].pressed = true
+  frame()
+  state.owner = 1
+  xbox.buttons[14].pressed = false
+  frame()
+  frame(800)
+  assert.deepEqual(state.events, [[0, ps.id]])
+  xbox.buttons[15].pressed = false
+  frame()
+  xbox.buttons[15].pressed = true
+  frame()
+  assert.deepEqual(state.moves, ['right'])
+})
+
+test('a solo driver on the second pad returns to J2 in split and cannot carry setup input into the race', t => {
+  const { ps, xbox, frame, state, controls: { read, reset, connected } } = menuControls(t)
+  state.screen = 'guide'
+  frame()
+  xbox.buttons[0].pressed = true
+  frame()
+  xbox.buttons[0].pressed = false
+  state.screen = 'race'
+  assert.equal(connected(0, frame(), false), xbox)
+  state.screen = 'guide'
+  state.owner = 0
+  xbox.axes[0] = -1
+  xbox.buttons[7].value = .28
+  xbox.buttons[2].pressed = xbox.buttons[5].pressed = true
+  frame()
+  reset()
+  state.screen = 'race'
+  state.split = true
+  const start = frame()
+  assert.deepEqual(read(1, true, start), idle)
+  assert.equal(connected(0, start), ps)
+  xbox.axes[0] = xbox.buttons[7].value = 0
+  xbox.buttons[2].pressed = xbox.buttons[5].pressed = false
+  frame()
+  xbox.axes[0] = -1
+  xbox.buttons[7].value = .75
+  xbox.buttons[11].pressed = true
+  const live = frame()
+  assert.deepEqual(read(0, true, live), idle)
+  assert.deepEqual(read(1, true, live), { ...idle, steer: -1, gas: .75 })
+  assert.deepEqual(state.cameras, [1])
+})
+
+for (const screen of ['setup', 'race']) {
+  test('split ' + screen + ' keeps J2 on a reverse reconnect and prefers known seats to spares', t => {
+    for (const twin of [false, true]) {
+      const { root, controls, ps, xbox, state, frame, devices } = menuControls(t)
+      if (twin) xbox.id = ps.id
+      state.screen = screen
+      if (screen === 'race') state.split = true
+      else state.owner = 1
+      frame()
+      const drop = p => {
+        root.dispatchEvent(Object.assign(new Event('gamepaddisconnected'), { gamepad: p }))
+        devices[p.index] = null
+      }
+      drop(ps)
+      drop(xbox)
+      frame()
+      const index = twin ? xbox.index : 3
+      const second = devices[index] = pad(index, xbox.id)
+      second.axes[0] = 1
+      const alone = frame()
+      assert.equal(controls.connected(0, alone), undefined)
+      assert.equal(controls.connected(1, alone), second)
+      assert.deepEqual(controls.read(1, true, alone), idle)
+      second.axes[0] = 0
+      const first = devices[0] = pad(0, ps.id)
+      frame()
+      second.buttons[screen === 'race' ? 11 : 0].pressed = true
+      frame()
+      if (screen === 'race') assert.deepEqual(state.cameras, [1])
+      else assert.deepEqual(state.moves, ['ok'])
+      drop(second)
+      devices[1] = pad(1, xbox.id)
+      const returned = devices[index] = pad(index, xbox.id)
+      const trio = frame()
+      assert.equal(controls.connected(0, trio), first)
+      assert.equal(controls.connected(1, trio), returned)
+    }
+  })
+}
+
+test('a new second pad joining as the first drops leaves the first seat free to return', t => {
+  const { state, devices, ps, xbox, controls, frame } = menuControls(t)
+  state.screen = 'setup'
+  state.owner = 0
+  devices[2] = null
+  frame()
+  devices[0] = null
+  devices[2] = xbox
+  frame()
+  assert.equal(controls.connected(0), undefined)
+  assert.equal(controls.connected(1), xbox)
+  devices[0] = ps
+  frame()
+  assert.equal(controls.connected(0), ps)
+  assert.equal(controls.connected(1), xbox)
 })
 
 test('diagonals stay stable, holds repeat on time and a slow frame never skips options', (t) => {
@@ -1491,10 +1713,16 @@ test('menu shortcuts stay contextual and opening a race with Options cannot repl
   key('PageUp')
   state.screen = 'setup'
   for (const i of [2, 3, 4, 5, 6, 7]) press(i)
-  assert.deepEqual(state.moves, ['tabNext', 'tabPrev', 'name', 'random', 'tabPrev', 'tabNext', 'seatPrev', 'seatNext'])
-  state.screen = 'bindings'
+  state.screen = 'browse'
   press(6)
-  assert.equal(state.moves.at(-1), 'seatPrev')
+  press(7)
+  assert.deepEqual(state.moves, ['tabNext', 'tabPrev', 'name', 'random', 'tabPrev', 'tabNext'])
+  for (const screen of ['bindings', 'settings']) {
+    state.screen = screen
+    press(6)
+    press(7)
+    assert.deepEqual(state.moves.slice(-2), ['seatPrev', 'seatNext'])
+  }
   state.screen = 'setup'
   xbox.buttons[7].value = 1
   frame()
@@ -1769,6 +1997,162 @@ test('an explicit disconnect or changed native ID cannot transfer a seat to a ra
     radio.mirror = stopped ? native : pad(0, 'Other')
     assert.notEqual(controls.connection(0, poll(16)), seat)
     assert.deepEqual(changes, [[1, false], [1, true]])
+  }
+})
+
+function mirroredSeat(t) {
+  const fixture = menuControls(t)
+  const { state, devices, frame, controls } = fixture
+  state.screen = 'race'
+  state.split = true
+  const mirror = pad(3, 'DualSense Wireless Controller')
+  const radio = devices[0] = { ...pad(1000, 'DualSense'), sony: true, mirror }
+  devices[2] = null
+  function driveFirst(active) {
+    active.buttons[7].value = .82
+    active.buttons[11].pressed = true
+    const live = frame()
+    assert.equal(controls.read(0, true, live).gas, .82)
+    assert.deepEqual(controls.read(1, true, live), idle)
+    assert.deepEqual(state.cameras, [0])
+  }
+  return { ...fixture, mirror, radio, driveFirst }
+}
+
+test('a full disconnect then browser-first reconnect returns the radio driver to J1 on either index', t => {
+  for (const index of [3, 4]) {
+    const { root, controls, devices, state, radio, mirror, frame, driveFirst } = mirroredSeat(t)
+    radio.confirmedMirror = mirror
+    const before = controls.connection(0, frame())
+    mirror.connected = false
+    devices.length = 0
+    root.dispatchEvent(Object.assign(new Event('gamepaddisconnected'), { gamepad: mirror }))
+    frame()
+    assert.equal(state.changes.at(-1)[3], true)
+    const back = devices[0] = pad(index, mirror.id)
+    root.dispatchEvent(Object.assign(new Event('gamepadconnected'), { gamepad: back }))
+    back.axes[0] = 1
+    const raw = frame()
+    const seat = controls.connection(0, raw)
+    assert.ok(seat && seat !== before)
+    assert.deepEqual(controls.read(0, true, raw), idle)
+    const enhanced = devices[0] = { ...pad(1001, radio.id), mirror: back, sony: true }
+    assert.equal(controls.connection(0, frame()), seat)
+    driveFirst(enhanced)
+    assert.equal(state.changes.length, 3)
+  }
+})
+
+test('an exact confirmed browser alias recovers J2 ahead of model guesses but behind a direct match', t => {
+  for (const role of ['confirmed', 'incoming', 'both', 'direct', 'provisional', 'moved', 'replaced']) {
+    const { controls, devices, radio, mirror, frame } = mirroredSeat(t)
+    const browser = pad(mirror.index, mirror.id)
+    if (role !== 'provisional') radio.confirmedMirror = mirror
+    devices[0] = pad(role === 'direct' ? mirror.index : 0, mirror.id)
+    devices[2] = role === 'incoming' ? mirror : radio
+    frame()
+    devices.length = 0
+    frame()
+    if (role === 'moved') browser.index++
+    if (role === 'replaced') browser.id = 'Different model'
+    const incoming = role === 'incoming' || role === 'both'
+      ? { ...pad(1001, 'New radio'), sony: true, mirror: browser, confirmedMirror: browser }
+      : browser
+    devices[0] = incoming
+    const pair = frame()
+    const slot = ['confirmed', 'incoming', 'both'].includes(role) ? 1 : 0
+    assert.equal(controls.connected(slot, pair), incoming, role)
+    assert.equal(controls.connected(1 - slot, pair), undefined, role)
+  }
+})
+
+test('a virtual Sony seat hands back to its current mirror without an interruption or held input', t => {
+  for (const source of ['radio', 'waiting', 'native']) {
+    const { state, devices, mirror, radio, controls, frame, driveFirst } = mirroredSeat(t)
+    const seat = controls.connection(0, frame())
+    radio.buttons[5].pressed = radio.buttons[2].pressed = true
+    const queued = controls.read(0, true, frame(), true)
+    controls.queueItem(0, queued, seat)
+    assert.ok(queued.use && queued.drift)
+    if (source !== 'radio') {
+      const waiting = source === 'waiting'
+      devices[0] = { ...pad(radio.index, radio.id), mirror, sony: waiting, awaitingInput: waiting }
+      frame()
+    }
+    const raw = devices[0] = pad(mirror.index, mirror.id)
+    raw.axes[0] = 1
+    raw.buttons[7].value = .28
+    raw.buttons[11].pressed = raw.buttons[9].pressed = true
+    const live = frame()
+    assert.equal(controls.connection(0, live), seat)
+    assert.equal(controls.connected(1, live), undefined)
+    assert.equal(state.changes.length, 1)
+    const first = controls.read(0, true, live)
+    controls.queueItem(0, first, seat)
+    assert.deepEqual(first, idle)
+    assert.deepEqual(state.cameras, [])
+    assert.deepEqual(state.moves, [])
+    raw.axes[0] = raw.buttons[7].value = 0
+    raw.buttons[11].pressed = raw.buttons[9].pressed = false
+    frame()
+    driveFirst(raw)
+  }
+})
+
+test('release cannot claim a stale, unplugged, replaced or separately seated native controller', t => {
+  for (const reason of ['stale', 'gone', 'unplugged', 'replaced', 'occupied']) {
+    const { root, state, devices, mirror, controls, frame } = mirroredSeat(t)
+    if (reason === 'occupied') devices[2] = mirror
+    const before = frame()
+    const seat = controls.connection(0, before)
+    const other = controls.connection(1, before)
+    if (reason === 'stale') {
+      delete devices[0].mirror
+      frame()
+    }
+    if (reason === 'gone') mirror.connected = false
+    if (reason === 'unplugged') root.dispatchEvent(Object.assign(new Event('gamepaddisconnected'), { gamepad: mirror }))
+    devices[0] = other ? null : pad(mirror.index, reason === 'replaced' ? 'Xbox' : mirror.id)
+    const live = frame()
+    assert.notEqual(controls.connection(0, live), seat)
+    assert.notEqual(controls.connection(1, live), seat)
+    if (other) assert.equal(controls.connection(1, live), other)
+    assert.deepEqual(state.changes.at(-1), [1, true, live, true])
+  }
+})
+
+test('only the proven mirror can return during its brief browser sampling gap', t => {
+  for (const reason of ['live', 'expired', 'unplugged', 'ambiguous']) {
+    const { root, devices, mirror, radio, controls, frame } = mirroredSeat(t)
+    const seat = controls.connection(0, frame())
+    delete radio.mirror
+    radio.mirrorGap = { pad: mirror, until: 96 }
+    frame()
+    if (reason === 'unplugged') root.dispatchEvent(Object.assign(new Event('gamepaddisconnected'), { gamepad: mirror }))
+    devices[0] = mirror
+    if (reason === 'ambiguous') devices[2] = pad(2, mirror.id)
+    const live = frame(reason === 'expired' ? 64 : 16)
+    assert.equal(controls.connection(0, live) === seat, reason === 'live')
+  }
+})
+
+test('a delayed mirror match keeps the earlier seat, regardless of which stream arrived first', t => {
+  for (const radioFirst of [true, false]) {
+    const { state, devices, mirror, radio, controls, frame, driveFirst } = mirroredSeat(t)
+    delete radio.mirror
+    devices[0] = radioFirst ? radio : mirror
+    devices[2] = radioFirst ? mirror : radio
+    const first = controls.connection(0, frame())
+    radio.mirror = mirror
+    devices[radioFirst ? 2 : 0] = null
+    const merged = frame()
+    assert.equal(controls.connection(0, merged), first)
+    assert.equal(controls.connected(1, merged), undefined)
+    assert.deepEqual(state.changes.at(-1), [1, false, merged, false])
+    driveFirst(radio)
+    devices.splice(0, devices.length, mirror)
+    assert.equal(controls.connection(0, frame()), first)
+    assert.equal(state.changes.length, 2)
   }
 })
 

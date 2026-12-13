@@ -70,7 +70,7 @@ function menuShortcut(screen, pressed) {
     if (pressed & (1 << 2)) return 'name'
     if (pressed & (1 << 3)) return 'random'
   }
-  if (screen === 'setup' || screen === 'browse' || screen === 'bindings' || screen === 'settings') {
+  if (screen === 'bindings' || screen === 'settings') {
     if (pressed & (1 << 6)) return 'seatPrev'
     if (pressed & (1 << 7)) return 'seatNext'
   }
@@ -222,8 +222,10 @@ export function createControls({ window, signal, settings }) {
       return []
     }
   }
+  let pollDevices
   function pads() {
     if (suspended) return []
+    if (pollDevices) return pollDevices
     const list = browserPads()
     return transformPads ? transformPads(list, unplugged) : list
   }
@@ -278,12 +280,12 @@ export function createControls({ window, signal, settings }) {
     }
   }
 
-  function sample(seat, pad, test, refocused, slot) {
+  function sample(seat, pad, test, refocused, slot, inactive) {
     const { buttons, axes } = pad
     const held = buttonMask(buttons)
     seat.pressed = held & ~seat.held
     seat.held = held
-    if (refocused || seat.fresh) {
+    if (inactive || refocused || seat.fresh) {
       // Even light pressure can hold a remapped pedal below a digital press.
       const { triggerZone } = getBindings()[slot]
       seat.consumed = held
@@ -296,21 +298,35 @@ export function createControls({ window, signal, settings }) {
         if (!trigger(pad, index, slot)) seat.consumed &= ~(1 << index)
       }
     }
-    if (refocused || seat.waitForCenter) {
+    if (inactive || refocused || seat.waitForCenter) {
       const { axis, deadzone } = getBindings()[slot]
       seat.waitForCenter = !!steeringInput(pad, axis, deadzone)
     }
-    const dpad = direction(
-      ((held >> 15) & 1) - ((held >> 14) & 1),
-      ((held >> 13) & 1) - ((held >> 12) & 1),
-      seat.dpad
-    )
     const stick = direction(axes[0] || 0, axes[1] || 0, seat.stick)
     const right = direction(axes[2] || 0, axes[3] || 0, seat.right)
-    seat.active = seat.pressed || (stick && stick !== seat.stick) || (right && right !== seat.right)
+    // The next owner must release each control held while waiting. Mask
+    // individual buttons before resolving opposing D-pad directions.
+    if (inactive) {
+      seat.muted = seat.consumed
+      seat.waitStick = stick
+      seat.waitRight = right
+    } else if (seat.muted || seat.waitStick || seat.waitRight) {
+      seat.muted &= seat.consumed
+      seat.waitStick &&= stick
+      seat.waitRight &&= right
+    }
+    const live = held & ~seat.muted
+    seat.pressed &= live
+    const dpad = direction(
+      ((live >> 15) & 1) - ((live >> 14) & 1),
+      ((live >> 13) & 1) - ((live >> 12) & 1),
+      seat.dpad
+    )
+    const motion = !seat.waitStick && stick
+    seat.active = seat.pressed || (motion && motion !== seat.stick) || (!seat.waitRight && right && right !== seat.right)
     // Track both sources while testing, so releasing the D-pad or leaving
     // diagnostics cannot replay a stick movement in the next menu.
-    seat.direction = dpad || (!test && stick)
+    seat.direction = dpad || (!test && motion)
     seat.moved = seat.direction && (dpad ? dpad !== seat.dpad : stick !== seat.stick)
     seat.dpad = dpad
     seat.stick = stick
@@ -322,7 +338,7 @@ export function createControls({ window, signal, settings }) {
   }
 
   function bind({
-    menu, nav, pause, changed, unlock, device, testing, view, transform, alive, camera,
+    menu, menuOwner, nav, pause, changed, unlock, device, testing, view, transform, alive, camera,
     suspend, resume, canvas, players = () => menu() ? 0 : 1,
   }) {
     localPlayers = players
@@ -339,6 +355,32 @@ export function createControls({ window, signal, settings }) {
       },
     })
     const assigned = []
+    function assign(pad, slot) {
+      // The first driver on a new seat can steer immediately. A returning
+      // controller must center the stick before driving again.
+      const seat = { slot, index: pad.index, id: pad.id, fresh: true, waitForCenter: !!assigned[slot] }
+      assigned[slot] = seat
+      mapping.set(pad.index, seat)
+    }
+    function sameSource(a, b) {
+      return a && b && a.index === b.index && a.id === b.id
+    }
+    // Both APIs may reconnect in either order. Prefer a direct identity,
+    // then exact identities previously proven to be the same controller,
+    // before falling back to the original model or admitting a spare.
+    function restoreSeats(devices) {
+      for (const match of ['direct', 'alias', 'model']) for (const prior of assigned) {
+        if (!prior || mapping.get(prior.index) === prior) continue
+        const pad = devices.find(p => {
+          if (mapping.has(p.index)) return false
+          if (match === 'direct') return sameSource(p, prior)
+          if (match === 'model') return p.id === prior.id
+          return sameSource(p, prior.confirmedMirror) || sameSource(p.confirmedMirror, prior) ||
+            sameSource(p.confirmedMirror, prior.confirmedMirror)
+        })
+        if (pad) assign(pad, prior.slot)
+      }
+    }
     let repeat, fallback, recovering = false, refocused = false
     const cancel = () => {
       repeat = null
@@ -546,11 +588,61 @@ export function createControls({ window, signal, settings }) {
     for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'])
       touch.addEventListener(name, end, { signal })
 
+    // A virtual Sony controller can replace its browser mirror, then
+    // hand back to that exact live input when enhanced mode ends.
+    function handoffMirror(seat, devices, now) {
+      const { index, mirrorGap } = seat
+      let mirror = seat.mirror
+      // A proven mirror may miss one browser poll. Its radio owns the
+      // deadline and revokes this allowance on an unplug or ambiguity.
+      if (!mirror && mirrorGap?.until > now &&
+          !devices.some(p => p.id === mirrorGap.pad.id && p.index !== mirrorGap.pad.index))
+        mirror = mirrorGap.pad
+      const next = devices.find(p => p.connected && !unplugged.has(p.index) && (
+        (p.mirror?.connected && sameSource(p.mirror, seat)) ||
+        (mirror?.connected && sameSource(mirror, p) &&
+          !p.sony && !p.mirror && !p.awaitingInput && !mapping.has(p.index))
+      ))
+      if (!next) return false
+      const alias = mapping.get(next.index)
+      if (alias) {
+        // A delayed positive match can reveal that the two seats came
+        // from one controller. Keep the earlier seat, including its profile.
+        if (alias.id !== next.id) return false
+        const first = mapping.values().next().value
+        const extra = first === seat ? alias : seat
+        if (primarySlot === extra.slot) primarySlot = first.slot
+        if (repeat?.seat === extra) cancel()
+        clearPadTaps(extra)
+        assigned[extra.slot] = undefined
+        mapping.delete(extra.index)
+        if (extra === seat) return true
+      }
+      if (repeat?.seat === seat) cancel()
+      mapping.delete(index)
+      seat.index = next.index
+      seat.id = next.id
+      seat.awaitingInput = true
+      clearPadTaps(seat)
+      mapping.set(next.index, seat)
+      return true
+    }
+
     function poll(now) {
       if (signal.aborted) return []
       updateFocus()
       if (suspended) return []
-      const devices = pads()
+      // Menu callbacks may open another driver's setup before this poll
+      // returns. Keep their prompts on the same neutralized seat snapshot.
+      pollDevices = pads()
+      try {
+        return dispatch(now, pollDevices)
+      } finally {
+        pollDevices = undefined
+      }
+    }
+
+    function dispatch(now, devices) {
       // A spare can replace a disconnected pad in the same poll. Preserve
       // the other seat and report the loss even when the count stays equal.
       const count = devices.length || mapping.size || recovering ? players() : 0
@@ -593,20 +685,7 @@ export function createControls({ window, signal, settings }) {
           // A disconnect event already stopped the old motor. The same
           // index can have a new adapter by the time this frame runs.
           if (!stopped) stopRumble(index, id)
-          // Sony can replace a single neutral native sample with its
-          // enhanced stream. Only follow that exact handoff. Explicit
-          // disconnects, changed IDs and already assigned pads stay separate.
-          const next = !stopped && devices.find(p => p.mirror?.index === index &&
-            p.mirror.id === id && !mapping.has(p.index))
-          if (next) {
-            mapping.delete(index)
-            seat.index = next.index
-            seat.id = next.id
-            seat.awaitingInput = true
-            clearPadTaps(seat)
-            mapping.set(next.index, seat)
-            continue
-          }
+          if (!stopped && handoffMirror(seat, devices, now)) continue
           issues[slot] = stopped ? 'disconnected' : unavailable ? 'unavailable'
             : devices.some(p => p.index === index) ? 'replaced'
             : seat.sony && seat.awaitingInput ? 'sony-gap' : 'missing'
@@ -626,12 +705,18 @@ export function createControls({ window, signal, settings }) {
         if (!devices.some((p) => p.index === native || p.index === index)) replacements.delete(native)
       if (count !== 1) recovering = false
       else if (driverLost) recovering = true
+      const owner = menuOwner?.()
+      const split = count === 2 || (count === 0 && owner !== undefined)
+      if (split && assigned.length && mapping.size < 2 && devices.length > mapping.size)
+        restoreSeats(devices)
       for (const p of devices) {
         if (mapping.size === 2) break
         if (mapping.has(p.index)) continue
         let slot = 0
         const other = mapping.size && mapping.values().next().value
         if (other) slot = 1 - other.slot
+        // A second controller can join in the same poll the first drops.
+        else if (split && lost && assigned[0] && !assigned[1]) slot = 1
         else if (recovering) {
           // If both pads dropped, reconnect order cannot identify the driver.
           // Prefer the model, using the last index to distinguish twins.
@@ -639,9 +724,7 @@ export function createControls({ window, signal, settings }) {
           slot = spare && spare.id === p.id && (driver?.id !== p.id || spare.index === p.index)
             ? spare.slot : primarySlot
         }
-        // A second player joining on a new seat can steer immediately.
-        // Only a replacement must return the stick to neutral first.
-        assigned[slot] = { slot, index: p.index, id: p.id, fresh: true, waitForCenter: !!assigned[slot] }
+        assign(p, slot)
         // A returning native stream may now have a new browser index.
         // Only a newly seen match can take over for an unavailable solo
         // driver, after held controls return to neutral.
@@ -652,7 +735,6 @@ export function createControls({ window, signal, settings }) {
           fallback = { driver: other, native: assigned[slot], until: now + padGapMs }
           assigned[slot].waitForCenter = true
         }
-        mapping.set(p.index, assigned[slot])
       }
       let handoff, substitute
       if (fallback) {
@@ -682,7 +764,7 @@ export function createControls({ window, signal, settings }) {
       if (pending) {
         cancel()
         if ((view && view() !== 'bindings') ||
-            (lost && pending.seat && mapping.get(pending.seat.index) !== pending.seat)) pending.finish(null)
+            (pending.seat && mapping.get(pending.seat.index) !== pending.seat)) pending.finish(null)
       }
       if (!mapping.size) {
         cancel()
@@ -701,7 +783,7 @@ export function createControls({ window, signal, settings }) {
       const target = pending?.type === 'buttons' && capturePad(pending.slot, devices)
       const test = inMenu && testing?.()
       const blocked = (count === 1 ? driverLost : lost) || refocused
-      if (lost || refocused || !inMenu || (repeat && repeat.view !== view?.())) cancel()
+      if (lost || refocused || !inMenu || (repeat && (repeat.view !== screen || repeat.owner !== owner))) cancel()
       let command, cameras = 0
       for (const p of devices) {
         const seat = mapping.get(p.index)
@@ -715,12 +797,17 @@ export function createControls({ window, signal, settings }) {
         if (seat === handoff || switched) clearPadTaps(seat)
         if (p.awaitingInput && !seat.awaitingInput && seat.sony && !refocused)
           issues[seat.slot] = 'sony-gap'
+        // A live native fallback also uses the virtual seat's index.
+        seat.mirror = p.mirror
+        seat.mirrorGap = p.mirrorGap
+        seat.confirmedMirror = p.confirmedMirror ?? p.mirrorGap?.pad
         if (!p.awaitingInput) seat.sony = p.sony ? p : undefined
         seat.awaitingInput = p.awaitingInput
         const profile = profileSlot(seat.slot, count)
         // A spare taking over solo may already have deflected sticks or a
         // partially held pedal. Require release before it can drive.
-        sample(seat, p, test, refocused || restored || seat === handoff || (driverLost && count === 1), profile)
+        const inactive = inMenu && owner !== undefined && owner !== seat.slot
+        sample(seat, p, test, refocused || restored || seat === handoff || (driverLost && count === 1), profile, inactive)
         if (switched && previous?.nativeButtons && !blocked && !inMenu && !pending)
           restorePedals(seat, previous, profile)
         // A menu may close between polls. Check the first live sample
@@ -736,7 +823,7 @@ export function createControls({ window, signal, settings }) {
           consumeHeld(seat)
         if (seat.fresh) {
           seat.fresh = false
-          device?.(seat.slot, p)
+          if (!inactive) device?.(seat.slot, p)
           continue
         }
         // A neutral placeholder is neither a live sample nor a release.
@@ -745,7 +832,7 @@ export function createControls({ window, signal, settings }) {
           if (p === target) pending.finish(null)
           continue
         }
-        if (blocked || restored || seat === handoff) continue
+        if (inactive || blocked || restored || seat === handoff) continue
         if (pending) {
           captureButton(pending, p === target, seat, now)
           continue
@@ -798,7 +885,8 @@ export function createControls({ window, signal, settings }) {
         if (button) cancel()
         else {
           command.next = now + (command === repeat ? 120 : 365)
-          command.view = view?.()
+          command.view = screen
+          command.owner = owner
           repeat = command
         }
         if ((!solo && (action === 'ok' || action === 'proceed')) ||

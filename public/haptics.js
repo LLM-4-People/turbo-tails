@@ -101,7 +101,12 @@ export function createHaptics({ getBindings, signal }) {
     stopRumble()
   }, { once: true })
 
+  // A live browser mirror can keep the same logical seat while Sony
+  // reports are silent. Use only its own physical motor in that interval.
+  const motorPad = pad => pad?.sony ? pad : pad?.mirror ?? pad
+
   function rumbleAdapter(pad) {
+    pad = motorPad(pad)
     const entry = pad?.connected && adapters.get(pad.index)
     if (entry && entry.id === pad.id) return entry.motor
   }
@@ -122,6 +127,8 @@ export function createHaptics({ getBindings, signal }) {
     if (!pad?.connected || pad.awaitingInput || signal?.aborted) return
     const chosen = rumbleAdapter(pad)
     if (chosen) return chosen
+    pad = motorPad(pad)
+    if (!pad.connected) return
     try {
       const a = pad.vibrationActuator
       if (usable(a)) return a
@@ -133,9 +140,10 @@ export function createHaptics({ getBindings, signal }) {
 
   function rumbleStatus(pad) {
     if (!pad?.connected) return 'missing'
-    if (!actuator(pad)) return 'unavailable'
+    const motor = actuator(pad)
+    if (!motor) return 'unavailable'
     const state = motors.get(pad.index)
-    return state && state.id === pad.id && state.status ? state.status : 'ready'
+    return state?.motor === motor && state.id === pad.id && state.status ? state.status : 'ready'
   }
 
   function canRumble(pad) {
@@ -202,6 +210,10 @@ export function createHaptics({ getBindings, signal }) {
     state.active?.cancel?.()
     const request = { motor }
     state.active = request
+    if (state.motor !== motor) {
+      state.motor = motor
+      state.status = undefined
+    }
     if (test) state.status = 'testing'
     let timer
     try {
@@ -263,7 +275,7 @@ export function createHaptics({ getBindings, signal }) {
     if (!pad.connected) return stopRumble(pad.index)
     if (p.finish || p.bot || !gain) return cancel(pad.index)
     const state = output(pad)
-    if (state.status === 'unsupported' || tick <= state.tick) return
+    if (tick <= state.tick) return
     const last = state.tick
     state.tick = tick
     const charged = p.charge >= driftThreshold
@@ -312,12 +324,16 @@ export function createHaptics({ getBindings, signal }) {
     }
     const cue = pulses[name]
     if (!cue) return
-    const priority = cue[3] || 1
-    if (now < state.until && priority <= state.priority) return
-    if (now - state.last < spacing[priority]) return
-    if (name === state.name && now - state.last < (priority === 1 ? 850 : 280)) return
+    // Prediction history follows the seat, but a failed native pulse
+    // must never silence a different motor when Bluetooth resumes.
     const motor = actuator(pad)
     if (!motor) return
+    const priority = cue[3] || 1
+    if (state.motor === motor) {
+      if (state.status === 'unsupported' || (now < state.until && priority <= state.priority)) return
+      if (now - state.last < spacing[priority]) return
+      if (name === state.name && now - state.last < (priority === 1 ? 850 : 280)) return
+    }
     state.priority = priority
     state.last = now
     state.name = name

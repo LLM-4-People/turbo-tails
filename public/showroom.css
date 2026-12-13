@@ -115,34 +115,87 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
   width: auto;
   padding: 0 0.8em;
 }
-.slots {
+/* One progress strip, separate from the controls that move focus.
+   Size it to the space left by the translated heading and name field. */
+.split-steps {
   grid-area: 1/2;
-  justify-self: center;
+  container: split-steps / inline-size;
+  display: flex;
+  justify-content: center;
   position: relative;
-  flex-wrap: nowrap;
-  gap: 0.7vmin;
+  min-width: 0;
 }
-.slots button {
-  min-height: var(--control);
+.slots {
+  display: flex;
+  margin: 0;
+  list-style: none;
+  padding: .16em;
+  gap: .14em;
+  align-items: center;
+  height: var(--control);
+  font-size: clamp(11px, min(2.35vmin, 6cqw), 40px);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
   border-radius: 999px;
-  padding: 0.25em 0.92em 0.25em 0.25em;
-  font-size: clamp(13px, 2vmin, 38px);
+  border: var(--line);
+  background: var(--plate);
+  box-shadow: var(--relief);
+}
+.slots li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: .35em;
+  padding-inline: .17em .63em;
+  border-radius: inherit;
+  height: 100%;
+  color: #d0e7ff;
+}
+.slots .on {
+  background: var(--cool);
+  color: var(--ink);
+  box-shadow: inset 0 -.12em #56cdf8, 0 .1em .3em #00113299;
 }
 .slots .avatar {
-  width: 1.9em;
+  width: 1.68em;
 }
-.slots p {
+.slots li:last-child {
+  padding-left: .6em;
+}
+.slots .done .icon {
   position: absolute;
-  top: 100%;
-  left: 50%;
-  translate: -50%;
+  left: 1.12em;
+  bottom: -.08em;
+  width: 1em;
+  height: 1em;
+  background: #76ffcf;
+  color: var(--ink);
+  border-radius: 50%;
+  box-shadow: 0 0 0 .1em var(--ink);
+}
+.split-steps #pads {
+  position: absolute;
+  top: calc(100% + .33em);
   width: max-content;
-  color: white;
-  margin-top: 0.4em;
-  background: #061737b3;
-  padding: 0.25em 0.9em;
-  font-size: clamp(11px, 1.7vmin, 32px);
+  color: var(--ice);
+  background: #061737e0;
+  padding: .21em .77em;
+  font-size: clamp(11px, 1.86vmin, 32px);
+  font-weight: 700;
   border-radius: 3em;
+}
+@container split-steps (width < 185px) {
+  .slots li {
+    gap: .21em;
+    padding-right: .39em;
+  }
+}
+@container split-steps (width < 164px) {
+  .slots li:last-child .seat-name {
+    position: absolute;
+    clip-path: inset(100%);
+  }
 }
 .showroom {
   grid-area: 2 / 1 / 3 / -1;
@@ -157,8 +210,11 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
   width: 66%;
   height: 60%;
 }
+.setup {
+  --rail-width: clamp(39%, 72dvh, 45%);
+}
 .rail {
-  width: clamp(39%, 72dvh, 45%);
+  width: var(--rail-width);
   height: 100%;
   display: grid;
   grid-auto-rows: minmax(0, 1fr);
@@ -346,6 +402,59 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
 }
 .showroom:not(:has(.map)) .browse .miniature {
   width: min(31cqw, 90cqh);
+}
+/* In split setup the route belongs beside the scenery. Use the same rail
+   geometry for both and keep the cup and rules buttons in their usual slot. */
+.split-steps + .setup .course-tools {
+  display: contents;
+}
+.split-steps + .setup .course-actions {
+  grid-area: inherit;
+  place-self: inherit;
+  width: inherit;
+  position: inherit;
+  right: inherit;
+  bottom: inherit;
+  z-index: inherit;
+}
+.split-steps + .setup .course-tools .course-chart {
+  grid-area: 2 / 1 / 3 / -1;
+  place-self: center start;
+  margin-top: var(--rail-top, 0px);
+  margin-left: calc(.7 * var(--rail-width));
+  width: min(.37 * var(--rail-width), 51dvh);
+  translate: -50% -55%;
+  z-index: 3;
+}
+.rail > .circuit:only-child .browse {
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+  height: min(94%, 96cqw);
+  gap: min(2cqw, 2cqh);
+}
+.rail > .circuit:only-child .miniature {
+  display: block;
+  right: 16cqw;
+  width: min(51cqw, 63cqh, 89cqh - 64px);
+}
+.rail > .circuit:only-child .lane-copy {
+  flex: none;
+  width: 100%;
+  justify-items: center;
+  gap: min(1cqw, 1.25cqh);
+}
+.rail > .circuit:only-child .lane-title {
+  font-size: clamp(10px, min(3cqw, 3.5cqh), 38px);
+  max-width: 100%;
+}
+.rail > .circuit:only-child .lane-name b {
+  font-size: min(8cqw, 9.5cqh, 104px);
+  white-space: normal;
+  text-wrap: balance;
+}
+.rail > .circuit:only-child .quirk {
+  font-size: clamp(11px, min(3.6cqw, 4.4cqh), 48px);
 }
 .miniature:after,
 .miniature i,
@@ -602,12 +711,6 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
   #modal[data-screen='setup'] h2 {
     font-size: 3.7vw;
   }
-  .slots button {
-    font-size: 1.6vw;
-  }
-  .slots p {
-    font-size: 1.65vw;
-  }
   .identity #name {
     font-size: clamp(16px, 1.9vw, 40px);
   }
@@ -617,8 +720,8 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
   .raceOptions p {
     font-size: clamp(11px, 1.2vw, 32px);
   }
-  .rail {
-    width: 45%;
+  .setup {
+    --rail-width: 45%;
   }
   .racers {
     width: min(34%, 32vmin);
@@ -649,16 +752,8 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
   .identity span {
     display: none;
   }
-  .slots button {
-    font-size: clamp(11px, 1.58vw, 14px);
-    padding: 0.25em 0.66em 0.25em 0.25em;
-  }
-  .slots p {
-    font-size: 10px;
-    margin-top: 0.23em;
-  }
-  .rail {
-    width: 43%;
+  .setup {
+    --rail-width: 43%;
   }
   .map .lane-name b {
     font-size: min(5.45cqw, 24cqh);
@@ -718,20 +813,8 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
     gap: 0;
     line-height: 1;
   }
-  .slots .avatar {
-    display: none;
-  }
-  .slots button {
-    padding: 0.24em 0.7em;
-  }
-  .slots p {
-    left: 90%;
-    max-width: 41vw;
-    text-wrap: balance;
-    text-align: center;
-  }
-  .rail {
-    width: 44%;
+  .setup {
+    --rail-width: 44%;
   }
   .racers {
     width: min(34%, max(143px, 32vmin));
@@ -776,7 +859,7 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
   #modal[data-screen='setup'] h2 {
     font-size: min(3.4vw, 17px);
   }
-  body[data-device] #modal[data-screen='setup'][open] header #padHints {
+  body[data-device] #modal[data-screen='setup'][open]:not(:has(.split-steps)) header #padHints {
     position: static;
     grid-area: 1/1;
     justify-self: end;
@@ -784,21 +867,8 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
     width: calc(100% - 32vw);
     padding-right: 0.25em;
   }
-  .slots {
-    grid-area: 1/1;
-    justify-self: start;
-  }
-  .slots p {
-    left: calc(100vw - var(--safe-left) - var(--safe-right));
-    translate: -100%;
-    max-width: 38vw;
-  }
-  [data-screen='setup']:has(.slots) h2 {
-    position: absolute;
-    clip-path: inset(100%);
-  }
-  .rail {
-    width: min(58%, 100% - 118px);
+  .setup {
+    --rail-width: min(58%, 100% - 118px);
   }
   .rail .quirk {
     font-size: 10px;
@@ -859,6 +929,16 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
     text-align: center;
   }
 }
+@media (aspect-ratio < 1/1), (max-width: 539px) {
+  .split-steps {
+    grid-area: 1/1;
+    justify-content: start;
+  }
+  [data-screen='setup']:has(.split-steps) h2 {
+    clip-path: inset(100%);
+    position: absolute;
+  }
+}
 @media (aspect-ratio < 1/1) {
   #modal[data-screen='setup'][open] {
     --gap: clamp(6px, 1.8vmin, 22px);
@@ -887,8 +967,15 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
     padding-inline: 0.86em;
     font-size: clamp(16px, 2.9vmin, 36px);
   }
+  .setup {
+    --rail-width: min(100%, 74dvh);
+    --rail-top: max(0px, var(--stage-end) - var(--control) - var(--gap) - var(--safe-top));
+  }
   .showroom {
-    padding-top: max(0px, calc(var(--stage-end) - var(--control) - var(--gap) - var(--safe-top)));
+    padding-top: var(--rail-top);
+  }
+  .split-steps + .setup .course-tools .course-chart {
+    margin-left: calc(50% + .2 * var(--rail-width));
   }
   .stage {
     inset: 8% 0 auto;
@@ -896,7 +983,6 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
     height: 32%;
   }
   .rail {
-    width: min(100%, 74dvh);
     margin-inline: auto;
   }
   .carousel .round {
@@ -948,24 +1034,6 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
   }
   .commit .action {
     font-size: clamp(16px, min(4.8vw, 3.2dvh), 42px);
-  }
-  .slots {
-    grid-area: 1/1;
-    justify-self: start;
-  }
-  [data-screen='setup']:has(.slots) h2 {
-    clip-path: inset(100%);
-    position: absolute;
-  }
-  .slots button {
-    font-size: clamp(11px, 3.05vmin, 25px);
-    padding: 0.16em 0.7em 0.16em 0.22em;
-    min-height: var(--control);
-  }
-  .slots p {
-    font-size: clamp(10px, 2.6vmin, 19px);
-    left: 0;
-    translate: 0;
   }
   .blocked #modal[data-screen='setup'] [data-go='listen'] {
     max-width: 45vw;
@@ -1046,9 +1114,6 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
   .carousel .round {
     font-size: clamp(16px, min(5.35cqw, 22cqh), 24px);
   }
-  .slots .avatar {
-    width: 1.65em;
-  }
 }
 @media (aspect-ratio < 1/1) and (max-height: 740px) {
   #modal[data-screen='setup'][open] {
@@ -1084,12 +1149,6 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
   }
 }
 @media (aspect-ratio < 1/1) and (max-width: 376px) {
-  .slots button {
-    padding: 0.22em 0.68em;
-  }
-  .slots .avatar {
-    display: none;
-  }
   .raceOptions h3 {
     font-size: 10px;
   }

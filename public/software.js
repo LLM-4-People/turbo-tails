@@ -609,7 +609,7 @@ function softwareScene(buffer, w, p, viewport, horizon, world, art, t, air, came
     quad(bill[0], bill[1], bill[2], bill[3], color, m, uv, f)
   }
   function driver(body, r, time, pose) {
-    const detail = r.id === p.id ? 1 : 0
+    const detail = camera.exhibit || r.id === p.id ? 1 : 0
     bones = joints(seatFrame(body), r, time, pose, false, bones)
     raster(surface, cast.model(r.skin, detail), bones, projection, light, 3, coverage * opacity)
     raster(surface, raceShell(r.car, detail), bodyFrame(body), projection, light, 3, coverage * opacity)

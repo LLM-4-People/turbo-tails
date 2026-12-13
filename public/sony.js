@@ -23,6 +23,9 @@ const releaseNotice = ok => ok
   : tr(words.padSonyReleaseFailed)
 const retryMs = [100, 300, 600]
 const maxRadioWaitMs = 16 * padGraceMs
+// Bluetooth reports and Chrome's gamepad snapshot can straddle a frame.
+const mirrorLagMs = 40
+const analogTolerance = 4 / 255
 const claimKey = Symbol('Sony handle')
 const newClaim = () => ({ held: false })
 
@@ -38,13 +41,17 @@ export function sonySupport({ window, signal, settings, save, controls, changed 
   const { hid } = navigator
   const { browserPads: getPads, getBindings, haptics } = controls
   const { rumbleAdapter, setRumbleAdapter } = haptics
+  // Samples from separate clocks may land between two analog reports.
+  // At rest the interval has zero width. Digital controls stay exact.
+  const outside = (value, a, b, tolerance) =>
+    value < Math.min(a, b) - tolerance || value > Math.max(a, b) + tolerance
   // Compare each control to its own previous reading, or to rest. A held
   // pedal cannot turn noise on another stick into proof of a live stream.
-  function moving(pad, previous) {
+  function moving(pad, previous, tolerance = 0, start = previous) {
     const { axes, buttons } = pad
     const profiles = getBindings()
     for (let i = 0; i < axes.length; i++) {
-      if (axes[i] === (previous?.axes[i] ?? 0)) continue
+      if (!outside(axes[i], previous?.axes[i] ?? 0, start?.axes[i] ?? 0, tolerance)) continue
       // Either driver can take the solo seat. Unbound sticks navigate menus.
       let zone = Infinity
       for (const profile of profiles)
@@ -55,6 +62,14 @@ export function sonySupport({ window, signal, settings, save, controls, changed 
     for (let i = 0; i < buttons.length; i++) {
       const button = buttons[i], before = previous?.buttons[i]
       if (button.value === (before?.value ?? 0) && button.pressed === !!before?.pressed) continue
+      // Chrome and the enhanced report use different digital thresholds
+      // for L2/R2. Compare their physical travel when checking a mirror.
+      if (tolerance && (i === 6 || i === 7)) {
+        const zone = Math.min(profiles[0].triggerZone, profiles[1].triggerZone)
+        if (outside(pressure(button, 0), pressure(before, 0), pressure(start?.buttons[i], 0), tolerance) &&
+            (pressure(button, zone) || pressure(before, zone))) return true
+        continue
+      }
       if (buttonDown(button) !== buttonDown(before)) return true
       for (const { buttons: { gas, brake }, triggerZone } of profiles)
         if ((gas.includes(i) || brake.includes(i)) && pressure(button, triggerZone) !== pressure(before, triggerZone))
@@ -82,7 +97,8 @@ export function sonySupport({ window, signal, settings, save, controls, changed 
   function label(pad) {
     // Both the tester and a delayed press must refer to the current input.
     const seat = link(pad)
-    if (!supported || pad?.awaitingInput || (pad?.sony && (seat?.view !== pad || seat.recoverUntil))) return ''
+    if (!supported || pad?.awaitingInput || (pad?.mirror && !pad.sony) ||
+        (pad?.sony && (seat?.view !== pad || seat.recoverUntil))) return ''
     if (pad && !seat && !sonyFilters.some(f => matches(pad.id, f.productId))) return ''
     if (releasing) return tr(words.padClosing)
     if (pending) return tr(words.padConnecting)
@@ -267,7 +283,7 @@ export function sonySupport({ window, signal, settings, save, controls, changed 
         id: pad ? pad.id : device.productName || words.nameDualSense,
       }
       s.virtual = prior?.virtual ?? !pad
-      s.independent = prior?.independent
+      s.peers = prior?.peers
       if (link(s.pad)) throw new PadError(tr(words.padBusy))
       if (output.reportId === 0x31) {
         s.input = ev => {
@@ -404,7 +420,7 @@ export function sonySupport({ window, signal, settings, save, controls, changed 
   }
   function rememberSeat(s, enhanced) {
     const prior = {
-      device: s.device, pad: s.pad, virtual: s.virtual, independent: s.independent,
+      device: s.device, pad: s.pad, virtual: s.virtual, peers: s.peers,
       view: s.input ? neutral(s.pad) : undefined, enhanced, radioWait: s.radioWait,
     }
     paused.set(s.device, prior)
@@ -426,6 +442,17 @@ export function sonySupport({ window, signal, settings, save, controls, changed 
     return false
   }
 
+  // Chrome can mutate a Gamepad between polls. A comparison needs the
+  // values at the time of the previous match, not another live reference.
+  function snapshot(p, out = { axes: [], buttons: [] }) {
+    for (let i = 0; i < p.axes.length; i++) out.axes[i] = p.axes[i]
+    for (let i = 0; i < p.buttons.length; i++) {
+      const button = out.buttons[i] ??= {}
+      button.pressed = p.buttons[i].pressed
+      button.value = p.buttons[i].value
+    }
+    return out
+  }
   // Windows can latch even a centred native sample when switching to
   // extended reports. A stale centre must not manufacture a button release.
   function guard(s, p, released = false) {
@@ -437,47 +464,184 @@ export function sonySupport({ window, signal, settings, save, controls, changed 
       frozen.delete(p.index)
       return
     }
-    const axes = [...p.axes], buttons = p.buttons.map(({ pressed, value }) => ({ pressed, value }))
+    const { axes, buttons } = snapshot(p)
     if (s.view) s.view.nativeButtons = buttons
     const handoffUntil = released ? performance.now() + padGraceMs : 0
     const view = s.placeholder ??= neutral(s.pad)
     frozen.set(p.index, {id: p.id, axes, buttons, handoffUntil, view})
   }
-  // An ambiguous poll cannot identify a mirror, but it can still prove
-  // which native pads are independent before their sticks return to centre.
-  function mirrorIndex(s, pads) {
-    if (!s.virtual) return -1
-    const independent = s.independent ??= new Map()
-    let candidate = -1, count = 0, retained = 0, arriving
+  // A continuous pedal or steering change may stay a frame ahead on
+  // either interface. Keep the last mismatched pair only, reusing it.
+  function echo(peer, p, radio, active) {
+    if (!radio) return
+    if (active && !moving(p, radio, analogTolerance)) {
+      peer.observed = undefined
+      return p
+    }
+    if (peer.ambiguous && !peer.bound) return
+    const awake = moving(radio)
+    if (!active && !awake) return
+    const now = performance.now()
+    let same
+    if (now - peer.observed <= mirrorLagMs) {
+      if (active && peer.radio && !moving(p, peer.radio, analogTolerance, radio)) same = p
+      else if (awake && !moving(radio, peer.raw, analogTolerance, p)) same = radio
+    }
+    peer.raw = snapshot(p, peer.raw)
+    peer.radio = snapshot(radio, peer.radio)
+    peer.observed = now
+    return same
+  }
+  // A frozen native sample does not become a second player when the
+  // radio moves. Give a known mirror a short lead on the next packet.
+  function independent(peer, p, s, radio) {
+    // The very first press can lead an idle radio by a frame too.
+    if (!peer.sample) {
+      if (!radio || peer.ambiguous || (moving(radio) &&
+          moving(p, radio, analogTolerance, null) && moving(radio, p, analogTolerance, null))) return true
+    } else {
+      if (!peer.bound) return true
+      if (!peer.rest && !moving(p, peer.sample)) return false
+    }
+    const now = performance.now()
+    return now >= (peer.deadline ??= now + mirrorLagMs) && (!peer.sample || now - s.time < mirrorLagMs)
+  }
+  // Reindexed native samples may belong to either of two explicitly
+  // paired radios. Require distinct matches unique to one live source.
+  function disputed(s, peer, p, sessions) {
+    for (const other of sessions.values()) {
+      if (other.device === s.device || other.device.productId !== s.device.productId) continue
+      peer.ambiguous = true
+      if (!p || !other.view || other.view.awaitingInput || other.recoverUntil ||
+          !moving(p, other.view, analogTolerance)) return true
+    }
+    return false
+  }
+  // Retain an unambiguous mirror through another pad joining. A second
+  // controller that ever moves independently keeps its seat, even if
+  // both drivers later hold the same throttle or steering angle.
+  function mirrorIndex(s, pads, unplugged, pos) {
+    s.mirrorGap = undefined
+    s.nativeMatch = undefined
+    // If the selected native slot is still present it is authoritative.
+    // Any siblings seen beside it are distinct even after it disappears.
+    if (pos >= 0 && pads.length === 1) {
+      s.peers?.clear()
+      return pos
+    }
+    const peers = s.peers ??= new Map()
+    let candidate = -1, mirror = -1, count = 0, arriving
+    let match = -1, matchesFound = 0
+    const radio = !s.recoverUntil && !s.view?.awaitingInput && s.view
     for (let j = 0; j < pads.length; j++) {
       const p = pads[j]
-      if (link(p) || !/dualsense|product:/i.test(p.id) || !matches(p.id, s.device.productId)) continue
+      if (p.sony || link(p) || !/dualsense|product:/i.test(p.id) || !matches(p.id, s.device.productId)) continue
       count++
-      if (independent.get(p.index) === p.id) retained++
-      else if (moving(p)) {
-        independent.set(p.index, p.id)
-        arriving = p.index
-        retained++
+      let peer = peers.get(p.index)
+      if (peer?.id !== p.id || unplugged?.has(p.index) || (peer.gap && peer.gap.until <= performance.now())) {
+        peer = { id: p.id, ambiguous: unplugged?.has(p.index) }
+        peers.set(p.index, peer)
+      }
+      peer.gap = undefined
+      if (pos >= 0) {
+        peer.bound = false
+        peer.independent = true
+      }
+      if (peer.independent) continue
+      const active = moving(p)
+      if (!peer.bound && (seats.size > 1 || paused.size) &&
+          (disputed(s, peer, active && p, seats) || disputed(s, peer, active && p, paused))) {
+        peer.sample = undefined
+        continue
+      }
+      // A live native control can predate the first Bluetooth report.
+      // Leave it usable without inferring two pads from a missing packet.
+      if (!s.view && !s.placeholder) {
+        if (active) {
+          peer.pending = true
+          peer.raw = snapshot(p, peer.raw)
+          peer.observed = performance.now()
+        }
+        continue
+      }
+      if (radio) peer.native = undefined
+      const same = echo(peer, p, radio, active)
+      // After a proven match, a live native fallback still belongs to
+      // this seat. Keep a latched sample quiet until the first change.
+      // Changing source invokes the normal held-input and camera guards.
+      if (!radio && peer.bound && peer.sample &&
+          (peer.native || (active && (peer.rest || moving(p, peer.sample))))) {
+        peer.native ??= { ...s.pad, mapping: 'standard' }
+        peer.native.axes = p.axes
+        peer.native.buttons = p.buttons
+        snapshot(p, peer.sample)
+        peer.rest = !active
+        peer.deadline = undefined
+      } else if (same) {
+        // The only matching pad can already be held on first sight.
+        // Twins and replacements need another distinct matching position.
+        if (!peer.ambiguous) candidate = j
+        if (peer.sample && moving(same, peer.sample, analogTolerance)) match = j
+        matchesFound++
+        peer.sample = snapshot(same, peer.sample)
+        peer.deadline = undefined
+        peer.rest = !active
+      } else if (!active && !peer.pending && (!peer.deadline || peer.sample)) {
+        if (!peer.sample) candidate = j
+        peer.deadline = undefined
+        peer.rest = true
+      } else if ((!active && peer.pending) || independent(peer, p, s, radio)) {
+        peer.independent = true
+        peer.bound = false
+        if (!peer.deadline) arriving = p.index
       } else candidate = j
+      peer.pending = false
+      if (peer.bound) mirror = j
     }
     // A disconnected or reassigned slot can later hold a real mirror.
-    if (retained < independent.size)
-      for (const [index, id] of independent)
-        if (!pads.some(p => p.index === index && p.id === id && !link(p))) independent.delete(index)
+    if (count < peers.size) for (const [index, peer] of peers) {
+      const pad = pads.find(p => p.index === index)
+      if (pad && !pad.sony && !link(pad) && pad.id === peer.id) continue
+      if (!pad && !count && peer.bound && peer.sample && !unplugged?.has(index)) {
+        const now = performance.now()
+        peer.gap ??= { pad: peer.pad, until: now + padGapMs }
+        if (now < peer.gap.until) {
+          s.mirrorGap = peer.gap
+          continue
+        }
+      }
+      peers.delete(index)
+    }
     // The restored WebHID name may differ from the browser's longer ID.
     // Only a new, unambiguous match can offer the waiting seat a fallback.
+    if (pos >= 0) return pos
     s.nativeMatch = count === 1 ? arriving : undefined
-    return count === 1 ? candidate : -1
+    if (mirror < 0 && matchesFound === 1) mirror = match
+    if (mirror < 0 && count === 1) mirror = candidate
+    if (mirror >= 0 && s.view) {
+      const owner = peers.get(pads[mirror].index)
+      owner.bound = true
+      owner.pad = pads[mirror]
+      // Even an idle twin already has its own slot. When the mirror
+      // disappears, the survivor must never become its replacement.
+      if (count > 1) for (const peer of peers.values()) if (peer !== owner) peer.independent = true
+    } else if (count > 1) {
+      for (const peer of peers.values()) peer.ambiguous = true
+    }
+    return mirror
   }
   // Identify only the native sample actually replaced in this poll.
   // Controls can then retain the seat across the handoff to Bluetooth.
   function present(s, pads, pos, view) {
-    if (s.virtual) {
-      view.mirror = pos < 0 ? undefined : pads[pos]
-      if (view.awaitingInput) view.nativeMatch = s.nativeMatch
-    }
+    const mirror = pos >= 0 && pads[pos].index !== s.pad.index ? pads[pos] : undefined
+    const peer = mirror && s.peers.get(mirror.index)
+    if (peer && view.awaitingInput) view = peer.native ?? view
+    view.mirror = mirror
+    view.confirmedMirror = peer?.sample ? mirror : undefined
+    view.mirrorGap = s.mirrorGap
+    if (view.awaitingInput) view.nativeMatch = s.nativeMatch
     if (pos < 0) pads.push(view)
-    else if (s.virtual || pads[pos].id === s.pad.id) pads[pos] = view
+    else if (mirror || pads[pos].id === s.pad.id) pads[pos] = view
   }
   function apply(pads, unplugged) {
     if (!foreground) return []
@@ -493,9 +657,9 @@ export function sonySupport({ window, signal, settings, save, controls, changed 
     }
     for (const prior of paused.values()) {
       if (!prior.view || link(prior.pad)) continue
-      const pos = prior.virtual ? mirrorIndex(prior, pads) : pads.findIndex(p => p.index === prior.pad.index)
+      const pos = pads.findIndex(p => p.index === prior.pad.index)
       if (prior.radioWait && !prior.virtual && pos >= 0 && !pads[pos].awaitingInput) continue
-      present(prior, pads, pos, prior.view)
+      present(prior, pads, mirrorIndex(prior, pads, unplugged, pos), prior.view)
     }
     for (const s of seats.values()) {
       const pos = pads.findIndex(p => p.index === s.pad.index)
@@ -505,12 +669,12 @@ export function sonySupport({ window, signal, settings, save, controls, changed 
         // A browser may close the replacement handle immediately. Keep the
         // same backoff even then, without probing the controller each frame.
         if (s.radioWait && !due) {
-          present(s, pads, s.virtual ? mirrorIndex(s, pads) : pos, s.placeholder)
+          present(s, pads, mirrorIndex(s, pads, unplugged, pos), s.placeholder)
           continue
         }
         const prior = rememberSeat(s, true)
         prior.radioWait = s.radioWait ? Math.min(maxRadioWaitMs, s.radioWait * 2) : padGraceMs
-        present(prior, pads, s.virtual ? mirrorIndex(prior, pads) : pos, prior.view)
+        present(prior, pads, mirrorIndex(prior, pads, unplugged, pos), prior.view)
         retire(s)
         restore(prior)
         continue
@@ -519,8 +683,9 @@ export function sonySupport({ window, signal, settings, save, controls, changed 
         retire(s)
         continue
       }
-      const mirror = mirrorIndex(s, pads)
-      if (!alive(s.pad)) {
+      const live = alive(s.pad)
+      const mirror = mirrorIndex(s, pads, unplugged, pos)
+      if (!live) {
         if (s.radioWait || ((s.view || !s.virtual) && pos < 0)) retire(s)
         continue
       }
@@ -533,7 +698,7 @@ export function sonySupport({ window, signal, settings, save, controls, changed 
         if (pos >= 0) guard(s, pads[pos])
         else s.view.nativeButtons = undefined
       }
-      present(s, pads, s.virtual ? mirror : pos, view)
+      present(s, pads, mirror, view)
     }
     return pads
   }
