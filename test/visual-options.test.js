@@ -5,7 +5,7 @@ import { cameraFor, cameraNames, chaseFrame, raceHorizon } from '../public/camer
 import { chaseMotion, stabilizeChase } from '../public/channels.js'
 import { archFloor, labelVisibility } from '../public/environment.js'
 import { createGame } from '../public/game.js'
-import { createHudLayout, cueWidth, eventWidth, hudLayout, inventoryScale } from '../public/hud-layout.js'
+import { createHudLayout, cueWidth, eventWidth, hudLayout, inventoryHeight, inventoryScale, inventoryWidth } from '../public/hud-layout.js'
 import { hz } from '../public/track.js'
 import { visualDefaults } from '../public/visual-options.js'
 
@@ -137,10 +137,11 @@ test('split names clear the event description and clock across the wide layout b
   }
 })
 
-test('the active bonus clears the clock, two-way signs and pickup banner on small seats', () => {
+test('the entire item tray clears the clock, signs and urgent cues on small seats', () => {
   for (const [width, height, right, touch] of [
     [320, 280, 102, 59], [420, 360, 102, 61], [568, 320, 102, 60], [800, 600, 56, 0], [600, 480, 96, 65], [512, 440, 52, 0],
     [390, 342, 0, 0], [390, 844, 100, 70], [960, 1080, 70, 0], [1280, 720, 56, 0], [915 / 2, 412, 0, 0],
+    [480, 540, 0, 0], [480, 720, 0, 0], [720, 1024, 0, 0], [240, 320, 70, 0],
   ]) for (const hudScale of [80, 100, 125]) for (const mapScale of [60, 100, 140]) {
     const q = hudLayout(width * 720 / height, height, right, touch, { hudScale, mapScale })
     const header = q.overhead ? q.mapTop + q.mapWidth / 2 + 42 : q.narrow ? 150 : 49
@@ -148,20 +149,21 @@ test('the active bonus clears the clock, two-way signs and pickup banner on smal
     const y = header + 91
     assert.equal(cueWidth(q, 0, y), undefined)
     const max = cueWidth(q, k, y)
-    if (y + 26 > q.belt - k * (q.narrow ? 190 : 158)) {
+    const left = q.W / 2 - 16 - k * inventoryWidth(q.narrow)
+    const top = q.belt - k * inventoryHeight(q.narrow)
+    if (y + 26 > top) {
       assert.ok(max > 150)
-      assert.ok((q.W + max) / 2 + 8 <= q.W - 16 - (q.narrow ? 197 : 334) * k + 1e-6)
+      assert.ok(max / 2 + 8 <= left + 1e-6)
     } else assert.equal(max, undefined)
     assert.ok(k > .6 && k <= 1)
-    assert.ok(q.belt - k * (q.narrow ? 190 : 158) >= 116 - 1e-6)
+    assert.ok(top >= 116 - 1e-6)
+    assert.ok(left > .14 * q.W, 'no pickup covers the center of the course')
+    assert.ok(left >= 143.99 || top >= header + 151.99)
     if (!q.narrow) {
       assert.ok(q.edge - q.W / 2 >= 415)
       continue
     }
-    const left = q.W / 2 - 16 - k * 190
-    const top = q.belt - header - k * 190
-    assert.ok(left >= 219.99 || top >= 77.99)
-    assert.ok(left >= 123.99 || top >= 151.99)
+    assert.ok(left >= 219.99 || top >= header + 77.99)
   }
 })
 

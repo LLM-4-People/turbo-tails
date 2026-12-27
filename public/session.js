@@ -55,7 +55,7 @@ import {
   retryDelayMs,
   stalledInputMs,
 } from './network.js'
-import { roomScreens, roomError, reactionText, pointsLabel, field } from './rooms.js'
+import { roomScreens, roomError, reactionText, pointsLabel, field, courseBriefing } from './rooms.js'
 import { cameraRoll, lastPass, motionLength, replayAt, showLength } from './replay.js'
 import { downloadFile } from './download.js'
 import { cameraNames } from './camera.js'
@@ -505,7 +505,7 @@ export function createSession(window, locale, seedSource = newSeed) {
     const current = cupActive(cup) ? cup : null
     const courses = current?.courses ?? options.playlist
     const stage = current?.played ?? 0
-    const map = mod(courses?.[stage] ?? options.circuit, circuitNames.length)
+    const map = courses?.[stage] ?? options.circuit
     const round = courses ? (stage + 1) + ' / ' + courses.length + ' · ' : ''
     const split = mode === 'split'
     const lineup = profiles
@@ -516,7 +516,7 @@ export function createSession(window, locale, seedSource = newSeed) {
       'guide',
       tr(words.controls),
       `<div class="race-line ${mapClass(map)}">
-        <div><b>${round}${circuitNames[map]}</b><span>${details(options)}</span>
+        <div><b>${round}${circuitNames.at(map)}</b>${courseBriefing(map)}<span>${details(options)}</span>
         <span class="field-summary">${fieldSummary(split ? 2 : 1)}</span></div>${lineup}
       </div>` +
         itinerary(courses, stage) +
@@ -1956,9 +1956,34 @@ export function createSession(window, locale, seedSource = newSeed) {
     if(e.target.id==='name')changeName(e.target.value)
     if (session.screen === 'settings' && e.target.type === 'range') prefs.input(e.target)
   })
+  // A thumb steering or holding drift owns the primary touch. Browsers may
+  // omit click for a second finger, so finish that tap on the tool itself.
+  const tools = $('#tools')
+  let toolPress, secondaryTool
+  listen(tools, 'pointerdown', e => {
+    const b = e.target.closest('button')
+    if (!b || session.screen !== 'race' || !b.matches('[data-go=pause],[data-go=camera]')) return
+    secondaryTool = e.pointerType === 'touch' && !e.isPrimary ? b : null
+    if (!secondaryTool) return
+    toolPress = { id: e.pointerId, x: e.clientX, y: e.clientY, seq: dialogSeq }
+    b.setPointerCapture(e.pointerId)
+  })
+  function finishTool(e) {
+    const down = toolPress
+    if (!down || e.pointerId !== down.id) return
+    const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y) > 12
+    if (!moved && e.type === 'pointermove') return
+    toolPress = null
+    if (!moved && e.type === 'pointerup' && down.seq === dialogSeq && session.screen === 'race' &&
+        secondaryTool?.contains(document.elementFromPoint(e.clientX, e.clientY))) secondaryTool.click()
+  }
+  for (const event of ['pointermove', 'pointerup', 'pointercancel', 'lostpointercapture'])
+    listen(tools, event, finishTool)
   listen(document, 'click', (e) => {
     const b = e.target.closest('button[data-go]')
     if (!b || b.getAttribute('aria-disabled') === 'true') return
+    // Ignore a compatibility click until a fresh pointerdown on this tool.
+    if (e.detail && b === secondaryTool) return
     // Pointer arrows should not hijack the first keyboard action.
     if (e.detail && b.matches('.carousel .round, #director button')) b.blur()
     dispatch(b.dataset.go)
@@ -2173,6 +2198,7 @@ export function createSession(window, locale, seedSource = newSeed) {
   const poll = bind({
     canvas,
     suspend(reason, first) {
+      toolPress = null
       sonyPads.suspend(reason)
       if (first) {
         diagnostics.interrupt()

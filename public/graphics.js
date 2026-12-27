@@ -360,7 +360,6 @@ const feedback = {
   pass: words.hudLightningPass,
   volley: words.hudBounceBoost,
   burst: words.hudStarShower,
-  overflow: words.hudExtraBoost,
   splash: words.hudWave,
   sand: words.hudSand,
   ice: words.hudBlackIce,
@@ -770,7 +769,7 @@ export function createGraphics({
       label(c, lap, edge - 69, 51, 42 + lapPulse * 8, yellow)
       label(c, '/ ' + w.laps, edge - 33, 54, 22)
     }
-    if (mode && (!p.finish || mode.gate)) return objective(c, mode, edge, pens)
+    if (mode && (!p.finish || mode.leader)) return objective(c, mode, edge, pens)
     if (w.deadline && !p.finish) {
       plate(c, edge - 170, 72, 148, 34, '#ff6b71')
       label(c, tr(words.hudFinishCountdown, finishSeconds(w)), edge - 92, 88, 19, 'white', 'center', 0, false, 134)
@@ -873,10 +872,7 @@ export function createGraphics({
   }
   // Keep the gap in race distance even as the two markers wrap across the line.
   function rivalGap(c, p, order, rank, x, y, local, mode) {
-    if (mode?.gate) {
-      mark(x - 25, y - 24, 153, 62)
-      return gateScore(c, mode, x, y, pens)
-    }
+    if (gateScore(c, mode, x, y, pens)) return
     const ahead = order[rank - 2]
     const next = ahead?.finish ? null : ahead
     const holder = mode?.format === 'potato' && !mode.alert && mode.target
@@ -918,48 +914,61 @@ export function createGraphics({
     }
     if (order > 1) {
       oval(c, ink, 27, -25, 17)
-      label(c, order, 27, -24, 26)
+      label(c, order, 27, -24, 29)
     }
     if (pulse > 0) glint(c, -26, -28, 17 * pulse)
     c.restore()
   }
 
-  function awardCue(c, p, age, y) {
-    // Firing an item and collecting its replacement can share a tick.
+  // The whole pickup stays in the item tray. A center banner can hide
+  // the very next obstacle, particularly on a downhill approach.
+  function awardCue(c, p, stack, fade, overflow) {
     const first = !p.reserve || (p.fx !== 'reserve' && p.activeSince === p.pickup)
-    const bonus = first ? p.item : p.spare || p.reserve
-    const pair = first && p.reserve
-    const color = first ? yellow : ice
-    const caption = pair ? tr(words.hudDoubleItem) : first ? tr(words.item).toUpperCase() : tr(words.hudInReserve)
+    const stored = !first && !overflow
+    const caption = overflow ? tr(words.hudExtraBoost).toUpperCase() : stored ? tr(words.hudInReserve)
+      : p.reserve ? tr(words.hudDoubleItem) : tr(words.item).toUpperCase()
+    const tone = stored ? ice : yellow
     c.save()
-    c.translate(0, y + 5 + 6 * Math.max(0, 1 - age / 9) ** 2)
-    c.globalAlpha *= clamp((hz - age) / 12, 0, 1)
-    plate(c, -109, -27, 218, 54, color)
-    prizeDisc(c, bonus, -95, 0, 30, pulseAt(age, 20))
-    if (pair) prizeDisc(c, pair, -54, 3, 22, 0, 2)
-    const center = pair ? 36 : 20
-    label(c, caption, center, -12, 15, color, 'center', 0, false, pair ? 126 : 158)
-    label(c, items[bonus], center, 9, 24, 'white', 'center', 0, true, pair ? 126 : 158)
+    c.globalAlpha *= fade
+    if (!stack && p.reserve) {
+      label(c, caption, -268, stored ? -133 : -120, stored ? 15 : 18, tone, 'center', 0, false, 87)
+      if (stored) label(c, items[p.spare || p.reserve], -268, -111, 21, 'white', 'center', 0, true, 87)
+    } else {
+      const x = !stack ? -218 : p.reserve ? -99 : -126
+      const y = stack ? -178 : -103
+      const half = stored ? 94 : p.reserve ? 76 : 55
+      plate(c, x - half - 3, y - 12, half * 2, 24, tone)
+      stripe(c, x - half - 3, y - 12, stored ? 85 : half * 2, 24, tone)
+      label(c, caption, stored ? x - 52 : x, y, stored ? 16 : 18, ink, 'center', 0, false, stored ? 76 : half * 2 - 10)
+      if (stored) label(c, items[p.spare || p.reserve], x + 42, y - 1, 18, 'white', 'center', 0, true, 94)
+    }
     c.restore()
   }
 
-  // Hold the active item in one place. Only the new slot pops on pickup,
-  // and the next item gets the same emphasis when promoted from reserve.
+  // Keep the action and active name fixed. Tuck the discs below the
+  // temporary caption on narrow seats, then settle them back into place.
   function inventory(c, p, tick, x, y, key, stack, k) {
     c.save()
     c.translate(x, y)
-    const pulse = pulseAt(tick - p.pickup, 26)
+    const age = tick - p.pickup
+    const fresh = p.pickup && !p.rescue && p.activeSince <= p.pickup && p.stamp <= p.pickup && age >= 0
+    const fade = fresh ? clamp((hz - age) / 12, 0, 1) : 0
+    const overflow = p.fx === 'overflow' && p.stamp === p.pickup
+    const pulse = overflow ? 0 : pulseAt(age, 26)
+    const tuck = stack ? fade : 0
     const ready = bonusReady(p)
     const h = inventoryHeight(stack)
     c.scale(k, k)
     mark(x - (stack ? 204 : 348), y - h - 4, stack ? 212 : 356, h + 12)
+    if (p.reserve && !stack) {
+      plate(c, -330, -151, p.spare ? 213 : 155, 70)
+      if (!fade) label(c, tr(words.hudNextItem), -268, -119, 17, ice, 'center', 0, true, 82)
+    }
+    if (fade) awardCue(c, p, stack, fade, overflow)
     if (p.reserve) {
-      if (!stack) {
-        plate(c, -318, -147, p.spare ? 188 : 124, 68)
-        label(c, tr(words.hudNextItem), -273, -119, 17, ice, 'center', 0, true, 62)
-      }
-      prizeDisc(c, p.reserve, stack ? -36 : -211, stack ? -151 : -121, 27, p.spare ? 0 : pulse, 2)
-      if (p.spare) prizeDisc(c, p.spare, stack ? -36 : -146, stack ? -93 : -121, 27, pulse, 3)
+      const r = 27 - 3 * tuck
+      prizeDisc(c, p.reserve, stack ? -36 : -191, stack ? -151 + 10 * tuck : -121, r, p.spare ? 0 : pulse, 2)
+      if (p.spare) prizeDisc(c, p.spare, stack ? -36 : -133, stack ? -93 : -121, r, pulse, 3)
     }
     const left = stack ? -96 : -218
     const prompt = stack ? -22 : -29
@@ -978,7 +987,7 @@ export function createGraphics({
       label(c, tr(words.hudItemWait), left, prompt, 19, silver, 'center', 0, false)
       c.globalAlpha = .6
     }
-    prizeDisc(c, p.item, stack ? -126 : -66, stack ? -126 : -65, 54, pulseAt(tick - p.activeSince, 26))
+    prizeDisc(c, p.item, stack ? -126 : -66, stack ? -126 + 9 * tuck : -65, 54 - 8 * tuck, pulseAt(tick - p.activeSince, 26))
     c.restore()
   }
   const hudLayout = createHudLayout(window, signal)
@@ -1128,9 +1137,6 @@ export function createGraphics({
 
       const notice = p.route === glacier && p.fx === 'ice' ? p.frost && feedback.frost : feedback[p.fx]
       const age = tick - p.stamp
-      const picked = tick - p.pickup
-      const award = p.item && !p.rescue && p.pickup && picked >= 0 && picked < hz &&
-        p.activeSince <= p.pickup && (!notice || p.stamp < p.pickup)
       const recent = age >= 0 && age < 40 && notice && !p.rescue
       if (offset) mark(0, header - 62, W, offset + 118)
       const y = Math.max(header + (offset || 27), H * 0.22)
@@ -1157,16 +1163,14 @@ export function createGraphics({
         stripe(c,-22,y-4,139,8,'#55769c')
         stripe(c,-22+139*stunt.start,y-4,139*(stunt.end-stunt.start),8,yellow)
         stripe(c,-25+139*stunt.progress,y-10,6,20,'white')
-      } else if (!worldCue(c, w, p, y, span, pens, !!(form?.warning || award || recent))) {
+      } else if (!worldCue(c, w, p, y, span, pens, !!(form?.warning || recent))) {
         if (form?.warning) {
           mutationNotice(c, form, y, span, pens)
-        } else if (award) {
-          awardCue(c, p, picked, y)
         } else if (recent) {
           const message = tr(notice)
           c.globalAlpha = clamp((40 - age) / 8, 0, 1)
           const lift = y - age * 0.25
-          if (p.fx === 'sky' || p.fx === 'drift' || p.fx === 'overflow')
+          if (p.fx === 'sky' || p.fx === 'drift')
             enamel(c, message.toUpperCase(), 0, lift, 36, '#62ffdf', '#0bc1ad', span)
           else label(c, message, 0, lift, 31, yellow, 'center', 6, true, span)
         } else if (
@@ -1193,8 +1197,7 @@ export function createGraphics({
   const installed = new Set()
   const pending = []
   const failed = new Set()
-  let driversDone = false, sharedFailed = false, passesDone
-  const textures = decode(common)
+  let driversDone = false, sharedFailure, passesDone
   // Let the profile owner request the saved driver first. Direct imports
   // without a menu still prepare the full studio with its default order.
   const drivers = Promise.resolve().then(async () => {
@@ -1207,7 +1210,7 @@ export function createGraphics({
     gpu?.dispose()
     gpu = null
   }
-  async function prepareScene() {
+  async function prepareScene(textures) {
     signal.throwIfAborted()
     try {
       // Packing textures and dispatching world shaders need not wait
@@ -1228,20 +1231,29 @@ export function createGraphics({
     passesDone = 1
   }
 
-  // Give the title a paint before starting the larger WebGL context.
-  const raceRenderer = yieldFrame().then(yieldFrame).then(prepareScene)
-  const ready = Promise.all([textures, drivers, raceRenderer]).then(
-    () => {
-      signal.throwIfAborted()
-      // Canvas uses the storm atlas for glacier skies. Release its 12 MiB
-      // source only after a successful upload. Context loss uses a gradient.
-      if (gpu) art.tempest.close?.()
-    },
-    (error) => {
-      sharedFailed = true
+  async function prepareShared() {
+    sharedFailure = passesDone = undefined
+    let missing
+    const textures = decode(common).catch(error => {
+      missing = error
+      throw error
+    })
+    // Give the title a paint before starting the larger WebGL context.
+    const raceRenderer = yieldFrame().then(yieldFrame).then(() => prepareScene(textures))
+    try {
+      await Promise.all([textures, drivers, raceRenderer])
+    } catch (error) {
+      // Let the failed atlas release its context before allowing a retry.
+      if (error === missing) await raceRenderer
+      sharedFailure = error === missing ? 'textures' : 'drivers'
       throw error
     }
-  )
+    signal.throwIfAborted()
+    // Canvas uses the storm atlas for glacier skies. Release its 12 MiB
+    // source only after a successful upload. Context loss uses a gradient.
+    if (gpu) art.tempest.close?.()
+  }
+  let ready = prepareShared()
   const sceneReady = (id = -1) => id < 0 ? installed.size === scenery.length : installed.has(regionFor(id))
 
   // Each unit is a prerequisite, not a timer. Two regions can be in
@@ -1251,7 +1263,7 @@ export function createGraphics({
     const imagesDone = loaded(common) / common.length
     let done = imagesDone + Number(driversDone) + Number(passesDone != null) + (passesDone || 0)
     let total = 4
-    let broken = sharedFailed
+    let broken = !!sharedFailure
     for (const [index, names] of scenery.entries()) {
       if (id >= 0 && index !== regionFor(id)) continue
       total++
@@ -1261,10 +1273,11 @@ export function createGraphics({
     const stage = broken ? 'failed' : sceneReady(id) ? 'ready'
       : imagesDone < 1 ? 'textures' : !driversDone ? 'drivers'
         : passesDone == null ? 'shaders' : passesDone < 1 ? 'warmup' : 'course'
-    return { done, total, stage, retryable: broken && !sharedFailed }
+    return { done, total, stage, retryable: broken && sharedFailure !== 'drivers' }
   }
-  function region(index) {
+  function region(index, retry) {
     if (!pending[index]) {
+      if (retry && sharedFailure === 'textures') ready = prepareShared()
       failed.delete(index)
       pending[index] = Promise.all([ready, decode(scenery[index])])
         .then(async () => {
@@ -1282,9 +1295,9 @@ export function createGraphics({
     }
     return pending[index]
   }
-  function loadScene(id = -1) {
+  function loadScene(id = -1, retry = false) {
     if (signal.aborted) return Promise.reject(signal.reason)
-    return id < 0 ? Promise.all(scenery.map((_, i) => region(i))) : region(regionFor(id))
+    return id < 0 ? Promise.all(scenery.map((_, i) => region(i, retry))) : region(regionFor(id), retry)
   }
   function view(...args) {
     try {
@@ -1319,7 +1332,8 @@ export function createGraphics({
   function render(w, local, settings, touch, online = false, reel = null, pads = []) {
     if (signal.aborted) return
     const { width, height } = canvas
-    const active = gpu?.frame(width, height, w.track, settings.definition)
+    const active = gpu?.frame(width, height, w.track, settings.definition, settings.optimizedShading,
+      w.exhibit || w.tick < -3 * hz)
     if (active && raceContext) {
       if (painted < 0) raceContext.clearRect(0, 0, width, height)
       else for (let i = 0; i < painted; i += 4)
@@ -1423,7 +1437,11 @@ export function createGraphics({
       mark(x, y, barWidth, barHeight)
       rect(c, ink, x, y, barWidth, barHeight)
     }
-    if (fly) flyover(c, w, width, height, f, online, touch, fly)
+    if (fly) {
+      const pad = connected(0, pads, false)
+      const key = action => local.length > 1 ? undefined : touch ? touchKeys[action] : raceLabel(0, action, pad)
+      flyover(c, w, width, height, f, online, touch, fly, key('drift'), key('brake'))
+    }
     return !active ? 'canvas' : gpu.reduced ? 'reduced' : 'full'
   }
 
@@ -1437,5 +1455,5 @@ export function createGraphics({
     installed.clear()
     failed.clear()
   }, { once: true })
-  return { render, interruptScene, loadScene, sceneReady, sceneProgress, ready }
+  return { render, interruptScene, loadScene, sceneReady, sceneProgress, get ready() { return ready } }
 }

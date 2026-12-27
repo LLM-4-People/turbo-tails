@@ -148,6 +148,18 @@ test('the hot potato changes seats and ticks down once per second before detonat
   assert.equal(keys().filter(k => k === 'toss').length, 1)
 })
 
+test('a lone potato defuses without a toss or detonation', () => {
+  const w = race(undefined, 'potato')
+  const { mix, keys } = monitor()
+  const local = [w.contest.carrier]
+  mix(w,local)
+  for (const p of w.players) if (p.id !== local[0]) p.finish = w.tick
+  w.tick++
+  advanceContest(w)
+  mix(w,local)
+  assert.deepEqual(keys(),['fuse'])
+})
+
 test('elimination, heist, paired checkpoints, echo rewards and chaos rules sound only on change', () => {
   for (const [format, expected] of [
     ['elimination', ['clock', 'clock', 'clock', 'out']],

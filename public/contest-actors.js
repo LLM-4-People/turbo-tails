@@ -2,7 +2,7 @@ import { createKart } from './kart.js'
 import { routed } from './channels.js'
 import { junction, paths } from './branches.js'
 import { roadHalfWidth, hoverHeight, hz } from './chassis.js'
-import { gateAhead, tracksWholeField } from './contest.js'
+import { gateAhead, lootRetired, tracksWholeField } from './contest.js'
 import { contestColors } from './contest-colors.js'
 import { sides, smooth } from './math.js'
 import { projectionPool, spar, unitRing } from './mesh.js'
@@ -125,7 +125,7 @@ function discharge(draw, world, w, r, progress) {
 export function drawContest(draw, world, w, p, t) {
   const {format, contest} = w
   if (format === 'echo') drawEcho(draw,world,w,p,t)
-  if (tracksWholeField(w)) {
+  if (tracksWholeField(w) && !lootRetired(w)) {
     // Keep the previous gate in the mirror as soon as we cross the line.
     let d = gateAhead(w,{d:Math.max(0,world.start)})
     while (d >= world.start && d < world.end) {

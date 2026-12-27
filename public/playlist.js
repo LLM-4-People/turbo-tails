@@ -6,12 +6,9 @@ import { hasRaceRules } from './race-editor.js'
 import { formatName } from './race-rules.js'
 import { landmarkCanvas } from './map-preview.js'
 import * as words from './dictionary.js'
-import { decimal, tr } from './i18n.js'
+import { decimal, labels, tr } from './i18n.js'
 
-export const circuitNames = Object.defineProperty([...circuits], circuits.length, {
-  enumerable: true,
-  get() { return tr(words.random) },
-})
+export const circuitNames = labels([...circuits.keys(), -1], id => id < 0 ? tr(words.random) : circuits[id])
 export const mapClass = id => id < 0 || id >= circuits.length ? 'map-random' : 'map' + id
 const number = (i) => String(i + 1).padStart(2, '0')
 const courseName = (id) => circuitNames.at(id)

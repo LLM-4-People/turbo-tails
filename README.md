@@ -1,18 +1,19 @@
-<h1 align="center">
-  <a href="https://llm-4-people.github.io/turbo-tails/"><img src="public/art/social.jpg" width="100%" alt="Play Turbo Tails"></a>
-</h1>
-
-<h2 align="center"><a href="https://llm-4-people.github.io/turbo-tails/">Play now in your browser</a></h2>
+<h1 align="center"><a href="https://llm-4-people.github.io/turbo-tails/">Turbo Tails</a></h1>
 
 <p align="center">
-  3D kart racing · Solo or two-player split screen · No installation<br>
+  <a href="https://llm-4-people.github.io/turbo-tails/">Play now in your browser</a> · No installation<br>
+  Solo · Two-player split screen · <a href="#host-a-race">Host online races for up to 12 drivers</a><br>
   Français · English · Español
 </p>
+
+https://github.com/user-attachments/assets/c0405565-508b-4a8b-ba1a-157d45502573
+
+Open the [Turbo Tails gameplay video directly (MP4, 14 seconds)](https://github.com/user-attachments/assets/c0405565-508b-4a8b-ba1a-157d45502573).
 
 <p align="center">
   <a href="#race-formats">Race formats</a> ·
   <a href="#controls">Controls</a> ·
-  <a href="#host-a-race">Host up to 12 players</a> ·
+  <a href="#track-shading">Track shading</a> ·
   <a href="https://github.com/LLM-4-People/turbo-tails/releases/latest/download/turbo-tails.zip">Server ZIP</a> ·
   <a href="https://github.com/LLM-4-People/turbo-tails/releases">Releases</a> ·
   <a href="CREDITS.md">Credits</a>
@@ -20,14 +21,19 @@
 
 **Try three laps of Tiny Trouble in Hot Potato.** Launch off a giant spoon, dodge the cat’s paw and bump a rival to pass the potato before it explodes. Put Roxy in the Sprint for a quick start. Hold a drift through a bend, then release it for a turbo. Roxy charges the boost 30% faster.
 
+- **Choose a line.** Take the gold route for a shortcut or the turquoise route for more boosts. Both routes rejoin. A shortcut can involve jumping a gap. Watch for fog, sandstorms and stretches of sky, deep water or ice.
+- **Build a cup.** Pick from 12 drivers, 12 karts and 23 circuits. Queue up to 12 races or leave a slot for a surprise. Each round awards points by place, with a bonus for the podium.
+- **Review the finish.** [Switch cameras, find your last pass and save a photo](#replay-your-finish).
+
+<details>
+<summary>See the starting grid at Azure Bay and the race at Sunlit Canyon</summary>
+
 <p align="center">
-  <a href="docs/grid.webp"><img src="docs/grid.webp" width="49%" alt="12 karts on the starting grid at Baie Azur"></a>
-  <a href="docs/race.webp"><img src="docs/race.webp" width="49%" alt="Kiko driving the Raie at Canyon Solaire"></a>
+  <a href="docs/grid.webp"><img src="docs/grid.webp" width="49%" alt="12 karts on the starting grid at Azure Bay"></a>
+  <a href="docs/race.webp"><img src="docs/race.webp" width="49%" alt="Kiko driving the Raie at Sunlit Canyon"></a>
 </p>
 
-- **Choose a line.** A shortcut might mean jumping a gap. The longer road has boost pads. Each race shuffles stretches of sky, deep water and ice. Watch for fog and sandstorms.
-- **Pick your kart.** Pair 12 drivers with 12 karts. Collect 13 kinds of items from question-mark bubbles and stack them for later.
-- **Make a cup.** Choose from 23 circuits and queue up to 12 races. Leave a slot for a surprise. Each round awards points by place, with a bonus for the podium.
+</details>
 
 ## Play
 
@@ -37,19 +43,25 @@ For two players on one device, choose **Split screen** on the title screen. Shar
 
 **Tutorial** waits for you to complete each move. In **Garage**, pick your driver and kart for the next race.
 
-Use the **globe** on the title screen or **Settings → General → Language** to switch languages. Your browser remembers the choice. Select **Automatic** to follow your browser’s language again.
+Use the **globe** on the title screen or **Settings → General → Language** to switch languages. Your browser remembers the choice. Select **Automatic** to follow your browser’s language again. Circuit names and driving tips follow the language you choose.
+
+### Before the start
+
+Look for a driving tip under the circuit name. Surprise picks stay hidden until the draw. The opening flyover shows the distance and safe side for an upcoming hazard or suggests a move for that course. It also previews the first flight, dive or ice section. Accelerate to skip the flyover offline. Online, everyone starts together.
 
 ### Race formats
 
-On the circuit screen, select **Mode** to change the rules. Choose up to 5 laps. In a cup, the same format applies to every round.
+On the circuit screen, select **Mode** and choose up to 5 laps. All 7 formats support solo, split screen and online play. A cup keeps the same format for every round.
+
+Use **Race rules** to mirror the turns, fix the layout for practice, adjust weather and event frequency, or choose **No attacks** to leave offensive items out of the draw.
 
 | Mode | How to play |
 | --- | --- |
 | Classic | Cross the finish line first on the final lap. |
-| Elimination | Every 20 seconds, the last kart still racing is out. Cross the finish line to stay safe. The last survivor can win early. |
-| Hot Potato | The potato explodes every 12 seconds. Bump a rival to pass it on and race to the finish. Each explosion briefly stuns the carrier. |
-| The Heist | Bump the carrier to steal the loot. Each gate you cross with it earns a point. Highest score wins. Parking for 4 seconds can cost you the loot. |
-| Leapfrog | Draft in pairs, with a final trio if needed. Your team scores when its last kart clears a gate. Most points wins. Teammates share their place and cup points. |
+| Elimination | Every 20 seconds, the trailing kart is out. Finish or be the only kart left racing to stay safe. The last survivor wins early if nobody has finished. |
+| Hot Potato | The potato explodes every 12 seconds. Bump a rival to pass it on. The fuse goes out when you’re alone. Each explosion briefly stuns the carrier. |
+| The Heist | Bump to steal loot. Carry it through gates for 1 point each. No handoff to a lone kart. Most points wins. If you already hold the loot when everyone else finishes, you can keep scoring. |
+| Leapfrog | Draft in pairs, with a final trio if needed. Your team scores when its last kart clears a gate. Most points wins. Teammates share their place and cup points. Teams rotate starting positions each round. |
 | Race Your Echo | At least 2 laps. Draft behind your ghost and pass it for a boost once per lap. Your ghost follows your previous lap. |
 | Chaos | One surprise for all. Pass for turbo, drift jumps, super draft, bumper blasts or double drift charge. In a cup, each rule appears once before any repeats. |
 
@@ -58,21 +70,58 @@ On the circuit screen, select **Mode** to change the rules. Choose up to 5 laps.
 **The Heist** and **Leapfrog** award points every quarter lap, including the finish. Rivals can keep scoring until everyone finishes or time runs out. Finish order breaks ties, then distance. Leapfrog uses each team’s last kart to break ties.
 
 <details>
-<summary>Driving tips for 11 interactive circuits</summary>
+<summary>Driving tips for all 23 circuits</summary>
 
-| Circuit | Lap length | What to try |
-| --- | ---: | --- |
-| Tiny Trouble | 2.2 km | Tip the spoon and dodge the cat’s paw. |
-| Pocket Orbit | 3.6 km | Catch the moon’s pull and leap through the core. |
-| The Pop-Up Atlas | 2.7 km | Hit the tab to unfold a ramp and a shortcut. |
-| Wet Paint | 2.3 km | Avoid wet paint. Follow dry streaks for grip. |
-| Needle Drop | 2.5 km | Hit 45 RPM and launch off the rim. |
-| Time Fracture | 3.8 km | Ride the blue rifts. Rewind to open the ruins. |
-| Magnetic Mayhem | 4.4 km | Ride the magnetic wall onto the ceiling. |
-| Abandoned Wonderpark | 3.9 km | Catch a moving cabin. Escape the collapsing house. |
-| Inside the Machine | 3.2 km | Catch a gear to lift the pendulum. |
-| Garden Giants | 2.9 km | Ride the hose jet and catch the butterfly. |
-| World Within | 5.2 km | Shrink in the garage and aim for the tank jets. |
+| Circuit | Lap length | Difficulty | What to try |
+| --- | ---: | ---: | --- |
+| Azure Bay | 1.6 km | 2/5 | Hit a geyser to catch some air. |
+| Sunlit Canyon | 1.7 km | 3/5 | Boost across the sand to keep speed. |
+| Neon City | 1.8 km | 4/5 | Aim for portals to gain speed. |
+| Polar Fjords | 1.9 km | 2/5 | Drive through a portal for a boost. |
+| Caldera | 2 km | 4/5 | Dodge the rocks and boost through the ash. |
+| Astral Forest | 2.1 km | 3/5 | Drift on streams for a boost. |
+| Coral Lagoon | 2.6 km | 1/5 | Drift on waves around the bends. |
+| Golden Dunes | 3.4 km | 3/5 | Save your boost for the sand. |
+| Midnight Metro | 3 km | 4/5 | Aim for portals. Ice extends your boost. |
+| Frost Palace | 4.2 km | 2/5 | Boost on ice to make it last longer. |
+| Thunder Forge | 4.8 km | 5/5 | Weave past rolling rocks on the slopes. |
+| Firefly Woods | 5.6 km | 5/5 | Drift on streams through tight bends. |
+| Tiny Trouble | 2.2 km | 2/5 | Ride the spoon to jump. |
+| Pocket Orbit | 3.6 km | 3/5 | Follow the moon. Speed into the core. |
+| The Pop-Up Atlas | 2.7 km | 3/5 | Hit the tab to unfold the shortcut. |
+| Wet Paint | 2.3 km | 1/5 | Follow dry streaks for better grip. |
+| Needle Drop | 2.5 km | 3/5 | Hit 45 RPM to jump higher off the rim. |
+| Time Fracture | 3.8 km | 4/5 | Ride the blue rifts to gain speed. |
+| Magnetic Mayhem | 4.4 km | 5/5 | Ride the magnetic wall onto the ceiling. |
+| Abandoned Wonderpark | 3.9 km | 4/5 | Leap from cabin to cabin. |
+| Inside the Machine | 3.2 km | 5/5 | Hit the spring to charge the piston. |
+| Garden Giants | 2.9 km | 2/5 | Drift on the hose jet for a longer boost. |
+| World Within | 5.2 km | 4/5 | Aim at the aquarium jets to jump. |
+
+</details>
+
+<details>
+<summary>How to use all 13 items</summary>
+
+Drive through a question-mark bubble. Your new item lights up in the tray, leaving the racing line clear. Hold up to 3 items. The 4th gives you a boost. Use the front item to move the next one up.
+
+You can collect once per row. Only the bubble you take disappears. The others dim for you and stay bright for rivals who can still collect them.
+
+| Item | Effect |
+| --- | --- |
+| Turbo | Boost on straights. |
+| Shield | Blocks the next hit. |
+| Shockwave | Slows drivers up to 80 m ahead and 18 m behind. |
+| Gum | Drops a pink trap behind you. |
+| Super Jump | Jump over obstacles and karts. |
+| Shooting Star | Combines a turbo boost and a shield. |
+| Magnet | Pulls in items for 6 seconds. |
+| Storm | Slows rivals within 48 m. |
+| Feather | Glide for 1.4 seconds. |
+| Frost | Leaves a patch of ice behind you. |
+| Spring | Launches your kart forward in a single leap. |
+| Slipstream | Boosts your speed for 2 seconds. Drivers in your slipstream get a boost too. |
+| Dizzy | Throws a bottle at a random nearby rival. Their view and steering wobble. A jump or shield blocks it. No target? You get a mini-boost! |
 
 </details>
 
@@ -88,13 +137,25 @@ On the circuit screen, select **Mode** to change the rules. Choose up to 5 laps.
 | Camera | C / V | R3 / RS |
 | Pause | P / O | Options / Menu |
 
-**In the air or underwater, hold Drift to climb or Brake to descend.** Remap either player's controls in **Settings**.
+**In flight and dive sections, hold Drift to climb or Brake to descend.** On snow, look for the faster ice lane. To retry an offline race, pause and choose **Restart**.
+
+Open **Settings → Controls** and choose **Test controllers** to check your inputs. Under **Set up keyboard and controllers**, remap either player’s buttons or open **Response** to adjust steering sensitivity and dead zones.
+
+Drag to look around your kart. Zoom with the scroll wheel or two fingers. Double-click or double-tap to recenter.
 
 On a phone, hold it comfortably as the race starts. Tilt to steer, tap the wheel to recenter and brake to override automatic acceleration. Use HTTPS for motion controls and tap **Enable tilt** if prompted. The arrows work without sensor access. Change tilt sensitivity and touch acceleration in **Settings → Controls**. Keyboard and gamepad controls stay manual unless you enable driving assists.
 
+### Driving in v2
+
+- **Line up a turn.** Distant bends keep their shape as you approach. Lane stripes, curbs and rails stay aligned when the camera pans through a fork.
+- **Feel the grip.** Each tyre responds to the surface beneath it. Brake with two wheels on ice and the kart pulls toward the dry side. Ease off the brake as you turn, then countersteer to catch a slide.
+- **Watch the kart.** Tyre spray and skidding sounds change with the surface. Rear lights show braking and boost charge. The driver leans into turns and reacts to landings.
+- **Dodge moving cones.** Silver streaks gather around timed obstacles just before they disappear. Keep steering clear until they break into harmless sparks.
+- **Recover from a hit.** On the 11 interactive circuits and in Chaos, a collision can bend a wheel or loosen a panel. Hit a boost pad or collect a question-mark bubble to repair the kart.
+
 ### Crest Vault
 
-Look for cyan chevrons on the guardrails. Steer gently uphill. Hold **Drift** to compress the springs. Release at the top to jump or keep holding for grip. When the chevrons double and turn gold, the gauge reads **Release**.
+Look for cyan markers on both guardrails uphill. At the chevrons, steer gently and hold **Drift** to load the springs. Release at the top to jump or hold for grip. The markers double and turn gold when the gauge reads **Release**.
 
 ### Replay your finish
 
@@ -110,6 +171,21 @@ Select **Replay** on the results screen to open the timeline. In split screen, s
 | Return to results | Esc | Circle / B | Skip |
 
 Press ↓ to jump to your last overtake in the clip. Press it again to see the finish. With no overtake, ↓ goes straight to the line. **Download photo** saves the current view as a JPEG without the playback controls.
+
+### Track shading
+
+**Settings → Display → Prefer optimized track shading** is an optional graphics trial. It’s off by default and saved in this browser. This build supports the trial on 17 of 23 circuits.
+
+<details>
+<summary>Approved circuits</summary>
+
+Azure Bay · Polar Fjords · Astral Forest · Coral Lagoon · Midnight Metro · Frost Palace · Firefly Woods · Tiny Trouble · Pocket Orbit · The Pop-Up Atlas · Wet Paint · Needle Drop · Time Fracture · Magnetic Mayhem · Inside the Machine · Garden Giants · World Within
+
+</details>
+
+On an approved circuit, WebGL 2 browsers with parallel shader compilation can prepare a track-specific ground shader in the background during setup or the opening flyover. The race uses standard shading if preparation or the test draw fails, or if you start before it’s ready. This option keeps the same lighting and materials. Performance depends on the device.
+
+**3D resolution** is a separate setting in the same menu. Quality preserves detail. Native locks the resolution to your display, up to 4K. Auto prioritizes smooth motion.
 
 ## Host a race
 
@@ -136,7 +212,11 @@ npm ci
 npm start
 ```
 
-Open **[localhost:3000](http://localhost:3000)** and create a room in **Multiplayer**. Share the server address and 5-character room code with friends. Each player can choose a language on their own device. After a server update, have everyone refresh their game tab before joining so all players use the same multiplayer protocol.
+Open **[localhost:3000](http://localhost:3000)** and create a room in **Multiplayer**. Share the server address and 5-character room code with friends. Each player can choose a language on their own device.
+
+**Connection dropped?** Leave the tab open while it reconnects. The server reserves your seat for 12 seconds. A bot drives for you during the interruption.
+
+**Upgrading a server?** Let active races finish first. After a server update, have everyone refresh their game tab and open a new room. The browser and server must use the same multiplayer protocol (`turbo-tails.v7` in this build). That keeps them in sync when a lone kart remains in Hot Potato or The Heist.
 
 For local play on the full server, choose **Multiplayer → Split screen**.
 
@@ -169,7 +249,7 @@ The dashboard can read earlier reports alongside new ones. Earlier reports contr
 
 Run `npm run --silent test:4k` from a source checkout on a machine with hardware-accelerated Chrome. On Linux, set `CHROME_BIN` to the browser executable. The test locks native resolution and drives every circuit solo and in split screen. Each JSON sample includes the actual grid, simulation ticks, frame times and shadow passes. A sample misses the target if it averages below 59 fps or loses native 3840 × 2160 rendering or full shadows.
 
-For shorter comparisons, repeat the same race seed, grid size and sample duration on both builds. These commands cover Forêt Astrale and Palais de Givre, then Baie Azur and Canyon Solaire. Circuit numbers start at zero.
+For shorter comparisons, repeat the same race seed, grid size and sample duration on both builds. These commands cover Astral Forest and Frost Palace, then Azure Bay and Sunlit Canyon. Circuit numbers start at zero.
 
 ```sh
 npm run --silent test:4k -- --seed=5 --racers=12 --ms=10500 5 9
@@ -183,9 +263,19 @@ Samples longer than 30 seconds use 5 laps so the race can stay active for the fu
 [![CI](https://github.com/LLM-4-People/turbo-tails/actions/workflows/ci.yml/badge.svg)](https://github.com/LLM-4-People/turbo-tails/actions/workflows/ci.yml) · [Workflow](.github/workflows/ci.yml)
 
 - **Test** with `npm test`. For the complete browser and artwork checks, use the [CI toolchain](scripts/ci-verify.sh). It pins Chromium because browser versions can produce different pixels.
-- **Translate** by editing [the message catalog](public/dictionary.js). Each row holds French, English and Spanish in that order. Proper names have one spelling, shared by all players. Keep numbered placeholders such as `{0}` intact. The build sends a player just the selected language. Tests catch missing keys, placeholder mismatches and hardcoded labels.
+- **Check track shading** with `npm run verify:ground`. It checks the saved test results locally. Normal builds and game servers read the approved list without running GPU tests.
+- **Translate** by editing [the message catalog](public/dictionary.js). Each row holds French, English and Spanish in that order. Circuit titles use all three languages. Driver and kart names keep their original spellings. Keep numbered placeholders such as `{0}` intact. The build sends a player just the selected language. Tests catch missing keys, placeholder mismatches and hardcoded labels.
 - **Build** with `npm run build`. Keep `dist/server.mjs` and `dist/client.bin` together and start the bundle with `node dist/server.mjs`.
 - **Update docs** through the [README](scripts/readme.js) and [credits](scripts/credits.js) producers. [Register](scripts/docs.js) new Markdown files, run `npm run docs` and verify with `npm run docs:check`. Recreate the screenshots with `npm run gallery`.
+
+<details>
+<summary>Optional track shading tests for release maintainers</summary>
+
+Run `npm run verify:ground -- --help` for the [capture and import steps](scripts/ground-proof.js). Use the same checkout for the WebGL 2 and native comparisons. Review the generated Python script before running it on a trusted, idle NVIDIA RTX host. Import only trusted results.
+
+A circuit qualifies when the trial matches every reference pixel in both sets of test scenes. Measure frame times separately on target devices. To clear stale results and restore standard shading everywhere, run `npm run verify:ground -- reset`. Run `npm run docs` whenever the approved list changes.
+
+</details>
 
 Open a pull request against `main` and request an independent review. After checks pass on `main`, CI deploys the demo to GitHub Pages. The [release workflow](.github/workflows/release.yml) publishes the tested game ZIP and a container for Linux on amd64 and arm64. The same build is available by version, commit and `latest`.
 

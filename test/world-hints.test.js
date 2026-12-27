@@ -130,7 +130,7 @@ test('a switch opened by a rival changes the instruction on this and later laps'
   assert.equal(read(w).text, tr(words.worldDominoPath))
 })
 
-test('the last crossing and closure interrupt awards, until the kart commits', () => {
+test('the last crossing and closure interrupt race notices until the kart commits', () => {
   const w = race('clock')
   const fork = w.track.forks[0]
   const [a, b, c] = w.players

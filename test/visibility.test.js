@@ -2,9 +2,12 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { paths } from '../public/branches.js'
 import { riderLine, routed } from '../public/channels.js'
-import { labelVisibility, objectVisibility, racerVisibility, visibleRacer } from '../public/environment.js'
-import { createGame } from '../public/game.js'
-import { projector } from '../public/camera.js'
+import { labelVisibility, objectVisibility, racerVisibility, visibility, visibleRacer } from '../public/environment.js'
+import { drawActors } from '../public/gpu.js'
+import { createVehicle } from '../public/vehicle.js'
+import { gas } from './race-fixture.js'
+import { createGame, step } from '../public/game.js'
+import { cameraFor, projector, raceView, rigs } from '../public/camera.js'
 import { hz, roadHalfWidth, sight } from '../public/track.js'
 
 test('the chase camera keeps overtaken karts until they pass the lens', () => {
@@ -83,8 +86,16 @@ test('boost and banking preserve independent visibility on separate roads', () =
         const { space, actor } = routed(world, w.track, driver)
         return space.at(actor.d, actor.x * roadHalfWidth)
       }
-      assert.equal(visibleRacer(r, p, world.rear, 0), r)
-      assert.equal(racerVisibility(axle(p), axle(r)), 1)
+      for (const gap of [3.1, 1]) {
+        r.d = p.d - gap
+        assert.equal(visibleRacer(r, p, world.rear, 0), r)
+        const focus = axle(p), rival = axle(r)
+        // On the outside arm, a turn can carry the older row through
+        // the near plane. Only the usual depth fade should apply.
+        const clear = [focus[0] + 10, focus[1], rival[2]]
+        assert.equal(racerVisibility(focus, rival), racerVisibility(focus, clear))
+        if (gap === 1) assert.equal(racerVisibility(focus, rival), 1)
+      }
     }
   }
 })
@@ -100,4 +111,112 @@ test('live finishers coast without changing the result or replaying the same mot
   assert.equal(visibleRacer(rival, driver, 9, rival.finish + 2 * hz), undefined)
   assert.equal(visibleRacer(rival, driver, 9, rival.finish + hz, true), undefined)
   assert.equal(visibleRacer(rival, rival, 9, rival.finish + 4 * hz), rival)
+})
+
+// Inspect the real actor pass, including its depth sort, per-object opacity,
+// emitted shell and light passes. No rasterization or colour matching needed.
+function pickupFrame(w, p, width = 1280, yaw = 0) {
+  const camera = cameraFor(w.track, p)
+  if (yaw) camera.chase = { mix: rigs[0], x: yaw, field: 1 }
+  const view = raceView(w, p, camera, width, 0)
+  view.compact = width < 800
+  view.sideLimit = width * .54 / view.lens
+  const row = []
+  let actor, gap, opacity
+  const draw = {
+    distance(d, limit) {
+      gap = d
+      actor = null
+      opacity = visibility(gap, limit, view)
+      return opacity > 0
+    },
+    coverage() {},
+    vehicle: () => 2,
+    fade(k) { opacity *= k },
+    quad(a, b, c, d, color, material, uv, alpha) {
+      if (material === -8) {
+        actor = { d: Math.round(gap + p.d), opacity, glow: alpha, faces: 0, glints: 0 }
+        row.push(actor)
+      }
+      if (actor && material === -5) actor.faces++
+    },
+    billboard(point, width, height, image, color, alpha, material) {
+      if (actor && material === -4) actor.glints++
+    },
+  }
+  drawActors(draw, view, w, p, w.tick, camera, width, view.horizon, view.bank)
+  return row
+}
+
+test('a claimed row keeps its other bubbles solid through the pass, independently for both seats', () => {
+  const w = createGame(847, { circuit: 0, laps: 1 }, [{}, {}])
+  const [p, other] = w.players
+  w.players.length = 2
+  const first = w.track.objects[0].d
+  const far = first + 90
+  w.track.objects = [first, far].flatMap(d => [-.63, 0, .63].map(x => ({ type: 'box', d, x })))
+  w.tick = 120
+  Object.assign(p, { d: first - 2.5, x: 0, v: 62 })
+  Object.assign(other, { d: first - 11, x: 0, v: 48 })
+  const before = pickupFrame(w, p)
+  const live = before.filter(o => o.d === first)
+  assert.equal(live.length, 3)
+  assert.ok(live.every(o => o.glints && o.faces))
+  step(w, [gas, gas])
+  assert.equal(p.boxX, 0)
+  assert.equal(p.boxD, first)
+  for (const gap of [first - p.d, 0, -1, -3.15]) {
+    p.d = first - gap
+    for (const width of [1280, 640]) {
+      const frame = pickupFrame(w, p, width)
+      const passed = frame.filter(o => o.d === first)
+      assert.equal(passed.length, 2)
+      for (const o of passed) {
+        assert.equal(o.opacity, 1)
+        assert.equal(o.faces, live[0].faces)
+        assert.ok(o.glow > 0 && o.glow < live[0].glow && !o.glints)
+      }
+      assert.deepEqual(frame.filter(o => o.d === far), before.filter(o => o.d === far))
+    }
+  }
+  const others = pickupFrame(w, other).filter(o => o.d === first)
+  assert.deepEqual(others, live)
+  p.d = first + 16
+  assert.ok(!pickupFrame(w, p).some(o => o.d === first))
+  const rear = pickupFrame(w, p, 1280, Math.PI).filter(o => o.d === first)
+  assert.equal(rear.length, 2)
+  assert.ok(rear.every(o => o.opacity === 1 && o.faces))
+})
+
+test('off-centre pickup sparks travel to the kart without jumping across the road', () => {
+  const [p] = createGame(1, { circuit: 0 }, [{}]).players
+  const vehicle = createVehicle()
+  const space = {
+    frame: () => ({ s: 0, c: 1, slope: 0, grade: 0, z: 12 }),
+    at: (d, x, y = 0) => [x, y, 12 + d - p.d],
+  }
+  Object.assign(p, { v: 48, item: 1, pickup: 156, boxD: 66, boxX: 0 })
+  // Hold the burst age fixed to isolate its attachment from particle flight.
+  function center(metres) {
+    p.d = p.boxD + metres
+    const sparks = []
+    vehicle({
+      vectors: [], quad() {},
+      billboard(position, width, height, uv, color, alpha, material) {
+        if (material === -4 && Math.abs(height / width - 1.92) < 1e-6) sparks.push(position[0])
+      },
+    }, space, p, true, p.pickup + 12)
+    assert.ok(sparks.length)
+    return sparks.reduce((a, x) => a + x) / sparks.length
+  }
+  for (const x of [.3, -.82]) {
+    p.x = x
+    const positions = Array.from({ length: 12 }, (_, d) => center(d))
+    const travel = positions.at(-1) - positions[0]
+    assert.ok(Math.abs(travel) > 1)
+    for (let i = 1; i < positions.length; i++) {
+      const delta = (positions[i] - positions[i - 1]) / travel
+      assert.ok(delta >= 0 && delta < .2)
+    }
+  }
 })

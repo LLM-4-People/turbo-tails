@@ -134,6 +134,22 @@ test('a scoring line across a cut has suspended lights and no pavement markings'
   assert.equal(model.markings.length,0)
 })
 
+test('Heist lights survive a waiting handoff or a final holder and retire with unclaimable loot', () => {
+  const {w,p} = setup('heist')
+  p.d = gateAhead(w,p)-30
+  const lights = () => {
+    const model = probe(w,p)
+    model.contest()
+    return model.lights.length
+  }
+  w.contest.carrier = -1
+  assert.ok(lights()>0)
+  for (const r of w.players) if (r !== p) r.finish = w.tick
+  assert.equal(lights(),0)
+  w.contest.carrier = p.id
+  assert.ok(lights()>0)
+})
+
 test('elimination, detonation and bumper pulses animate once then clear', () => {
   for (const mode of ['elimination','potato','chaos']) {
     const {w,p} = setup(mode)

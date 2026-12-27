@@ -22,7 +22,7 @@ function formation(type, name, hint, ...lanes) {
 // between paired turns. The bridge and the grid always have a straight run.
 const original = [
   {
-    name: words.nameBaieAzur, difficulty: 2, get style() { return tr(words.kartMixedTurns) },
+    title: words.courseBaieAzur, difficulty: 2, get style() { return tr(words.kartMixedTurns) },
     get tip() { return tr(words.kartBayTip) },
     passages: places(words.mapTradeWinds, words.mapReef, words.mapIcebergs),
     length: 1600,
@@ -46,7 +46,7 @@ const original = [
     ],
   },
   {
-    name: words.nameCanyonSolaire, difficulty: 3, get style() { return tr(words.kartSwitchbacks) },
+    title: words.courseCanyonSolaire, difficulty: 3, get style() { return tr(words.kartSwitchbacks) },
     get tip() { return tr(words.kartCanyonTip) },
     passages: places(words.mapThermals, words.mapRapids, words.mapWhitePass),
     length: 1700,
@@ -71,7 +71,7 @@ const original = [
     ],
   },
   {
-    name: words.nameNeonCity, difficulty: 4, get style() { return tr(words.kartChicanes) },
+    title: words.courseNeonCity, difficulty: 4, get style() { return tr(words.kartChicanes) },
     get tip() { return tr(words.kartNeonCityTip) },
     passages: places(words.mapExpressLane, words.mapCanal, words.mapIceRink),
     length: 1800,
@@ -97,7 +97,7 @@ const original = [
     ],
   },
   {
-    name: words.nameFjordsPolaires, difficulty: 2, get style() { return tr(words.kartSweepingTurns) },
+    title: words.courseFjordsPolaires, difficulty: 2, get style() { return tr(words.kartSweepingTurns) },
     get tip() { return tr(words.kartFjordsTip) },
     passages: places(words.mapAurora, words.mapFjord, words.iceFloes),
     length: 1900,
@@ -122,7 +122,7 @@ const original = [
     ],
   },
   {
-    name: words.nameCaldeira, difficulty: 4, get style() { return tr(words.kartHairpins) },
+    title: words.courseCaldeira, difficulty: 4, get style() { return tr(words.kartHairpins) },
     get tip() { return tr(words.kartCalderaTip) },
     passages: places(words.mapPlume, words.mapSprings, words.mapSummit),
     length: 2000,
@@ -149,7 +149,7 @@ const original = [
     ],
   },
   {
-    name: words.nameForetAstrale, difficulty: 3, get style() { return tr(words.kartSBends) },
+    title: words.courseForetAstrale, difficulty: 3, get style() { return tr(words.kartSBends) },
     get tip() { return tr(words.kartForestTip) },
     passages: places(words.mapCanopy, words.mapTorrent, words.mapFirTrees),
     length: 2100,
@@ -187,12 +187,15 @@ function freezeCourseData(data) {
   return Object.freeze(data)
 }
 
+// A course keeps its stable numeric index across rooms and language changes.
+// In a packed build title is the ID in the currently loaded language column.
+const courseName = { enumerable: true, get() { return tr(this.title) } }
 export const routes = freezeCourseData([
   ...original,
   // Lagon Corail. Long, shallow arcs around the reef with a pair of
   // tighter turns on the far side and level water by the finish.
   {
-    name: words.nameLagonCorail, difficulty: 1, get style() { return tr(words.kartOpenTurns) },
+    title: words.courseLagonCorail, difficulty: 1, get style() { return tr(words.kartOpenTurns) },
     get tip() { return tr(words.kartLagoonTip) },
     passages: places(words.mapMainsail, words.mapBarrierReef, words.mapCrystals),
     length: 2600,
@@ -209,7 +212,7 @@ export const routes = freezeCourseData([
   },
   // Dunes d’Or. Repeated short crests lead up a single long ridge.
   {
-    name: words.nameDunesDOr, difficulty: 3, get style() { return tr(words.kartSwitchbacks) },
+    title: words.courseDunesDOr, difficulty: 3, get style() { return tr(words.kartSwitchbacks) },
     get tip() { return tr(words.kartDunesTip) },
     passages: places(words.mapMirage, words.mapOasis, words.mapFrostedDune),
     length: 3400,
@@ -231,7 +234,7 @@ export const routes = freezeCourseData([
   // Métro Minuit. Snap through short city blocks on opposite sides
   // of two long, flat dashes under the rails.
   {
-    name: words.nameMetroMinuit, difficulty: 4, get style() { return tr(words.kartChicanes) },
+    title: words.courseMetroMinuit, difficulty: 4, get style() { return tr(words.kartChicanes) },
     get tip() { return tr(words.kartMetroTip) },
     passages: places(words.mapViaduct, words.mapCanalLock, words.mapFrozenPier),
     length: 3000,
@@ -252,7 +255,7 @@ export const routes = freezeCourseData([
   },
   // Palais de Givre. Twin sweeping staircases wrap the highest tower.
   {
-    name: words.namePalaisDeGivre, difficulty: 2, get style() { return tr(words.kartSweepingTurns) },
+    title: words.coursePalaisDeGivre, difficulty: 2, get style() { return tr(words.kartSweepingTurns) },
     get tip() { return tr(words.kartIcePalaceTip) },
     passages: places(words.mapSpires, words.mapCaves, words.mapPinnacles),
     length: 4200,
@@ -271,7 +274,7 @@ export const routes = freezeCourseData([
   },
   // Forge Tonnerre. Twin deep drops separated by a twisting catwalk.
   {
-    name: words.nameForgeTonnerre, difficulty: 5, get style() { return tr(words.kartHairpins) },
+    title: words.courseForgeTonnerre, difficulty: 5, get style() { return tr(words.kartHairpins) },
     get tip() { return tr(words.kartForgeTip) },
     passages: places(words.mapCumulus, words.mapFoam, words.mapBlueSteel),
     length: 4800,
@@ -298,7 +301,7 @@ export const routes = freezeCourseData([
   // Bois des Lucioles. Switchbacks through the trees, then a long
   // clearing and another run of alternating corners in the dark.
   {
-    name: words.nameBoisDesLucioles, difficulty: 5, get style() { return tr(words.kartSBends) },
+    title: words.courseBoisDesLucioles, difficulty: 5, get style() { return tr(words.kartSBends) },
     get tip() { return tr(words.kartFireflyWoodsTip) },
     passages: places(words.mapFireflies, words.mapPond, words.mapClearing),
     length: 5600,
@@ -328,7 +331,7 @@ export const routes = freezeCourseData([
   },
   // A loop round the sink, a steep climb to the rack and three descending steps.
   {
-    world: 'tiny', name: words.nameTinyTrouble, difficulty: 2, length: 2200,
+    world: 'tiny', title: words.courseTinyTrouble, difficulty: 2, length: 2200,
     get style() { return tr(words.kartMixedTurns) },
     get tip() { return tr(words.kartTinyTip) },
     passages: places(words.mapTinySky, words.mapTinyWater, words.mapTinyIce),
@@ -345,7 +348,7 @@ export const routes = freezeCourseData([
   },
   // Two long equatorial arcs interrupted by a burst of turns in the crater.
   {
-    world: 'orbit', name: words.namePocketOrbit, difficulty: 3, length: 3600,
+    world: 'orbit', title: words.coursePocketOrbit, difficulty: 3, length: 3600,
     get style() { return tr(words.kartSweepingTurns) },
     get tip() { return tr(words.kartOrbitTip) },
     passages: places(words.mapOrbitSky, words.mapOrbitWater, words.mapOrbitIce),
@@ -363,7 +366,7 @@ export const routes = freezeCourseData([
   },
   // Cross the spine in both directions before folding back up the high outer edge.
   {
-    world: 'atlas', name: words.nameThePopUpAtlas, difficulty: 3, length: 2700,
+    world: 'atlas', title: words.courseThePopUpAtlas, difficulty: 3, length: 2700,
     get style() { return tr(words.kartSBends) },
     get tip() { return tr(words.kartAtlasTip) },
     passages: places(words.mapAtlasSky, words.mapAtlasWater, words.mapAtlasIce),
@@ -381,7 +384,7 @@ export const routes = freezeCourseData([
   },
   // Wide brush strokes with room to paint a new line on each nearly flat corner.
   {
-    world: 'paint', name: words.nameWetPaint, difficulty: 1, length: 2300,
+    world: 'paint', title: words.courseWetPaint, difficulty: 1, length: 2300,
     get style() { return tr(words.kartOpenTurns) },
     get tip() { return tr(words.kartPaintTip) },
     passages: places(words.mapPaintSky, words.mapPaintWater, words.mapPaintIce),
@@ -397,7 +400,7 @@ export const routes = freezeCourseData([
   },
   // Spiral in to the spindle, hop across the arm and unwind around the rim.
   {
-    world: 'vinyl', name: words.nameNeedleDrop, difficulty: 3, length: 2500,
+    world: 'vinyl', title: words.courseNeedleDrop, difficulty: 3, length: 2500,
     get style() { return tr(words.kartSweepingTurns) },
     get tip() { return tr(words.kartVinylTip) },
     passages: places(words.mapVinylSky, words.mapVinylWater, words.mapVinylIce),
@@ -414,7 +417,7 @@ export const routes = freezeCourseData([
   },
   // Mirrored eras compress a sweep into a hairpin and stretch it out again.
   {
-    world: 'time', name: words.nameTimeFracture, difficulty: 4, length: 3800,
+    world: 'time', title: words.courseTimeFracture, difficulty: 4, length: 3800,
     get style() { return tr(words.kartSwitchbacks) },
     get tip() { return tr(words.kartTimeTip) },
     passages: places(words.mapTimeSky, words.mapTimeWater, words.mapTimeIce),
@@ -434,7 +437,7 @@ export const routes = freezeCourseData([
   },
   // Sustained banks feed tight polarity changes at each end of the magnet.
   {
-    world: 'magnetic', name: words.nameMagneticMayhem, difficulty: 5, length: 4400,
+    world: 'magnetic', title: words.courseMagneticMayhem, difficulty: 5, length: 4400,
     get style() { return tr(words.kartHairpins) },
     get tip() { return tr(words.kartMagneticTip) },
     passages: places(words.mapMagneticSky, words.mapMagneticWater, words.mapMagneticIce),
@@ -455,7 +458,7 @@ export const routes = freezeCourseData([
   },
   // A chain lift, three shrinking crests, then tight bends around the midway.
   {
-    world: 'park', name: words.nameAbandonedWonderpark, difficulty: 4, length: 3900,
+    world: 'park', title: words.courseAbandonedWonderpark, difficulty: 4, length: 3900,
     get style() { return tr(words.kartMixedTurns) },
     get tip() { return tr(words.kartParkTip) },
     passages: places(words.mapParkSky, words.mapParkWater, words.mapParkIce),
@@ -475,7 +478,7 @@ export const routes = freezeCourseData([
   },
   // An escapement on the minute hand leads to two offset gear trains.
   {
-    world: 'clock', name: words.nameInsideTheMachine, difficulty: 5, length: 3200,
+    world: 'clock', title: words.courseInsideTheMachine, difficulty: 5, length: 3200,
     get style() { return tr(words.kartChicanes) },
     get tip() { return tr(words.kartClockTip) },
     passages: places(words.mapClockSky, words.mapClockWater, words.mapClockIce),
@@ -495,7 +498,7 @@ export const routes = freezeCourseData([
   },
   // Low turns curl around the roots and rise to a single tall sunflower.
   {
-    world: 'garden', name: words.nameGardenGiants, difficulty: 2, length: 2900,
+    world: 'garden', title: words.courseGardenGiants, difficulty: 2, length: 2900,
     get style() { return tr(words.kartSBends) },
     get tip() { return tr(words.kartGardenTip) },
     passages: places(words.mapGardenSky, words.mapGardenWater, words.mapGardenIce),
@@ -513,7 +516,7 @@ export const routes = freezeCourseData([
   },
   // Broad streets close into short switchbacks before a fast sweep home.
   {
-    world: 'nested', name: words.nameWorldWithin, difficulty: 4, length: 5200,
+    world: 'nested', title: words.courseWorldWithin, difficulty: 4, length: 5200,
     get style() { return tr(words.kartMixedTurns) },
     get tip() { return tr(words.kartNestedTip) },
     passages: places(words.mapNestedSky, words.mapNestedWater, words.mapNestedIce),
@@ -534,11 +537,12 @@ export const routes = freezeCourseData([
       [4420, 4657, 14], [4680, 5139, 22],
     ],
   },
-])
+].map(route => Object.defineProperty(route, 'name', courseName)))
 // Every set of circuits uses the original render biomes in order.
 // Course identity stays independent for cups, previews and replays.
-export const biomes = Object.freeze(original.map(route => route.name))
-export const circuits = Object.freeze(routes.map(route => route.name))
+const names = list => Object.freeze(labels(list, route => route.name))
+export const biomes = names(original)
+export const circuits = names(routes)
 export const biomeFor = circuit => routes[circuit] ? circuit % biomes.length : -1
 export const circuitLength = circuit => routes[circuit]?.length
 export const circuitDifficulty = circuit => routes[circuit]?.difficulty

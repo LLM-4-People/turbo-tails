@@ -70,5 +70,27 @@ export async function loadingBrowser({ page, go, wait }) {
     second.resolve()
     await host.close()
   }
-  console.log('Cold setup, cancelled launch, instant cache hit and online asset retry passed')
+  const retry = await page(false, true)
+  try {
+    let attempts = 0
+    const path = '**/art/surfaces.avif'
+    await retry.route(path, route => ++attempts < 3 ? route.abort() : route.continue())
+    await retry.reload()
+    await retry.waitForFunction(() => window.game?.().screen === 'home')
+    await go(retry, 'quick')
+    await retry.locator('#notice').filter({ hasText: 'Réessaie' }).waitFor()
+    await go(retry, 'cycle-car-next')
+    await go(retry, 'launch')
+    await go(retry, 'race')
+    await retry.waitForFunction(() => game().graphics.sceneProgress(0).stage === 'failed' &&
+      document.activeElement?.dataset.go === 'race')
+    assert.equal(attempts, 2)
+    await go(retry, 'race')
+    await wait(retry, 'race')
+    assert.equal(attempts, 3)
+    assert.equal(await retry.evaluate(() => game().world.players[0].car), 1)
+  } finally {
+    await retry.close()
+  }
+  console.log('Cold setup, cancelled launch, instant cache hit, shared and online asset retries passed')
 }

@@ -239,6 +239,27 @@ test('cancelling a cold start never installs a course or prepares a new studio',
   assert.equal(state.prepared, false)
 })
 
+test('a shared atlas retries once on departure and reuses both regions and the studio', async () => {
+  const file = 'art/surfaces.avif'
+  const { graphics, session, requests } = rendererSession(file)
+  const original = graphics.ready
+  await assert.rejects(graphics.loadScene(), /Connection interrupted/)
+  assert.equal(graphics.sceneProgress().retryable, true)
+  const before = requests.length
+  // A preview can change rapidly as the player browses. It cannot trigger retries.
+  await assert.rejects(graphics.loadScene(0), /Connection interrupted/)
+  assert.equal(requests.length, before)
+  const launch = graphics.loadScene(undefined, true)
+  const next = graphics.ready
+  assert.notEqual(original, next)
+  await Promise.all([launch, graphics.loadScene(3, true), next])
+  assert.deepEqual(requests.slice(before), [file])
+  assert.equal(graphics.ready, next)
+  assert.equal(graphics.sceneReady(), true)
+  assert.equal(graphics.sceneProgress().stage, 'ready')
+  session.abort()
+})
+
 test('a failed region retries only its missing texture and leaves installed courses playable', async () => {
   const { graphics, session, requests } = rendererSession('art/wilds.avif')
   await graphics.loadScene(0)

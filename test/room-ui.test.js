@@ -3,6 +3,9 @@ import assert from 'node:assert/strict'
 import { circuits, minRacers, maxRacers } from '../public/track.js'
 import { field, roomScreens } from '../public/rooms.js'
 import { pointsFor } from '../public/cup.js'
+import { courseHint } from '../public/briefing.js'
+import { useLanguage } from '../public/i18n.js'
+import { languages } from '../public/locale.js'
 
 const button = (go, label, icon, cls, attrs = '') =>
   `<button data-go="${go}" ${attrs}>${label}</button>`
@@ -18,6 +21,31 @@ const member = (slot) => ({ id: slot + 11, slot, name: 'N' + slot, points: 0, re
 function view(room) {
   return ui.lobby({ room, me: room.members[0].id, host: true, panel: 'vote' })
 }
+
+test('pre-race advice follows language, host selection and votes without guessing a draw', t => {
+  globalThis.document = { documentElement: {} }
+  t.after(() => { delete globalThis.document })
+  const members = [member(0), member(1)]
+  const options = { racers: 4, circuit: 0 }
+  const room = { code: 'KART5', round: 1, members, options }
+  const hint = () => view(room).match(/class="course-hint">([^<]+)</)?.[1]
+  for (const code of Object.keys(languages)) {
+    useLanguage(document, code)
+    for (const p of members) p.vote = -1
+    for (const id of [0, circuits.length - 1]) {
+      options.circuit = id
+      assert.equal(hint(), courseHint(id))
+    }
+    options.circuit = -1
+    assert.equal(hint(), undefined)
+    members[0].vote = 1
+    assert.equal(hint(), courseHint(1))
+    members[1].vote = 2
+    assert.equal(hint(), undefined)
+    members[0].vote = 2
+    assert.equal(hint(), courseHint(2))
+  }
+})
 
 test('every grid size shows actual players and AI across the directory and the starting grid', () => {
   for (let racers = minRacers; racers <= maxRacers; racers++) {
@@ -91,6 +119,7 @@ test('the finished cup preserves both the drivers and scoring scale when the nex
     cup,
     options: { racers: 12, circuit: 0, playlist: cup.courses },
   }
+  assert.ok(view(room).includes(courseHint(cup.courses[cup.played])))
   assert.match(view(room), /<em>J9<\/em>/)
   room.members.pop()
   room.recovering = 1
@@ -103,6 +132,7 @@ test('the finished cup preserves both the drivers and scoring scale when the nex
   cup.played = cup.results.push([...cup.results[0]])
   room.options.racers = 4
   const final = view(room)
+  assert.doesNotMatch(final, /class="course-hint"/)
   assert.match(final, /4 pilotes · 1 joueur · 3 IA au départ/)
   assert.match(final, /N8<\/b><small>Pilote ·/)
   assert.match(final, /N1<\/b><small>IA ·/)

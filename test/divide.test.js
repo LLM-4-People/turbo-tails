@@ -326,6 +326,44 @@ test('both sides of a fork keep their curb and rail profiles as the camera chang
   }
 })
 
+test('a distant split keeps both beam shoulders and stitches the same edge through a change of detail', () => {
+  const seed = 53, track = makeTrack(seed, 4, 3)
+  const f = track.forks[0]
+  const world = { at, layout: environment(track, seed), sideLimit: Infinity, sea: -5, bankLimit: 10 }
+  for (const d of [f.start + 24, f.end - 24]) {
+    // The downward skirt turns edge-on at its own bearing. Inspect
+    // the continuous run from each curb to its beam cap.
+    const points = forkSurvey(track, seed, f, d).arms.flatMap(arm => [
+      ...arm.v.slice(0, 8), ...arm.v.slice(9, 17),
+    ])
+    const anchors = points.filter((_, i) => [0, 2, 5, 7].includes(i % 8))
+    const key = ([x, y]) => [x, y].join()
+    function edge(z, gap) {
+      const vertices = new Set()
+      const draw = {
+        atlas, billboard() {},
+        quad(a, b, c, e, color, m, uv) {
+          if (m === -34 && uv?.[1] === z && uv[3] === z + 3)
+            assert.ok([...a, ...b, ...c, ...e, ...uv].every(Number.isFinite))
+          if ((m !== -11 && m !== -1) || uv?.[1] !== z || uv[3] !== z + 3) return
+          for (const v of z === d ? [a, b] : [c, e])
+            if (points.some(p => key(p) === key(v))) vertices.add(key(v))
+        },
+      }
+      roadFork(draw, world, { track, seed }, { d: d - gap }, z, f, 0)
+      return vertices
+    }
+    for (const compact of [false, true]) for (const s of [-1, 1]) {
+      world.compact = compact
+      for (const gap of [124, 126, 127, 129, 158, 225]) {
+        const left = edge(d - 3, gap * s)
+        assert.deepEqual(left, edge(d, gap * s))
+        for (const p of anchors) assert.ok(left.has(key(p)))
+      }
+    }
+  }
+})
+
 test('fork reflectors follow the median down to both sloping decks at the merge', () => {
   const seed = 53, track = makeTrack(seed, 4, 3)
   const f = track.forks[0], z = f.end - 24
@@ -454,7 +492,7 @@ test('Projected bends belong to the visible road and cross each camera row smoot
   assert.ok(Math.abs(offset(30 - delta) - 2 * offset(30) + offset(30 + delta)) / delta < .0001)
 })
 
-test('a distant marker changes height smoothly through the pitch limit in either direction', () => {
+test('a surveyed grade stays straight all the way to the horizon in either direction', () => {
   const track = { length: 480, bend: new Float32Array(480) }
   const camera = { pitch: .2, heightAt: d => d * .2 }
   const marker = 180
@@ -467,8 +505,11 @@ test('a distant marker changes height smoothly through the pitch limit in either
       assert.ok(close(world.at(marker, 0)[1], y))
       return sign * (y + world.eye)
     }
-    assert.ok(close(height(90), 90 * .2 * .24))
-    assert.ok(close(height(120), .2 * (120 - .76 * 106)))
+    const grade = height(1)
+    assert.ok(grade > 0 && grade < camera.pitch)
+    for (const distance of [10, 63, 90, 106, 120, 186, 247]) {
+      assert.ok(close(height(distance), distance * grade))
+    }
     const step = .001
     for (let d = 92; d <= 120; d++) {
       const shift = height(d - step) - 2 * height(d) + height(d + step)

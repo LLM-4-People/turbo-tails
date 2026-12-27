@@ -72,6 +72,31 @@ test('retirement moves the danger marker, keeps other pins stable and preserves 
   assert.deepEqual([here.x, here.y], plan.point(b.d, b.route))
 })
 
+test('a lone finisher sees a drive to the line without a stale timer, threat or steal target', () => {
+  for (const format of ['potato','elimination','heist']) {
+    const w = field(format)
+    w.contest.carrier = 1
+    const prior = read(w,0)
+    assert.ok(prior.target)
+    for (const rival of w.players.slice(1)) rival.finish = w.tick
+    w.contest.carrier = -1
+    w.contest.next = 0
+    const final = read(w,0)
+    assert.equal(final.title,tr(words.hudToLine))
+    assert.equal(final.progress,undefined)
+    assert.equal(final.alert,false)
+    assert.equal(final.gate,undefined)
+    assert.ok(!final.target)
+    if (format !== 'heist') assert.equal(final.value,'')
+    else {
+      w.contest.carrier = 0
+      const holder = read(w,0)
+      assert.equal(holder.title,tr(words.hudBank))
+      assert.ok(holder.gate)
+    }
+  }
+})
+
 test('heist scores use standings, leapfrog teams share the last kart’s gate even on an odd grid', () => {
   const solo = field('heist')
   solo.contest.carrier = 2
@@ -135,6 +160,20 @@ function drawing() {
   const c = { save: noop, restore: noop, translate: noop, fill: noop, canvas: { ownerDocument: { defaultView: { Path2D } } } }
   return { lines, pens, c }
 }
+
+test('a lone Heist leader sees the score instead of a chase arrow to a finished rival', () => {
+  const w = field('heist')
+  w.contest.score.splice(0,4,3,1,0,0)
+  w.contest.carrier = -1
+  w.players[0].d = w.end - 70
+  for (const p of w.players.slice(1)) Object.assign(p,{ d:w.end, finish:w.tick })
+  const { c, pens, lines } = drawing()
+  const cue = read(w,0)
+  assert.equal(cue.rank,1)
+  assert.equal(gateScore(c,cue,57,300,pens),true)
+  assert.deepEqual(lines,['#1',pointsLabel(3)])
+  assert.equal(gateScore(c,read(field('potato'),0),57,300,pens),false)
+})
 
 test('objective art, chaos perks, mutations and both repairs render in all languages', (t) => {
   const original = globalThis.document

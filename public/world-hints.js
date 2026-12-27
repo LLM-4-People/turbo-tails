@@ -106,7 +106,7 @@ export function worldCue(c, w, p, y, span, pens, urgentOnly = false) {
   if (p.route && (!fork || fork.end - p.d > .45 * pace)) return false
   const approaching = !p.route && fork && p.d < fork.start
   const status = approaching && shortcutStatus(w, fork)
-  // Interrupt awards only for the last crossing, a blocked lane or
+  // Interrupt race notices only for the last crossing, a blocked lane or
   // an immediate hazard. Keep the final second clear for a dodge.
   const critical = status && status.remaining <= 1
   const dangerOnly = critical || urgentOnly

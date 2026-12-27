@@ -1,5 +1,5 @@
 import { hz } from './chassis.js'
-import { anchor, contestTuning, gateAhead, lastAtRisk, spectatorPace, teamCount, teamPlace } from './contest.js'
+import { anchor, contestTuning, gateAhead, lastAtRisk, lootRetired, spectatorPace, teamCount, teamPlace } from './contest.js'
 import { contestColors } from './contest-colors.js'
 import * as words from './dictionary.js'
 import { driverLabel } from './game.js'
@@ -49,22 +49,26 @@ export function contestCue(w, p, order) {
   cue.leader = undefined
   cue.value = ''
   cue.alert = false
+  cue.beat = 0
   cue.out = !!game.out[p.id]
 
   if (format === 'elimination' || format === 'potato') {
     const cut = format === 'elimination'
+    cue.target = cut ? lastAtRisk(w) : w.players[game.carrier]
+    if (cut && !cue.out) for (const retired of game.out) if (retired) cue.count--
+    if (!cue.target) {
+      cue.title = p.finish ? tr(words.hudFinish) : tr(words.hudToLine)
+      return cue
+    }
     const span = cut ? contestTuning.eliminationTicks : contestTuning.potatoTicks
     const left = clamp(game.next - tick, 0, span)
     const seconds = Math.ceil(left / hz)
     cue.progress = left / span
     cue.value = tr(words.seconds, seconds)
     cue.beat = Math.max(0, 1 - 4 * (seconds - left / hz))
-    cue.target = cut ? lastAtRisk(w) : w.players[game.carrier]
-    cue.alert = cue.target?.id === p.id
-    if (cut) {
-      cue.title = cue.alert ? tr(words.hudPassOne) : tr(words.hudCut)
-      if (!cue.out) for (const retired of game.out) if (retired) cue.count--
-    } else cue.title = cue.alert ? tr(words.hudPotatoPass) : tr(words.hudPotatoDodge)
+    cue.alert = cue.target.id === p.id
+    if (cut) cue.title = cue.alert ? tr(words.hudPassOne) : tr(words.hudCut)
+    else cue.title = cue.alert ? tr(words.hudPotatoPass) : tr(words.hudPotatoDodge)
   } else if (format === 'heist' || format === 'leapfrog') {
     cue.leader = pointsLabel(game.score[order[0].id])
     cue.value = pointsLabel(game.score[p.id])
@@ -75,7 +79,11 @@ export function contestCue(w, p, order) {
       cue.title = tr(words.hudTeam, cue.team + 1)
     } else {
       cue.target = w.players[game.carrier]
-      cue.title = p.finish ? tr(words.hudFinish) : game.carrier === p.id ? tr(words.hudHold) : tr(words.hudSteal)
+      if (p.finish) cue.title = tr(words.hudFinish)
+      else if (!cue.target) cue.title = tr(words.hudToLine)
+      else if (cue.target.id === p.id) cue.title = lastAtRisk(w) ? tr(words.hudHold) : tr(words.hudBank)
+      else cue.title = tr(words.hudSteal)
+      if (lootRetired(w)) return cue
     }
     const scorer = cue.team === undefined ? p : anchor(w, cue.team)
     cue.gate = raceDistance(Math.max(0, gateAhead(w, scorer) - scorer.d))
@@ -123,13 +131,21 @@ export function objective(c, cue, edge, { ink, plate, stripe, label }) {
   c.restore()
 }
 
-export function gateScore(c, cue, x, y, { plate, label }) {
-  const { color } = cue
-  plate(c, x - 24, y - 22, 135, 51, color)
-  label(c, '#1', x, y - 9, 19, color)
-  label(c, cue.leader, x + 65, y - 9, 18, 'white', 'center', 0, false, 88)
-  label(c, tr(words.hudGate), x - 12, y + 13, 16, color, 'left', 0, false, 50)
-  label(c, cue.gate, x + 104, y + 13, 17, 'white', 'right', 0, false, 61)
+// In a points race the next driver in the standings can already be across
+// the line. Keep showing the leader's score even after the gates retire.
+export function gateScore(c, cue, x, y, { mark, plate, label }) {
+  if (!cue?.leader) return false
+  const { color, gate } = cue
+  const row = gate ? y - 9 : y
+  mark(x - 25, y - 24, 153, 62)
+  plate(c, x - 24, row - 13, 135, gate ? 51 : 30, color)
+  label(c, '#1', x, row, 19, color)
+  label(c, cue.leader, x + 65, row, 18, 'white', 'center', 0, false, 88)
+  if (gate) {
+    label(c, tr(words.hudGate), x - 12, y + 13, 16, color, 'left', 0, false, 50)
+    label(c, gate, x + 104, y + 13, 17, 'white', 'right', 0, false, 61)
+  }
+  return true
 }
 
 // Keep the viewing seat visible even when both panes follow the same

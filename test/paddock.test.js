@@ -5,7 +5,7 @@ import { hostGrid, raceClock } from './grid.js'
 import { makeServer } from '../server.js'
 import { gridSize, hz } from '../public/track.js'
 import { ballot, canStart, roomCode } from '../public/paddock.js'
-import { reconnectMs } from '../public/network.js'
+import { closeCode, reconnectMs } from '../public/network.js'
 import { createGame } from '../public/game.js'
 import { restore } from '../public/protocol.js'
 import { runtimeLimits } from '../scripts/runtime.js'
@@ -164,10 +164,11 @@ test(
     const first = await a.next('state', (m) => m.ack?.[slot] === 10)
     assert.equal(first.ack[0], 0)
     b.ws.terminate()
-    await a.next('state', (m) => {
+    const takeover = await a.next('state', (m) => {
       restore(state, m)
       return state.players[slot].bot
     })
+    assert.equal(takeover.ack[slot], 0)
     const stranger = await add({ type: 'resume', code, ticket: 'invalid' })
     assert.equal((await stranger.next('error')).error, 'Place indisponible')
     const replacement = await add({ type: 'resume', code, ticket, profile: { name: 'Spoof' } })
@@ -177,16 +178,28 @@ test(
     restore(state, resumed)
     assert.equal(state.players[slot].bot, false)
     assert.equal(state.players[slot].name, 'Julie')
-    assert.equal(resumed.ack[slot], 10)
+    assert.equal(resumed.ack[slot], 0)
     const duplicate = await add({ type: 'resume', code, ticket })
     assert.equal((await duplicate.next('error')).error, 'Place indisponible')
     replacement.send({ type: 'input', seq: 11, input: { gas: 1 } })
     await a.next('state', (m) => m.ack?.[slot] === 11)
+    // Hold the close notification so the old controller can still send
+    // one last input after the new one has taken over the same kart.
+    replacement.ws.pause()
     const closed = once(replacement.ws, 'close')
     const fresh = await add({ type: 'resume', code, ticket: renewed.ticket })
-    assert.equal((await closed)[0], 4002)
-    restore(state, await fresh.next('state'))
+    const key = await fresh.next('state')
+    assert.equal(key.ack[slot], 0)
+    restore(state, key)
     assert.equal(state.players[slot].bot, false)
+    fresh.send({ type: 'input', seq: 1, input: { gas: 1 } })
+    const accepted = await fresh.next('state', (m) => m.ack?.[slot] === 1)
+    assert.equal(replacement.ws.readyState, replacement.ws.OPEN)
+    replacement.send({ type: 'input', seq: 99, input: { brake: true } })
+    replacement.ws.resume()
+    assert.equal((await closed)[0], closeCode.replaced)
+    const held = await a.next('state', (m) => m.tick > accepted.tick)
+    assert.equal(held.ack[slot], 1)
     fresh.send({ type: 'input', seq: 12, input: { gas: 1 } })
     restore(state, await a.next('state', (m) => m.ack?.[slot] === 12))
     assert.equal(state.players[slot].bot, false)

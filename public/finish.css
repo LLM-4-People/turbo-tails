@@ -360,6 +360,12 @@ dialog:is([data-screen='guide'], [data-screen='room']) {
 .race-line span {
   color: #d0efff;
 }
+.race-line .course-hint {
+  display: block;
+  color: var(--sun);
+  text-wrap: balance;
+  text-shadow: 0 1px 4px var(--ink);
+}
 .race-line .avatar {
   border: 2px solid white;
   width: 3em;

@@ -187,12 +187,12 @@ function placePearl({ quad, vectors = [] }, { points, normals, faces }, center, 
   }
 }
 
-function pearl(draw, center, radius, axes, phase, near) {
+function pearl(draw, center, radius, axes, phase, near, spent) {
   const [shell, mark] = pearls[near ? 1 : 0]
   const tilted = [axes[0].slice(), axes[1], axes[2].slice()]
   placePearl(draw, shell, center, radius, rotate(tilted, 0, 2, phase * .65))
   placePearl(draw, mark, center, radius, axes)
-  if (near) {
+  if (near && !spent) {
     const angle = .55 + .13 * sin(phase * .73)
     const flare = .66 + .31 * cos(phase * 1.81)
     const gleam = a => {
@@ -333,7 +333,7 @@ function fountain(draw, base, axes, phase, near) {
   model(draw, base, 1, axes).lathe(near ? 14 : 8, pool, (x, z) => 1 + .067 * sin(3 * x + 4 * z + phase))
 }
 
-export function bonus(draw, space, o, t) {
+export function bonus(draw, space, o, t, spent = false) {
   const { quad, billboard } = draw
   const { at } = space
   const { type, d } = o
@@ -407,12 +407,15 @@ export function bonus(draw, space, o, t) {
   const shadow = (a, b) => at(d + b, x + a, .086)
   quad(shadow(-2, -1), shadow(2, -1), shadow(2, 1), shadow(-2, 1), 0x080724, -4, undefined, .56)
   if (hover) {
+    // The row pays once per seat. Retire the bonus lights for this
+    // driver without making the enamel, its shadow or its reflection fade.
+    const glow = spent ? .35 : 1
     const aura = type === 'box' ? 0x108bff : 0xffd423
     const r = 1.45 + .09 * sin(t * .053 + x)
-    quad(shadow(-r, -r), shadow(r, -r), shadow(r, r), shadow(-r, r), aura, -8, undefined, .65)
-    billboard(center, scale * 2.1, scale * 2.1, undefined, aura, .48, -9)
+    quad(shadow(-r, -r), shadow(r, -r), shadow(r, r), shadow(-r, r), aura, -8, undefined, .65 * glow)
+    billboard(center, scale * 2.1, scale * 2.1, undefined, aura, .48 * glow, -9)
     const roll = .11 * sin(t * .03)
-    if (type === 'box') pearl(draw, center, scale * .44, face(center, roll, .135 * sin(t * .042 + x)), t * .041 + x, near)
+    if (type === 'box') pearl(draw, center, scale * .44, face(center, roll, .135 * sin(t * .042 + x)), t * .041 + x, near, spent)
     else star(draw, center, 1.12, roll, .43 * sin(t * .051 + x))
   } else {
     const base = at(d, x, 0)
@@ -438,7 +441,7 @@ export function bonus(draw, space, o, t) {
       }
     } else pylon(draw, base, 1, axes, near, type === 'moving' ? t * .096 + d : undefined)
   }
-  if (hover || jet) {
+  if ((hover && !spent) || jet) {
     billboard(at(d + .01, x, h), scale * 1.78, scale * 1.78, undefined, type === 'star' ? 0xffde33 : 0x49ffff, .63, -9)
     for (let i = 0; i < 8; i++) {
       const a = i * 2.39 + t * .035

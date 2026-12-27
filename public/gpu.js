@@ -8,7 +8,7 @@ import { flux } from './world-orbit.js'
 import { mutationScale } from './impact.js'
 import { daylight, vista } from './vista.js'
 import { bottle, flight } from './toss.js'
-import { roadFork } from './divide.js'
+import { laneMark, roadFork } from './divide.js'
 import { skySection, skyView } from './stratosphere.js'
 import { glacierSection, glacierSky } from './blizzard.js'
 import { transitionWakes } from './wakes.js'
@@ -19,6 +19,7 @@ import { vaultMarks } from './vault-marks.js'
 import {reserved, tunnelAt,lightAt} from './exposure.js'
 import {tunnels} from './tunnels.js'
 import { bonus } from './pickups.js'
+import { exitParticles, queueObjects } from './event-exit.js'
 import {prizeRadius} from './challenges.js'
 import {ravine} from './ravine.js'
 import {encounters} from './encounters.js'
@@ -41,7 +42,6 @@ import {
   environment, guardRail, gateAt, gateSpacing, standLength, outerShore,
   bankLevel, bankLip, shorelinePoint, projectedStrip, vergeStart, sceneNear, shadowMargin, stripMargin,
   visibleSites,
-  visibleObjects,
   visibility,
   sight,
   orbitCoverage,
@@ -63,6 +63,8 @@ import {
   shoreline,
   roadHalfWidth,
 } from './track.js'
+import { groundProgram } from './ground-program.js'
+import { courseApproved } from './ground-approval.js'
 import { link, matchesBuffer, releaseContext, resizeCanvas } from './programs.js'
 import {joints,bodyFrame,seatFrame,studioFrame} from './joints.js'
 import {driverProgram,players} from './driver3d.js'
@@ -292,8 +294,7 @@ export function skyCover({ data, points }, start, count, lens) {
 async function renderer(gl, art, programs, progress, { atlas, map }, { cast, raceShell, yieldFrame }) {
   const drawPilots = players(gl, programs.pop(), cast, raceShell)
   const surface=programs.splice(0,materials.length)
-  const palettes = []
-  for(const loc of surface) {
+  function configure(loc) {
     loc.use()
     for(const [unit,name] of [[0,'atlas'],[1,'skies'],[2,'surfaces'],[3,'shade'],[4,'bounce'],[9,'grid2'],[10,'wilds'],[11,'vistas'],[12,'weatherField'],[13,'tempest']]) {
       gl.uniform1i(loc(name),unit)
@@ -304,6 +305,7 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
       'lightDir','lens','front','band','mistColor','passage','beam','trackForward']) loc(key)
   }
 
+  surface.forEach(configure)
   // Keep unused samplers complete without fetching another region.
   for (const unit of [1,10,11]) {
     gl.activeTexture(gl.TEXTURE0+unit)
@@ -609,8 +611,8 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
           configured|=slot
           // Uniforms survive a split view and a program switch. Only
           // change the lighting when this program sees a different route.
-          if (palettes[slot] !== palette) {
-            palettes[slot] = palette
+          if (loc.palette !== palette) {
+            loc.palette = palette
             gl.uniform1i(loc('circuit'),id)
             gl.uniform1i(loc('course'),course)
             gl.uniform1i(loc('themed'),!!w.track.world)
@@ -679,13 +681,14 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
   // shader's .008 discard threshold in its existing warm-up draw.
   quad([-1.8,1.8,2.25],[3.375,3.375,4.21875],[4.2,-4.2,5.25],[-2.25,-2.25,2.8125],white,-11,square,.0079999995)
   upload(batch.data, n)
+  const sample = batch.data.slice(0,n)
   const neutral=[1,1,1]
   const pilot=[{skin:0,detail:0,bones:joints(studioFrame(0),{skin:0},0,{}),alpha:1}]
   const racers=pass=>drawPilots(pilot,pass,lens,light,plane,0,0,0,neutral,neutral)
   // This driver work can also delay the browser compositor. Give it a
   // separate fence per program so the menu can update in between.
   const stages=surface
-  async function warm(i,loc) {
+  async function warm(i,loc,probe,trial) {
     const warmDrivers=i===stages.length-1
     if (warmDrivers) await cast.prepareModels()
     const alpha=(1<<i)===translucentFamily
@@ -710,7 +713,12 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
         skyDepthTest(gl, false)
       }
     }
-    paint({count,total:count*2,rect,compact:false,reflects:true,id:0,speed:0,lens,light,plane,
+    if (trial) {
+      configure(loc)
+      rows.reset()
+      upload(sample, sample.length)
+      paint({probe:drawBatch})
+    } else paint({count,total:count*2,rect,compact:false,reflects:true,id:0,speed:0,lens,light,plane,
         sunPosition:[0,0,0],weather:[0,0,0,1],exposure:[0,0],drawBatch,
         racers:warmDrivers?racers:null})
     const fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0)
@@ -719,27 +727,49 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
       gl.flush()
       let status
       do {
-        await yieldFrame()
+        await (trial || yieldFrame)()
         status=gl.clientWaitSync(fence,0,0)
       } while(status===gl.TIMEOUT_EXPIRED)
       if(status===gl.WAIT_FAILED)throw Error('Lost graphics context during scene preparation')
     }finally{gl.deleteSync(fence)}
-    progress((i+1)/stages.length)
+    if (!trial) progress((i+1)/stages.length)
+  }
+  function stable(probe) {
+    if (probe && !gl.isContextLost() && gl.getQueryParameter(probe, gl.QUERY_RESULT_AVAILABLE)) {
+      const hit = gl.getQueryParameter(probe, gl.QUERY_RESULT)
+      return hit === 0 || hit === false
+    }
+    return false
   }
   const probe = gl.createQuery?.()
   let coverPixels = Infinity
   try {
-    for (const [i,loc] of stages.entries()) await warm(i,loc)
+    for (const [i,loc] of stages.entries()) await warm(i,loc,probe)
     // Accept only an explicit zero after the existing fences. Missing,
     // late or invalid results leave the original draw order in place.
-    if (probe && !gl.isContextLost() && gl.getQueryParameter(probe, gl.QUERY_RESULT_AVAILABLE)) {
-      const hit = gl.getQueryParameter(probe, gl.QUERY_RESULT)
-      if (hit === 0 || hit === false) coverPixels = minPixels
-    }
+    if (stable(probe)) coverPixels = minPixels
   } finally {
     if (probe) gl.deleteQuery(probe)
   }
-  return {drawView,install,preparePilots:drawPilots.prepare}
+  const standard = surface[0]
+  let select
+  async function trial(loc, wait) {
+    const probe = gl.createQuery()
+    try {
+      if (!probe) return false
+      await warm(0,loc,probe,wait)
+      return stable(probe)
+    } finally {
+      if (probe) gl.deleteQuery(probe)
+      // Consume an optional draw error here, before any normal resize.
+      if (gl.getError()) throw Error()
+    }
+  }
+  function choose(track, preview, now) {
+    select ??= groundProgram(gl, courseApproved, yieldFrame, trial)
+    surface[0] = select(track, preview, now) ?? standard
+  }
+  return {drawView,install,preparePilots:drawPilots.prepare,choose}
 }
 
 // The HUD and both eyes of a split race share one physical pixel grid.
@@ -842,6 +872,7 @@ export async function createRenderer(canvas, art, images, progress, studio, sign
   if (!gl) return null
   let released = false
   function dispose() {
+    if (trial) scene?.choose()
     released = true
     surface.remove()
     releaseContext(gl)
@@ -853,7 +884,7 @@ export async function createRenderer(canvas, art, images, progress, studio, sign
     if (released) throw Error('WebGL warmup stopped')
   }
   const yieldFrame = () => studio.yieldFrame().then(checkWarmup)
-  let scene, resize
+  let scene, resize, trial
   try {
     resize = raceSurface(gl)
     const [programs, sheets] = await Promise.all([
@@ -886,13 +917,16 @@ export async function createRenderer(canvas, art, images, progress, studio, sign
     install,
     preparePilots,
     interrupt: budget.interrupt,
-    frame(w, h, track, definition) {
+    frame(w, h, track, definition, enabled, preview) {
       if (surface.hidden || gl.isContextLost()) {
         surface.hidden = true
         return false
       }
       // Adapt fill rate while keeping the overlay at the native resolution.
-      limit = budget.sample(w, h, track, performance.now(), definition)
+      const now = performance.now()
+      if (enabled || trial) scene.choose(enabled ? track : null, preview, now)
+      trial = enabled
+      limit = budget.sample(w, h, track, now, definition)
       return true
     },
     dispose,
@@ -968,14 +1002,14 @@ export function drawActors(draw, world, w, p, t, camera, viewport, horizon, bank
   const { id } = track
   const { lens } = world
   const actors = []
-  const margin = world.orbit ? Math.sqrt(1 + world.sideLimit ** 2) : 0
+  const margin = Math.sqrt(1 + world.sideLimit ** 2)
   let focus, seat, scale
   // A broadside view can put a leader between the driver and the eye.
   // Reuse the routed axle for sorting, culling and obstruction testing.
   const queue = (item, driver) => {
     const { space, actor, point: projected } = (item === p && world.pilot) || routed(world, track, item)
     let point
-    if (world.orbit) {
+    if (world.orbit || item === p || (item.type === 'box' && item.d < p.d)) {
       point = projected ?? (driver ? axle(space, actor) : space.at(actor.d, actor.x * roadHalfWidth))
       if (item === p) focus = point
       else {
@@ -985,9 +1019,9 @@ export function drawActors(draw, world, w, p, t, camera, viewport, horizon, bank
         if (point[2] < -reach || Math.abs(point[0]) > point[2] * world.sideLimit + margin * reach) return
       }
     }
-    actors.push({ d: item.d, driver, object: driver ? null : item, space, actor, point, depth: point?.[2] ?? item.d })
+    actors.push({ d: item.d, driver, object: driver ? null : item, space, actor, point, depth: world.orbit ? point[2] : item.d })
   }
-  visibleObjects(w, p, o => queue(o), sight, world)
+  const exitAge = queueObjects(w, p, world, queue, camera.replay)
   if (w.ball && w.ball.d > (world.orbit ? world.start : p.d - 3) && w.ball.d < world.end)
     queue(w.ball)
   for (const r of w.players) {
@@ -1007,11 +1041,15 @@ export function drawActors(draw, world, w, p, t, camera, viewport, horizon, bank
       if (point && focus && point[2] < focus[2]) alpha *= racerVisibility(focus, point)
       if (alpha <= .004) continue
       draw.fade(alpha)
+      if (object.timed && exitAge !== undefined) {
+        exitParticles(draw, space, actor, exitAge)
+        if (object.departed) continue
+      }
     }
     if (object?.type === 'party') ball(draw, world, object, t, w.tick, track)
     else if (object?.type === 'ring' || object?.type === 'portal') {
       gate(draw, world, object, t)
-    } else if (object) bonus(draw, space, actor, t)
+    } else if (object) bonus(draw, space, actor, t, object.type === 'box' && d === p.boxD)
     else {
       const self = !!camera.exhibit || driver === p || driver.id === camera.flyover?.seat
       let alpha = rescueVisibility(driver) * (driver.coastAlpha ?? 1) * contestOpacity(w, driver, t)
@@ -1055,16 +1093,19 @@ export function drawActors(draw, world, w, p, t, camera, viewport, horizon, bank
 }
 
 const roadKey = Symbol('pavement')
-// A bevel folds onto its neighbouring vertex (third column). The deck,
-// curb, footing and cap stay at their surveyed positions at every range.
+// Keep the curb crest, rail shoulders and cap at surveyed coordinates.
+// Internal bevels taper into the closest shoulder, never the buried foot.
 const rails = [
-  [8, 0], [8.19, .125, 0], [8.74, .155, 3], [9.58, .1],
-  [guardRail, -1.85], [guardRail, .29, 4], [9.24, .41, 4], [9.24, .86, 10],
-  [9.22, .68, 4], [9.22, .78, 4], [9.35, .97], [9.69, .97],
+  [8, 0], [8.19, .125], [8.74, .155], [9.58, .1],
+  [guardRail, -1.85], [guardRail, .29], [9.24, .41], [9.24, .86],
+  [9.22, .68], [9.22, .78], [9.35, .97], [9.69, .97],
 ]
 const curbPaint = [0xff3451, 0xe4351a, 0x6bffff, 0x188ac9, 0xff5713, 0xff66a9]
+// End the overlay on the upper shoulder, then end internal bevels at
+// their shared anchors. No T junctions on either side of a level change.
 const full = rails.map((_, i) => i)
-const folded = rails.map((p, i) => p[2] ?? i)
+const plain = full.map(i => i === 8 || i === 9 ? 7 : i)
+const distant = plain.map(i => i === 1 ? 0 : i === 5 || i === 6 ? 7 : i)
 
 // Resolve detail at the row, never the cell. Adjacent cells share the
 // same geometry and lighting coordinates even when looking backwards.
@@ -1076,14 +1117,15 @@ function roadRow({ at, layout, sea, frame, compact, coilRoad }, d, row = [], ski
   const phase = remaining / 18
   row.paint = smooth(phase - 1)
   row.post = smooth(phase * .5)
-  const detail = smooth(phase)
-  const profile = row.profile = detail ? full : folded
+  const detail = row.detail = smooth(phase)
+  const profile = row.profile = row.paint ? full : detail ? plain : distant
   const height = row.height ??= []
   if (coilRoad) coilRow(coilRoad, d, row)
   const edgeAt = coilRoad ? coilRoad.deck : at
   for (let i = 0; i < sides.length; i++) {
     const s = sides[i]
     const bank = row[i] ??= { rail: [] }
+    bank.lane = edgeAt(d, s * laneMark, 0, bank.lane)
     const width = bank.width = layout.width(d, s)
     const crest = layout.height(d, s, width)
     bank.u = s * bankLip(width, section.taper, crest - level)
@@ -1094,9 +1136,10 @@ function roadRow({ at, layout, sea, frame, compact, coilRoad }, d, row = [], ski
   }
   for (let j = 0; j < (skipRails ? 1 : rails.length); j++) {
     if (profile[j] !== j) continue
-    const p = rails[j], q = detail < 1 && p.length > 2 && rails[p[2]]
-    const x = q ? mix(q[0], p[0], detail) : p[0]
-    const y = height[j] = q ? mix(q[1], p[1], detail) : p[1]
+    const k = plain[j] === j ? detail : row.paint
+    const p = rails[j], q = k < 1 && distant[j] !== j && rails[distant[j]]
+    const x = q ? mix(q[0], p[0], k) : p[0]
+    const y = height[j] = q ? mix(q[1], p[1], k) : p[1]
     for (let i = 0; i < sides.length; i++) {
       const edge = row[i].rail
       edge[j] = edgeAt(d, sides[i] * x, y, edge[j])
@@ -1120,7 +1163,7 @@ function roadway({ quad, corners }, world, track, z, tick, material) {
     layout.width(z, -1), layout.width(z, 1), layout.width(end, -1), layout.width(end, 1))) return
   const skipRails = margin > (world.coilRoad ? 18 : 10)
   const { first, last } = projectedStrip(world, roadKey, roadRow, z, end, skipRails)
-  const bevel = !skipRails && (first.profile === full || last.profile === full)
+  const bevel = !skipRails && (first.detail || last.detail)
   const paint = Math.min(first.paint, last.paint)
   const finish = mod(z, length) < 3
   const alternate = mod(z, 6) < 3
@@ -1136,20 +1179,17 @@ function roadway({ quad, corners }, world, track, z, tick, material) {
     far = edge(end)
   const coil = first.charge && last.charge
   if (coil) coilStrip(quad, first, last, z, end, white, material(track, z), near, far, flux(coil))
-  else quad(
-    first[0].rail[0],
-    first[1].rail[0],
-    last[1].rail[0],
-    last[0].rail[0],
-    white,
-    material(track, z),
-    [-8, z, 8, end],
-    1,
-    near,
-    near,
-    far,
-    far
-  )
+  else {
+    // A single diagonal across the entire banked deck pulls the dashed
+    // lines off their paths between rows. Give each stripe its own edge.
+    const m = material(track, z)
+    quad(first[0].rail[0], first[0].lane, last[0].lane, last[0].rail[0],
+      white, m, [-8, z, -laneMark, end], 1, near, near, far, far)
+    quad(first[0].lane, first[1].lane, last[1].lane, last[0].lane,
+      white, m, [-laneMark, z, laneMark, end], 1, near, near, far, far)
+    quad(first[1].lane, first[1].rail[0], last[1].rail[0], last[1].lane,
+      white, m, [laneMark, z, 8, end], 1, near, near, far, far)
+  }
   if (finish && !skipRails) {
     for (let i = 0; i < 16; i++)
       for (let row = 0; row < 2; row++) {
@@ -1168,11 +1208,11 @@ function roadway({ quad, corners }, world, track, z, tick, material) {
     : night ? 0x6bffff : id === 4 ? 0x412950 : 0xfff8f7
   const beam = custom ? palette.road : night ? 0x292254 : canyon ? 0x9e492b : 0x2a82c3
   const lip = bevel && colorMix(trim, custom ? accent : night ? 0x19d9ff : alternate ? 0xd32441 : 0xbabeda, paint)
-  const skirt = bevel && colorMix(trim, custom ? palette.verge : night ? 0x423581 : canyon ? 0xda773d : 0x24a6d0, paint)
+  const skirt = colorMix(trim, custom ? palette.verge : night ? 0x423581 : canyon ? 0xda773d : 0x24a6d0, paint)
   const base = bevel && colorMix(beam, custom ? palette.road : night ? 0x201b56 : canyon ? 0x773b26 : 0x226a97, paint)
   const sill = bevel && colorMix(beam, custom ? palette.verge : night ? 0x6975c9 : canyon ? 0xffc881 : 0xf1fdff, paint)
   const stripe = bevel && colorMix(beam, custom ? accent : night ? 0x32feff : canyon ? 0xf9a747 : 0x87edff, paint)
-  const crown = bevel && colorMix(beam, custom ? palette.grade : night ? 0x97baff : canyon ? 0xfac885 : 0xf4feff, paint)
+  const crown = colorMix(beam, custom ? palette.grade : night ? 0x97baff : canyon ? 0xfac885 : 0xf4feff, paint)
   const uv = [0, z, 0, end, 0, 0]
   for (let i = 0; i < sides.length; i++) {
     const s = sides[i]
@@ -1225,17 +1265,15 @@ function roadway({ quad, corners }, world, track, z, tick, material) {
     if (skipRails) continue
     // Rounded curbs and beveled guardrails, lit on the top and inside edge.
     if (bevel) band(0, 1, lip)
-    band(1, 2, trim)
+    band(bevel ? 1 : 0, 2, trim)
+    band(2, 3, skirt)
     if (bevel) {
-      band(2, 3, skirt)
       band(4, 5, base)
       band(5, 6, sill)
     }
-    band(6, 7, beam)
-    if (bevel) {
-      band(8, 9, stripe)
-      band(7, 10, crown)
-    }
+    band(bevel ? 6 : 4, 7, beam)
+    if (first.paint || last.paint) band(8, 9, stripe)
+    band(7, 10, crown)
     band(10, 11, night ? 0xbf8aff : canyon ? 0xffebc0 : white)
     if (!coil && first.post && mod(z, 6) === 0) {
       // Fold the post and reflector into the beam before retiring them.

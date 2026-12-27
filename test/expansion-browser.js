@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { routes } from '../public/catalog.js'
+import { courseHint } from '../public/briefing.js'
 import { hudRecordLap, hudTeam } from '../public/dictionary.js'
 import { tr } from '../public/i18n.js'
 import { formatName, formatTip, raceFormats } from '../public/race-rules.js'
@@ -18,6 +19,7 @@ async function selectRace(p, go, world, format) {
   assert.equal(await p.textContent('[data-go=rules-format] strong'), formatName({ format }))
   await go(p, 'rules-save')
   await go(p, 'launch')
+  return circuit
 }
 
 // Track actual HUD text in screen space. A score drawn twice on one
@@ -46,8 +48,9 @@ async function splitEcho({ page, go, wait }) {
     await go(p, 'multi')
     await go(p, 'split')
     await advanceToRaceSetup(p, go)
-    await selectRace(p, go, 'nested', 'echo')
+    const circuit = await selectRace(p, go, 'nested', 'echo')
     await wait(p, 'guide')
+    assert.equal(await p.textContent('.race-line .course-hint'), courseHint(circuit))
     assert.ok((await p.textContent('#modal')).includes(formatTip({ format: 'echo' })))
     await observeObjective(p, tr(hudRecordLap))
     await go(p, 'race')
@@ -95,11 +98,12 @@ async function onlineTeam({ page, go, wait }) {
       await go(p, 'multi')
     }
     await go(host, 'host')
-    await selectRace(host, go, 'tiny', 'leapfrog')
+    const circuit = await selectRace(host, go, 'tiny', 'leapfrog')
     await wait(host, 'room')
     await guest.fill('#code', await host.textContent('.code'))
     for (const action of ['join', 'launch']) await go(guest, action)
     await wait(guest, 'room')
+    for (const p of clients) assert.equal(await p.textContent('.raceBanner .course-hint'), courseHint(circuit))
     assert.ok((await guest.textContent('#modal')).includes(formatTip({ format: 'leapfrog' })))
     await go(host, 'start')
     await Promise.all(clients.map(p => wait(p, 'race')))

@@ -119,7 +119,6 @@ export function labelVisibility(r, p, range, mode, depth = r.d - p.d) {
 
 export function objectVisibility(o, p, world) {
   const gap = o.d - p.d
-  if (o.type === 'box' && o.d === p.boxD) return clamp(gap / 2.4, 0, 1)
   if (o.type === 'ring' || o.type === 'portal')
     return trailingVisibility(world?.orbit ? gap * world.cos : gap)
   return 1

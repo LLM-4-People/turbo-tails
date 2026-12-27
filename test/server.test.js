@@ -46,7 +46,7 @@ test('playing any one circuit stays below 1.5 MB with all drivers, karts, effect
   assert.equal(meta['og:image:type'], 'image/jpeg')
   assert.equal(meta['og:image:width'], '1200')
   assert.equal(meta['og:image:height'], '630')
-  assert.match(meta['og:image:alt'], /Roxy.*Baie Azur/)
+  assert.match(meta['og:image:alt'], /Roxy.*Azure Bay/)
   assert.equal(meta['twitter:card'], 'summary_large_image')
   for (const key of ['title', 'image'])
     assert.equal(meta['twitter:' + key], meta['og:' + key], key)
@@ -177,7 +177,7 @@ test('a configured public site overrides direct URLs without exposing LAN invita
 })
 test('an outdated simulation is asked to reload before it can join a room', async (t) => {
   const host = await listen(t)
-  const retired = ['turbo-tails.v1', 'turbo-tails.v2', 'turbo-tails.v3', 'turbo-tails.v4', 'turbo-tails.v5']
+  const retired = ['turbo-tails.v1', 'turbo-tails.v2', 'turbo-tails.v3', 'turbo-tails.v4', 'turbo-tails.v5', 'turbo-tails.v6']
     .flatMap(id => [id, id + '.json'])
   for (const protocol of [[], ...retired, 'turbo-tails.retired']) {
     const ws = new WebSocket(raceUrl(host), protocol)

@@ -37,6 +37,7 @@
     "engine": "node scripts/assets.js engine",
     "test:audio": "node test/audio.test-browser.js",
     "assets:check": "node scripts/assets.js --check",
+    "verify:ground": "node scripts/ground-proof.js",
     "verify:code": "node scripts/code-audit.js"
   },
   "dependencies": {

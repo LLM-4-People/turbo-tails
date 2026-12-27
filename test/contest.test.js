@@ -6,8 +6,11 @@ import { contestTuning as tune, advanceContest, copyContest, gateAhead, lastAtRi
 import { createCup, prepareCup, scoreCup, cupStandings, pointsFor } from '../public/cup.js'
 import { raceFormats } from '../public/race-rules.js'
 import { contacts } from '../public/contact.js'
+import { restore, snapshot } from '../public/protocol.js'
+import { createStateEncoder, decodeState } from '../public/wire.js'
 import { hz } from '../public/chassis.js'
 import { junction, paths, sky } from '../public/branches.js'
+import { gas } from './race-fixture.js'
 
 function race(format, racers = 4, laps = 1, seed = 712) {
   const w = createGame(seed, { format, racers, circuit:0, laps }, Array.from({length:racers}, () => ({})))
@@ -144,10 +147,85 @@ test('heist banks a gate exactly once, even on a same-tick steal, and uses point
   c.d = w.end
   b.d = w.end
   b.finish = ++w.tick
+  a.v = 42
   advanceContest(w)
   assert.deepEqual(game.score,[1,3,0,0])
   assert.deepEqual(standings(w).slice(0,3),[b,a,c])
-  assert.ok(!w.players[game.carrier].finish)
+  assert.equal(game.carrier,a.id)
+})
+
+test('a finishing thief waits for a moving recipient and pays no gates retroactively', () => {
+  const w = race('heist')
+  const [carrier, moving, parked] = w.players
+  w.contest.carrier = carrier.id
+  Object.assign(carrier, { d:w.end, finish:w.tick })
+  parked.v = tune.minPace - 1
+  advanceContest(w)
+  assert.equal(w.contest.carrier,-1)
+  Object.assign(moving, { d:gateAhead(w,moving), v:tune.minPace })
+  w.tick++
+  advanceContest(w)
+  assert.equal(w.contest.carrier,moving.id)
+  assert.equal(w.contest.score[moving.id],0)
+  moving.d = gateAhead(w,moving)
+  w.tick++
+  advanceContest(w)
+  assert.equal(w.contest.score[moving.id],1)
+})
+
+test('the last kart can bank a contested steal including the finish but never inherits a free prize', () => {
+  for (const bot of [false,true]) for (const steal of [false,true]) {
+    const w = race('heist')
+    const [last, rival, ...safe] = w.players
+    const c = w.contest
+    c.carrier = rival.id
+    for (const p of safe) Object.assign(p,{ d:w.end, finish:w.tick - 1 })
+    Object.assign(last,{ bot, d:w.end-4, v:48 })
+    rival.d = w.end-1
+    advanceContest(w)
+    assert.equal(c.score[rival.id],3)
+    if (steal) passCargo(w,rival,last)
+    rival.finish = ++w.tick
+    rival.d = w.end
+    advanceContest(w)
+    assert.equal(c.carrier,steal ? last.id : -1)
+    last.finish = ++w.tick
+    last.d = w.end
+    advanceContest(w)
+    assert.deepEqual(c.score,steal ? [1,3,0,0] : [0,4,0,0])
+    assert.equal(c.carrier,-1)
+  }
+})
+
+test('cargo retires before a lone detonation or free handoff across packet deltas and reconnects', () => {
+  for (const format of ['potato','heist']) for (const bot of [false,true]) {
+    const w = race(format)
+    const [last, rival, ...safe] = w.players
+    w.tick = tune.potatoTicks-1
+    Object.assign(last,{ bot, v:44 })
+    for (const p of safe) Object.assign(p,{ d:w.end,finish:w.tick-1 })
+    w.contest.carrier = format === 'heist' ? rival.id : last.id
+    const encode = createStateEncoder()
+    const prior = snapshot(w)
+    rival.finish = ++w.tick
+    rival.d = w.end
+    advanceContest(w)
+    const state = snapshot(w)
+    const delta = decodeState(encode(state, prior.tick, prior),prior)
+    for (const packet of [delta, decodeState(encode(state)), JSON.parse(JSON.stringify(state))]) {
+      const client = race(format)
+      restore(client,packet)
+      assert.deepEqual(packMode(client),packMode(w))
+      assert.equal(client.contest.carrier,-1)
+      assert.equal(client.contest.next,0)
+      client.tick += tune.potatoTicks
+      advanceContest(client)
+      assert.equal(client.contest.carrier,-1)
+      assert.equal(client.players[0].stun,0)
+      assert.equal(client.players[0].v,44)
+      assert.equal(client.contest.earned[0],0)
+    }
+  }
 })
 
 test('a parked thief must release the loot to a rolling driver, but recovery does not count as parking', () => {
@@ -161,6 +239,23 @@ test('a parked thief must release the loot to a rolling driver, but recovery doe
   a.rescue=0
   for (let i=0; i<tune.dropTicks; i++,w.tick++) advanceContest(w)
   assert.equal(w.contest.carrier,b.id)
+})
+
+test('waiting at the grid until everyone finishes cannot win a Heist cup stage', () => {
+  const options = { format:'heist', playlist:[0,1], circuit:0, laps:1, power:2, racers:4, level:2 }
+  const cup = createCup(options,7)
+  const w = createGame(7,options,[{}])
+  prepareCup(cup,w)
+  const [last,...rivals] = w.players
+  while (!w.done && rivals.some(p => !p.finish) && w.tick < w.track.limit) step(w,[])
+  assert.ok(!w.done && last.d < 0)
+  assert.equal(w.contest.carrier,-1)
+  while (!w.done && w.tick < w.track.limit) step(w,[gas])
+  assert.ok(last.finish)
+  assert.equal(w.contest.score[last.id],0)
+  assert.equal(standings(w).at(-1),last)
+  assert.equal(scoreCup(cup,w),true)
+  assert.equal(cupStandings(cup,w).at(-1).id,last.id)
 })
 
 test('teams score on their last crossing and beat a faster opponent via earlier checkpoints', () => {

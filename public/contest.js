@@ -1,16 +1,11 @@
 import { hz, hoverHeight } from './chassis.js'
+import { contestTuning } from './contest-tuning.js'
 import { samePath } from './branches.js'
 import { advanceEcho, remoteEcho } from './contest-echo.js'
 import { fromSeed, mixSeed, shuffle } from './math.js'
 
-export const contestTuning = Object.freeze({
-  eliminationTicks: 20 * hz, potatoTicks: 12 * hz, transferLock: 45, stunTicks: 42,
-  towRange: 34, towLane: 0.26, towMin: 2.5, towTicks: 18,
-  echoRange: 24, echoLane: 0.25, echoTicks: 10, headStart: hz / 2,
-  pulseTicks: 2 * hz, pulseRange: 18, passTicks: hz,
-  dropTicks: 4 * hz, minPace: 6,
-  spectatorDelay: 2 * hz, spectatorMax: 12, spectatorRamp: hz,
-})
+export { contestTuning }
+
 const modifiers = ['pass', 'spring', 'draft', 'pulse', 'overcharge']
 const gates = 4
 
@@ -176,6 +171,10 @@ export function lastAtRisk(w) {
   return active > 1 ? last : null
 }
 
+// A paused handoff can resume when traffic moves. Only retire the scoring
+// lights once there is neither a holder nor a contested field.
+export const lootRetired = w => w.format === 'heist' && w.contest.carrier < 0 && !lastAtRisk(w)
+
 function bank(w,p,d) {
   const c = w.contest
   const next = gate(w,d)
@@ -220,16 +219,16 @@ export function pulse(w, hit, signal) {
   }
 }
 
-// Draw from the unfinished field without favouring a human seat or handing
-// a new fuse back to the same driver when another carrier is available.
+// Draw from the unfinished field without favouring a human seat. An
+// automatic handoff of the loot always requires a moving recipient.
 const moving = p => !p.rescue && !p.stun && p.v >= contestTuning.minPace
-function deal(w, previous, rolling = false) {
+function deal(w, previous) {
   const c = w.contest
   c.stalled = 0
-  const eligible = p => !p.finish && p !== previous && (!rolling || moving(p))
+  const eligible = p => !p.finish && p !== previous && (w.format !== 'heist' || moving(p))
   let count = 0
   for (const p of w.players) if (eligible(p)) count++
-  c.carrier = previous.finish ? -1 : previous.id
+  c.carrier = previous && !previous.finish ? previous.id : -1
   if (!count) return
   let draw = mixSeed(w.seed ^ Math.imul(w.tick, 0x691b3823)) % count
   for (const p of w.players) if (eligible(p) && draw-- === 0) {
@@ -242,14 +241,30 @@ function deal(w, previous, rolling = false) {
 function cargo(w, signal) {
   const c = w.contest
   const p = w.players[c.carrier]
-  if (!p) return
   if (w.format === 'heist') {
     for (const r of w.players) bank(w,r,r.d)
+    // Bank the finish before drawing again. An existing holder can still
+    // score while alone. Never gift the remaining gates to a parked kart.
+    // If everyone stopped, retry as they get rolling, without back pay.
+    if (!p || p.finish) {
+      if (lastAtRisk(w)) deal(w,p)
+      else c.carrier = -1
+      return
+    }
     // A parked carrier cannot freeze scoring. Keep involuntary downtime
     // out of the clock, and choose a moving driver for a dropped prize.
     if (moving(p)) c.stalled = Math.max(0,c.stalled - 3)
-    else if (!p.finish && !p.rescue && !p.stun && ++c.stalled >= contestTuning.dropTicks) deal(w,p,true)
-  } else if (w.tick >= c.next) {
+    else if (!p.rescue && !p.stun && ++c.stalled >= contestTuning.dropTicks) deal(w,p)
+    return
+  }
+  // The last rival can cross on the detonation tick. Resolve the finish
+  // before a blast that the remaining driver could no longer pass on.
+  if (!lastAtRisk(w)) {
+    c.carrier = -1
+    c.next = 0
+    return
+  }
+  if (w.tick >= c.next) {
     c.next += contestTuning.potatoTicks
     if (!p.finish) {
       c.earned[p.id] = w.tick
@@ -367,7 +382,7 @@ export function advanceContest(w, moves = [], signal) {
     // finish then, subject to the ordinary end-of-race grace period.
     return !lastAtRisk(w) && !w.players.some(r => r.finish && !c.out[r.id])
   }
-  if (c.carrier >= 0) cargo(w,signal)
+  if (c.carrier >= 0 || w.format === 'heist') cargo(w,signal)
   else if (w.format === 'leapfrog') teamGates(w,moves)
   else if (w.format === 'echo') advanceEcho(w,contestTuning,boost,signal)
   else if (c.rule === 'pass') overtakes(w,moves,signal)

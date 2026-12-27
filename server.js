@@ -124,6 +124,11 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
     s.seq = 0
     s.seen = -Infinity
   }
+  // Input sequences belong to a connection. A returning driver can start
+  // again at one, even if the old socket has yet to report its close.
+  function clearAck(room, seat) {
+    if (room.ack) room.ack[seat.slot] = 0
+  }
 
   // Multiple wakeups per frame let nearby starts share a timer without
   // forcing every race to simulate and broadcast on the same turn. Deadlines
@@ -481,6 +486,7 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
           if (racing && !room.members.length) room.nextTick = firstTick(now)
           if (old >= 0) {
             room.members[old] = s
+            clearAck(room, seat)
             seat.close(closeCode.replaced)
           } else room.reserves.delete(m.ticket)
           s.profile = seat.profile
@@ -597,6 +603,7 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
       const index = room.members.indexOf(s)
       if (index < 0) return
       room.members.splice(index, 1)
+      clearAck(room, s)
       if (room.game && !room.game.players[s.slot].finish) room.game.players[s.slot].bot = true
       // Hold the same place across pre-race edits, countdown and racing.
       // A deliberate leave always releases it immediately.

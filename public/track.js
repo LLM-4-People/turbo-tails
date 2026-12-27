@@ -460,12 +460,15 @@ export function visibleObjects(w, p, visit, range = sight, view, cursor) {
     Math.min(view?.orbit ? view.ahead : sight, range),
     (o) => {
       if (o.d >= w.end) return
+      // A trailing camera still sees the other lanes after the axle
+      // crosses a row. Leave the pilot's planning window unchanged.
+      if (!view?.orbit && o.d <= p.d - rearSight && o.type !== 'box') return
       if (o.type === 'box' && p.boxD === o.d && (o.mobile || Math.abs(o.x - p.boxX) < 0.001)) return
       visit(o)
     },
     true,
     cursor,
-    view?.orbit ? Math.min(view.behind, range) : rearSight
+    view?.behind ? Math.min(view.behind, range) : rearSight
   )
 }
 
@@ -488,7 +491,7 @@ export function nearby(world, d, span, visit, visual = false, hint, behind = rea
     const o = rows[i]
     if (o.d > d + span) break
     if (o.type === 'rock') visit({ ...o, x: 0.66 * Math.sin(tick * 0.024 + o.d) })
-    else if (o.type === 'cone' && event === 7) visit({ ...o, type: 'ramp' })
+    else if (o.type === 'cone' && event === 7) visit({ ...o, type: 'ramp', timed: true })
     else visit(o)
   }
   if (rows.length)
@@ -551,9 +554,14 @@ function eventRows(world, first, end, visit, visual) {
   const armed = visual || tick - (world.eventStart ?? -hz) >= hz
   for (let z = first; z <= end; z += eventSpacing) {
     if (!eventLane(track, z)) continue
-    if (event === 0) visit({ type: 'gold', d: z, x: 0.57 * Math.sin(z) })
-    if (event === 1 && armed) visit({ type: 'moving', d: z, x: 0.68 * Math.sin(tick * 0.033 + z) })
-    if (event === 5) visit({ type: 'star', d: z, x: 0.55 * Math.sin(z * 3) })
+    const place = (type, x) => {
+      if (!armed && (type === 'moving' || type === 'frost')) return
+      if (type === 'box') visit({ type, d: z, x, mobile: true, timed: true })
+      else visit({ type, d: z, x, timed: true })
+    }
+    if (event === 0) place('gold', 0.57 * Math.sin(z))
+    if (event === 1) place('moving', 0.68 * Math.sin(tick * 0.033 + z))
+    if (event === 5) place('star', 0.55 * Math.sin(z * 3))
     if (event < 8) continue
 
     // Alternate sides between rows and vary the rhythm with the race seed.
@@ -561,11 +569,6 @@ function eventRows(world, first, end, visit, visual) {
     const wave = Math.sin(
       tick * (0.023 + (world.seed % 5) * 0.003) + z * 0.017 + (world.seed % 4096) * 2.4
     )
-    const place = (type, x) => {
-      if (!armed && (type === 'moving' || type === 'frost')) return
-      if (type === 'box') visit({ type, d: z, x, mobile: true })
-      else visit({ type, d: z, x })
-    }
     if (signature?.type === event) {
       // One formation moves across all three lanes. A bubble reaches
       // farther than a pad, so leave enough room to choose just one.
