@@ -18,7 +18,7 @@ import { players } from '../public/driver3d.js'
 import { renderTarget } from './render-target.js'
 import { panoramaPanels, sceneCoverage, skyFrame, sunView } from '../public/gpu.js'
 import { visibility } from '../public/environment.js'
-import { bodyFrame, seatFrame, transform } from '../public/joints.js'
+import { bodyFrame, seatFrame, studioFrame, transform } from '../public/joints.js'
 import { cars, sight } from '../public/track.js'
 import { createVehicle, rescueVisibility, trim } from '../public/vehicle.js'
 import { reformTick, rescueTicks } from '../public/branches.js'
@@ -249,9 +249,10 @@ test('the grid warms one mesh per frame and keeps the pilot and chassis equally 
     assert.equal(uploads, expected)
   }
   const crew = [{ alpha: 1 }, { asset: fine, alpha: 1 }, { alpha: .4 }, { asset: coarse, alpha: .4 }]
+  for (const part of crew) part.bones = studioFrame(0)
   for (const pass of [1, 2, 0]) {
     faces.length = changes.length = 0
-    draw(crew, pass)
+    draw(crew, pass, [1, 1, 0, 0], [0, 1, 0], [0, 0, 0])
     assert.deepEqual(changes, [1, .4])
     assert.deepEqual(faces, [[pilot.indexCount, 1], [fine.indexCount, 1], [pilot.indexCount, .4], [coarse.indexCount, .4]])
     assert.equal(uploads, 3)

@@ -374,11 +374,20 @@ test('crowded views on each course submit every surface and racer through the ac
         assert.ok(quads[0] > quads[1] && quads[1] > 0 && quads[3] > 0)
         assert.equal(quads[0] + quads[3], faces)
         assert.equal(quads[2], reflected ? quads[1] : 0)
-        if (!split) assert.equal(parts[0], maxRacers * 2)
-        assert.ok(parts[0] >= 2 && triangles[0] >= triangles[1] && triangles[1] > 0)
-        assert.equal(parts[1], parts[0])
-        assert.equal(parts[2], reflected ? parts[1] : 0)
-        assert.equal(triangles[2], reflected ? triangles[1] : 0)
+        // The full view fits the entire pack. Narrow seats may clip
+        // either lens independently, but the light retains every caster.
+        if (!split) {
+          assert.equal(parts[0], maxRacers * 2)
+          assert.equal(parts[1], parts[0])
+          assert.equal(parts[2], reflected ? parts[1] : 0)
+        }
+        assert.ok(parts[0] >= 2 && parts[0] <= parts[1])
+        if (reflected) assert.ok(parts[2] >= 2 && parts[2] <= parts[1])
+        else assert.equal(parts[2], 0)
+        assert.ok(triangles[0] > 0 && triangles[1] > 0)
+        if (parts[0] === parts[1]) assert.ok(triangles[0] >= triangles[1])
+        if (parts[2] === parts[1]) assert.equal(triangles[2], triangles[1])
+        else assert.ok(triangles[2] < triangles[1])
       }
     }
   }
