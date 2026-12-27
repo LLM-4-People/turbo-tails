@@ -300,7 +300,10 @@ export function planRoute(w, p, header, { H, W, x = 0, y = 0, scale: unit = 1 },
   card.center = x + (W / 2 + card.x) * unit
   card.half = 220 * scale * unit
   card.top = y + (card.y - 44 * scale) * unit
-  card.bottom = y + (card.y + (choose && (jump || danger) ? 70 : 36) * scale) * unit
+  card.extra = !!(choose && !p.rescue && (jump || danger))
+  card.bottom = y + (card.y + (card.extra ? 70 : 36) * scale) * unit
+  const meterOnly = !p.rescue && !danger && !jump && !choose && !learn && (stream || frozen && !forecast)
+  card.height = (card.extra ? 107 : meterOnly ? 65 : 71) * scale
   card.fork = fork
   card.voyage = voyage
   card.voyageLead = voyageLead
@@ -330,7 +333,6 @@ export function routeCard(c, w, p, header, H, W, touch, pens, slot = 0, pad, car
   c.save()
   c.translate(card.x, card.y)
   c.scale(scale, scale)
-  let height = 71
   const enter = (k) => {
     const a = smooth(k)
     c.globalAlpha *= a
@@ -373,10 +375,8 @@ export function routeCard(c, w, p, header, H, W, touch, pens, slot = 0, pad, car
     const y = Math.abs(dy) < 1 ? 0 : dy
     const angle = x || y ? Math.atan2(y, x) : undefined
     meter(c, pens, tr(words.weatherFollowGold), p.stream / streamGoal, yellow, passages[sky].icon, angle)
-    height = 65
   } else if (frozen && !forecast) {
     surface(c, pens, voyage, p)
-    height = 65
   } else {
     const { title, tip } = weatherTypes[front.type]
     enter(Math.min(p.d - weatherStart, weatherEnd - p.d) / 11)
@@ -391,11 +391,10 @@ export function routeCard(c, w, p, header, H, W, touch, pens, slot = 0, pad, car
   }
   // On tight layouts an urgent warning can run almost up to the fork.
   // Keep the two choices below it until the full arrows can take over.
-  if (choose && !p.rescue && (jump || danger)) {
+  if (card.extra) {
     c.translate(0, 51)
     directions(c, pens, fork, p, detour, true)
-    height += 36
   }
   c.restore()
-  return height * scale
+  return card.height
 }

@@ -136,18 +136,33 @@ export function hudLayout(width, cssHeight, right, controls, settings, lesson = 
   return { scale, W, H, edge, nameEnd, bottom, narrow, overhead, mapX, mapTop, mapWidth, belt }
 }
 
+export const cueRow = (header, offset, H) => Math.max(header + (offset || 27), H * 0.22)
+
+// The second row is centered on the seat, even when the route sign
+// shifts to clear the clock. Keep both rectangles in viewport units.
+export function cueBounds(box, { x = 0, y = 0, W, H, scale }, header, offset, half, radius) {
+  const row = cueRow(header, offset, H)
+  box.center = x + W / 2 * scale
+  box.half = half * scale
+  box.top = y + (row - radius) * scale
+  box.bottom = y + (row + radius) * scale
+  return box
+}
+
+const clearance = (plate, box) => box && plate.y > box.top && plate.y - 2 * plate.r - 2 < box.bottom
+  ? Math.abs(plate.x - box.center) - box.half - 4 : Infinity
+
 // Keep a badge next to a sign's edge when its full name no longer
 // fits. Don't move a name from behind the sign onto another driver.
-export function nameRoom(plate, width, compact, card) {
-  let gap = Infinity
-  if (card && plate.y > card.top && plate.y - 2 * plate.r - 2 < card.bottom) {
-    const dx = plate.x - card.center
-    gap = Math.abs(dx) - card.half - 4
-    if (gap < -compact) return 0
-    if (gap < compact + 8) {
-      plate.x += Math.sign(dx) * (compact + 8 - gap)
-      gap = compact + 8
-    }
+export function nameRoom(plate, width, compact, card, cue) {
+  const primary = clearance(plate, card)
+  const secondary = clearance(plate, cue)
+  let gap = Math.min(primary, secondary)
+  if (gap < -compact) return 0
+  if (gap < compact + 8) {
+    const box = primary < secondary ? card : cue
+    plate.x += Math.sign(plate.x - box.center) * (compact + 8 - gap)
+    gap = compact + 8
   }
   return Math.min(gap, plate.x - 2, width - plate.x - 2)
 }

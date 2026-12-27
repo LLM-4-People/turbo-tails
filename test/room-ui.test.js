@@ -19,7 +19,7 @@ const ui = roomScreens({
 })
 const member = (slot) => ({ id: slot + 11, slot, name: 'N' + slot, points: 0, ready: true, vote: 0 })
 function view(room) {
-  return ui.lobby({ room, me: room.members[0].id, host: true, panel: 'vote' })
+  return ui.lobby({ room, me: room.members[0].id, panel: 'vote' })
 }
 
 test('pre-race advice follows language, host selection and votes without guessing a draw', t => {
@@ -42,6 +42,11 @@ test('pre-race advice follows language, host selection and votes without guessin
     assert.equal(hint(), courseHint(1))
     members[1].vote = 2
     assert.equal(hint(), undefined)
+    const held = members.pop()
+    room.heldVotes = [held.vote]
+    assert.equal(hint(), undefined)
+    delete room.heldVotes
+    members.push(held)
     members[0].vote = 2
     assert.equal(hint(), courseHint(2))
   }
@@ -78,13 +83,32 @@ test('the roster tab opens the entire field without guest moderation controls', 
     members: Array.from({ length: maxRacers }, (_, i) => member(i)),
     options: { racers: maxRacers, circuit: 0 },
   }
-  const guest = ui.lobby({ room, me: room.members.at(-1).id, host: false, panel: 'grid' })
+  const guest = ui.lobby({ room, me: room.members.at(-1).id, panel: 'grid' })
   assert.match(guest, /data-go="panel-grid" aria-pressed="true"/)
   assert.match(guest, /data-go="panel-controls"/)
   assert.match(guest, /data-go="ready"/)
   assert.doesNotMatch(guest, /data-go="(remove-|start)/)
   assert.equal(guest.match(/data-kind="player"/g)?.length, maxRacers)
   assert.match(guest, /0 IA au départ/)
+})
+
+test('a held host leaves guests with ready controls and no host badge or stale removal prompt', () => {
+  const room = {
+    round: 1,
+    code: 'KART5',
+    members: [member(1), member(2)],
+    options: { racers: 4, circuit: 0 },
+    recovering: 1,
+    hostHeld: true,
+  }
+  const guest = ui.lobby({ room, me: member(1).id, panel: 'grid', remove: member(2).id })
+  assert.doesNotMatch(guest, /class="host"|data-go="(start|remove|expel-|edit)/)
+  assert.match(guest, /data-go="ready"/)
+  delete room.hostHeld
+  const owner = view(room)
+  assert.match(owner, /class="host"/)
+  assert.match(owner, /data-go="remove-13"/)
+  assert.match(owner, /data-go="start" disabled/)
 })
 
 test('a paused or reconnecting driver remains human and blocks departure, a vacant seat becomes AI', () => {

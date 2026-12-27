@@ -137,7 +137,7 @@ async function checkRelease(p) {
   const results = await p.evaluate(async () => {
     const { createAudio } = await import('/audio.js')
     const cases = []
-    for (const mute of [false, true]) {
+    for (const mode of ['dispose', 'mute', 'pause']) {
       const owner = new AbortController()
       const pending = Promise.withResolvers()
       const requests = [], timers = new Set()
@@ -165,7 +165,8 @@ async function checkRelease(p) {
       const changed = () => changes++
       audio.unlock(enabled, changed, true)
       await device.resume()
-      if (mute) audio.unlock({ ...enabled, sound: false }, changed)
+      if (mode === 'mute') audio.unlock({ ...enabled, sound: false }, changed)
+      if (mode === 'pause') audio.silence()
       const before = changes
       const queued = timers.size
       owner.abort()
@@ -178,7 +179,8 @@ async function checkRelease(p) {
     }
     return cases
   })
-  for (const result of results) assert.deepEqual(result, [1, 0, 'closed', 2, true, 0, false])
+  for (const [i, result] of results.entries())
+    assert.deepEqual(result, [i === 2 ? 0 : 1, 0, 'closed', 2, true, 0, false])
 }
 
 // Drive the real Web Audio graph with a virtual game clock. This lets us
@@ -334,8 +336,8 @@ async function checkStereo() {
         if (!finish) {
           finish = true
           left.finish = world.tick
-          cue('finish')
           silence()
+          cue('finish')
         }
         mixPodium(world, [0])
       }
@@ -743,6 +745,20 @@ try {
       Object.assign(w.players[1], { fx: 'pick', stamp: 43 })
       mix(w, [0, 1])
       const two = hits.slice()
+      const restarts = []
+      for (const seats of [[0], [0, 1]]) {
+        const race = createGame(83857, { circuit: 3 }, [{}, {}])
+        for (const [tick, event] of [[grid, -1], [0, -1], [hz * 5, 1]]) {
+          Object.assign(race, { tick, event })
+          silence()
+          hits.length = 0
+          mix(race, seats)
+          const first = hits.length
+          silence()
+          mix(race, seats)
+          restarts.push([first, hits.length - first])
+        }
+      }
       function photo() {
         hits.length = 0
         mixReplay({ world: w, id: 0, progress: 1, hold: 0.16 })
@@ -760,6 +776,7 @@ try {
         snapshot,
         repaired,
         two,
+        restarts,
         photo: photo(),
         hold: photo(),
       }
@@ -776,6 +793,7 @@ try {
     assert.equal(new Set(mixTest.routes.map(String)).size, mixTest.routes.length)
     assert.ok(mixTest.snapshot.length && mixTest.two.length)
     assert.deepEqual(mixTest.repaired, [])
+    assert.ok(mixTest.restarts.every(([first, again]) => first > 0 && again === 0))
     assert.deepEqual(mixTest.photo, [12, 11, 13])
     assert.deepEqual(mixTest.hold, [])
     const closed = await p.evaluate(async () => {

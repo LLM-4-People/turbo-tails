@@ -6,6 +6,7 @@ import { createGame, idle } from '../public/game.js'
 import { sky, water, jet, express, scenic, pathCurve, rescueTicks } from '../public/branches.js'
 import { clamp, curve, driftThreshold, hz, sight } from '../public/track.js'
 import { trickCue } from '../public/tricks.js'
+import { inputSession, touchKey } from './input-session.js'
 
 function lesson(profile, controls = createBindings()) {
   const game = createGame(...practice(profile))
@@ -237,8 +238,8 @@ test('a left-only approach turbo cannot satisfy the right-hand drift on a lap or
   }
 })
 
-test('the drift drill waits for the outside line, the slide, then the actual turbo release', () => {
-  const w = lesson({})
+function chargedDrill(controls) {
+  const w = lesson({}, controls)
   const [p] = w.players
   const inside = Math.sign(curve(w.track, 460))
   w.lesson.control('2')
@@ -252,9 +253,104 @@ test('the drift drill waits for the outside line, the slide, then the actual tur
   stays(w, 2, slide)
   assert.ok(p.charge >= driftThreshold)
   assert.equal(w.lesson.earned[2], false)
+  return w
+}
+
+test('the drift drill waits for the outside line, the slide, then the actual turbo release', () => {
+  const w = chargedDrill()
   w.lesson.step(gas)
-  assert.ok(p.boost)
+  assert.ok(w.players[0].boost)
   assert.equal(w.lesson.earned[2], true)
+})
+
+test('interrupting a charged drift waits for a new press and release on the current device', () => {
+  const controls = createBindings()
+  controls.setBindings(remap(defaultBindings(), 0, 'keys', 'drift', 0, 'KeyX'))
+  for (const [pad, touch, key] of [[undefined, false, 'X'], [{ id: 'DualSense' }, false, 'R1'], [undefined, true, 'Glisse']]) {
+    const w = chargedDrill(controls)
+    const [p] = w.players
+    const before = [w.tick, p.charge, p.d]
+    for (let pause = 0; pause < 2; pause++) {
+      w.lesson.interrupt()
+      for (const input of [idle, gas, { brake: 1 }, { steer: 1 }, { use: true }])
+        w.lesson.step(input, pad, touch)
+      assert.ok(readPrompt(w, touch).includes('Appuie sur ' + key))
+      w.lesson.step({ drift: true }, pad, touch)
+      assert.ok(readPrompt(w, touch).includes('Relâche ' + key))
+      assert.deepEqual([w.tick, p.charge, p.d], before)
+      assert.ok(w.lesson.waiting && !w.lesson.earned[2] && !p.boost)
+    }
+    w.lesson.step(idle, pad, touch)
+    assert.ok(w.lesson.earned[2] && p.boost)
+  }
+})
+
+test('the drift drill requires a real finger release after cancellation or capture loss', t => {
+  for (const end of ['pointercancel', 'lostpointercapture']) {
+    const { controls, document } = inputSession(t)
+    const { send } = touchKey(document, 'drift')
+    const w = chargedDrill(controls)
+    const [p] = w.players
+    const charge = p.charge
+    controls.bind({ menu: () => false, interrupt: w.lesson.interrupt })
+    const step = () => w.lesson.step(controls.read(0, false, []))
+    send('pointerdown')
+    step()
+    send(end)
+    step()
+    assert.equal(p.charge, charge)
+    assert.ok(w.lesson.waiting && !p.boost && !w.lesson.earned[2])
+    send('pointerdown')
+    step()
+    send('pointerup')
+    send('lostpointercapture')
+    step()
+    assert.ok(p.boost && w.lesson.earned[2])
+  }
+})
+
+test('a missed pad sample cannot spend tutorial drift before a fresh release', t => {
+  for (const sony of [false, true]) {
+    const r1 = { pressed: false }
+    const pad = { index: 0, id: 'DualSense', connected: true, axes: [0, 0], buttons: [,,,,, r1], sony }
+    const devices = [pad]
+    const { controls, root } = inputSession(t, { devices })
+    const w = chargedDrill(controls)
+    const [p] = w.players
+    const charge = p.charge
+    const poll = controls.bind({
+      menu: () => false, interrupt: w.lesson.interrupt, changed() {}, unlock() {},
+    })
+    root.dispatchEvent(Object.assign(new Event('gamepadconnected'), { gamepad: pad }))
+    poll(0)
+    const advance = ms => w.lesson.step(controls.read(0, false, poll(ms)))
+    r1.pressed = true
+    advance(17)
+    if (sony) devices[0] = { ...pad, awaitingInput: true, buttons: [] }
+    else devices[0] = null
+    advance(34)
+    devices[0] = pad
+    advance(51)
+    r1.pressed = false
+    advance(68)
+    assert.equal(p.charge, charge)
+    assert.ok(w.lesson.waiting && !p.boost && !w.lesson.earned[2])
+    r1.pressed = true
+    advance(85)
+    r1.pressed = false
+    advance(102)
+    assert.ok(p.boost && w.lesson.earned[2])
+  }
+})
+
+test('retry clears the interrupted drift without spending it or advancing the lesson', () => {
+  const w = chargedDrill()
+  w.lesson.interrupt()
+  w.lesson.control('retry')
+  const [p] = w.players
+  stays(w, 2)
+  assert.ok(p.d < 420 && !p.charge && !p.boost && !w.lesson.earned[2])
+  assert.match(readPrompt(w), /Place-toi à gauche/)
 })
 
 test('a trick waits at the apex for a fresh tap and awards only on landing', () => {

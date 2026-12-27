@@ -10,9 +10,9 @@ import { restore } from '../public/protocol.js'
 
 const timeout = 15000
 
-async function startGrid(seats) {
+async function startGrid(seats, revision = 0) {
   const [host] = seats
-  host.send({ type: 'start' })
+  host.send({ type: 'start', revision })
   const starts = await Promise.all(seats.map((s) => s.next('start')))
   assert.deepEqual(starts.map((s) => s.slot), [...seats.keys()])
   return starts
@@ -80,14 +80,14 @@ test('a public room can expand and shrink without ejecting people or accepting s
   assert.equal(canStart(smaller), false)
   assert.deepEqual((await watch.next('rooms', (m) => !m.list.length)).list, [])
   for (const guest of seats.slice(1)) guest.send({ type: 'ready', value: true, revision: 1 })
-  host.send({ type: 'start' })
+  host.send({ type: 'start', revision: smaller.revision })
   host.send({ type: 'setup', options: { circuit: smaller.options.circuit } })
   const waiting = await host.next('lobby', (m) => m.revision === smaller.revision)
   assert.equal(waiting.options.racers, seats.length)
   assert.equal(canStart(waiting), false)
   for (const guest of seats.slice(1)) guest.send({ type: 'ready', value: true, revision: waiting.revision })
   await host.next('lobby', (m) => m.revision === waiting.revision && canStart(m))
-  const starts = await startGrid(seats)
+  const starts = await startGrid(seats, waiting.revision)
   assert.ok(starts.every((s) => s.options.racers === seats.length))
 })
 

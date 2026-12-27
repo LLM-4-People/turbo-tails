@@ -93,13 +93,14 @@ export function coach(w, controls) {
     failed,
     release,
     missed,
+    regrip,
     useHeld
 
   function load(n) {
     index = n
     part = 0
     action = failed = ''
-    waiting = missed = false
+    waiting = missed = regrip = false
     at = -Infinity
     // A race has one voyage per lap. Switch after touchdown while
     // the dive is beyond sight so the student can learn both.
@@ -120,6 +121,13 @@ export function coach(w, controls) {
     w.tick = Math.max(0, w.tick)
   }
   control('retry')
+
+  // Pause, blur and disconnect clear held inputs. Keep the charged kart
+  // frozen until the learner takes hold again and deliberately lets go.
+  const charged = () => index === 2 && part === 2 && pilot.charge >= driftThreshold
+  function interrupt() {
+    if (charged()) regrip = true
+  }
 
   function award(note, item) {
     action = note
@@ -146,7 +154,10 @@ export function coach(w, controls) {
     } else if (index === 1) {
       return item && d >= firstRow + 12 && !freshUse
     } else if (index === 2) {
-      if (part === 2 && charge >= driftThreshold) return input.drift
+      if (charged()) {
+        if (input.drift) regrip = false
+        return input.drift || regrip
+      }
       if (!part && d >= driftLine && v >= 10 && x * inside > -0.25)
         return !(input.steer * inside < -0.2)
       if (part === 1 && d >= 434 && v > 25) {
@@ -301,7 +312,8 @@ export function coach(w, controls) {
     const slide = control('drift')
     if (index === 2) {
       if (action) return [tr(words.lessonNextStage), tr(words.lessonJumpApproach)]
-      if (part === 2 && p.charge >= driftThreshold)
+      if (regrip) return [tr(words.lessonPressControl, slide), tr(words.lessonRestartDrift, slide), 1]
+      if (charged())
         return [tr(words.lessonReleaseDrift, slide), tr(words.lessonTriggerBoost), 1]
       if (!part) return right
         ? [tr(words.lessonRightTurn), tr(words.lessonMoveLeft)]
@@ -438,6 +450,7 @@ export function coach(w, controls) {
   w.lesson = {
     step: drive,
     control,
+    interrupt,
     draw,
     earned,
     get waiting() {

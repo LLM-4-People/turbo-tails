@@ -56,11 +56,11 @@ export function createMobile(window, session, button, icon, notice) {
     return (prompt ? button('tilt', tr(words.touchEnable), 'steering-wheel', 'soft tilt-request') : '') +
       (lines.length ? '<p class="reserve">' + lines.join(' ') + '</p>' : '')
   }
-  function show(on, spectating = false) {
+  function show(on, spectating = false, waiting = false) {
     const showCamera = on && !session.world.lesson
     if (spectating) on = false
     const mobile = driving(on)
-    const auto = mobile && throttle()
+    const auto = mobile && !waiting && throttle()
     const moving = mobile && settings.touchTilt && document.hasFocus()
     if (moving) tilt.start()
     else tilt.stop()
@@ -89,7 +89,11 @@ export function createMobile(window, session, button, icon, notice) {
       if (auto) gas.dataset.auto = tr(words.prefsAutomatic)
       else delete gas.dataset.auto
     }
-    if (panel.hidden === on) panel.hidden = !on
+    if (panel.hidden === on) {
+      // A newly connected controller can hide a held pedal mid-race.
+      if (!on && controls.releaseTouch()) session.world?.lesson?.interrupt()
+      panel.hidden = !on
+    }
     if (camera.hidden === showCamera) camera.hidden = !showCamera
   }
   function bonus(player) {

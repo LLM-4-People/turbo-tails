@@ -119,6 +119,41 @@ test('one worker prioritizes the cast, coalesces intermediate karts and survives
   assert.equal(requestKart(1, compile), source)
 })
 
+test('a silent model worker falls back after a visible interval without progress', async () => {
+  const document = new EventTarget()
+  let alarm, worker, closed = 0
+  const cast = createCast({ window: {
+    document,
+    Worker: class {
+      constructor() { worker = this }
+      postMessage() {}
+      terminate() { closed++ }
+    },
+    setTimeout(callback) { return alarm = { callback } },
+    clearTimeout(id) { assert.equal(id, alarm); alarm = undefined },
+  } })
+  const warm = cast.prepareModels()
+  const original = alarm
+  const partial = { vertices: [] }
+  worker.onmessage({ data: { key: 0, mesh: partial } })
+  assert.notEqual(alarm, original)
+  assert.equal(cast.model(0, 0), partial)
+  document.hidden = true
+  document.dispatchEvent(new Event('visibilitychange'))
+  assert.equal(alarm, undefined)
+  assert.equal(closed, 0)
+  document.hidden = false
+  document.dispatchEvent(new Event('visibilitychange'))
+  alarm.callback()
+  await warm
+  assert.equal(closed, 1)
+  assert.equal(cast.model(0, 0), partial)
+  assert.equal(cast.requestKart(4, car => car), 4)
+  cast.dispose()
+  document.dispatchEvent(new Event('visibilitychange'))
+  assert.equal(alarm, undefined)
+})
+
 test('a free camera uses cached shells while one finer mesh is in flight and ignores retired workers', () => {
   const jobs = [], workers = []
   let expire

@@ -22,6 +22,23 @@ export async function preferencesBrowser({ page, go, wait }) {
   await p.evaluate(() => devices.push(pad(0)))
   await p.waitForFunction(() => game().controllers === 1)
   await go(p, 'settings')
+  // Keep the full translated action reachable with enlarged text, even
+  // when the sound test and reset buttons share its footer.
+  const enlarged = await p.addStyleTag({ content: '#modal footer button { font-size: 20px !important }' })
+  await p.setViewportSize({ width: 320, height: 568 })
+  for (const actions of ['pref-actions', 'pref-confirm']) {
+    if (actions === 'pref-confirm') await go(p, 'defaults')
+    const clipped = await p.locator('.' + actions + ' button:visible').evaluateAll(buttons => buttons
+      .filter(button => {
+        const { x, y, width, height } = button.getBoundingClientRect()
+        return button.scrollWidth > button.clientWidth + 1 ||
+          document.elementFromPoint(x + width / 2, y + height / 2)?.closest('button') !== button
+      }).map(button => button.dataset.go))
+    assert.deepEqual(clipped, [], actions)
+  }
+  await go(p, 'cancelReset')
+  await enlarged.evaluate(node => node.remove())
+  await p.setViewportSize({ width: 844, height: 390 })
   await go(p, 'reports')
   await focus('reports-local')
   await press('right', ok)

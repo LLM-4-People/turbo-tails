@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { createArtwork } from '../public/artwork.js'
 import { createRenderer } from '../public/gpu.js'
 import { createGraphics } from '../public/graphics.js'
+import { sceneLoader } from '../public/loading.js'
 import { createSchedule, link } from '../public/programs.js'
 
 test('a renderer shares texture requests and reuses fetched bytes on image fallback', async () => {
@@ -237,6 +238,28 @@ test('cancelling a cold start never installs a course or prepares a new studio',
   await Promise.all([state.graphics.ready, region].map(p => assert.rejects(p, { name: 'AbortError' })))
   assert.equal(state.graphics.sceneReady(7), false)
   assert.equal(state.prepared, false)
+})
+
+test('a late atlas failure leaves the next screen alone and reports an active retry', async () => {
+  const { promise: ready, reject } = Promise.withResolvers()
+  const notices = []
+  const loader = sceneLoader({
+    modal: {
+      ownerDocument: { defaultView: { setTimeout() {}, clearTimeout() {}, cancelAnimationFrame() {} } },
+      querySelector() {}, hasAttribute() { return false },
+    },
+    graphics: { ready, loadScene: () => ready, sceneReady: () => false, sceneProgress: () => ({ retryable: true }) },
+    notice: text => notices.push(text),
+  })
+  const start = () => assert.fail('failed image started a race')
+  loader.wait(0, {}, start)
+  assert.equal(loader.cancel(), true)
+  reject(Error('Offline'))
+  await new Promise(setImmediate)
+  assert.deepEqual(notices, [])
+  loader.wait(0, {}, start)
+  await new Promise(setImmediate)
+  assert.equal(notices.length, 1)
 })
 
 test('a shared atlas retries once on departure and reuses both regions and the studio', async () => {

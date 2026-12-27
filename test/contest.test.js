@@ -147,30 +147,112 @@ test('heist banks a gate exactly once, even on a same-tick steal, and uses point
   c.d = w.end
   b.d = w.end
   b.finish = ++w.tick
-  a.v = 42
+  Object.assign(a,{d:w.end-20,v:42})
   advanceContest(w)
   assert.deepEqual(game.score,[1,3,0,0])
   assert.deepEqual(standings(w).slice(0,3),[b,a,c])
   assert.equal(game.carrier,a.id)
 })
 
-test('a finishing thief waits for a moving recipient and pays no gates retroactively', () => {
-  const w = race('heist')
-  const [carrier, moving, parked] = w.players
-  w.contest.carrier = carrier.id
-  Object.assign(carrier, { d:w.end, finish:w.tick })
-  parked.v = tune.minPace - 1
-  advanceContest(w)
-  assert.equal(w.contest.carrier,-1)
-  Object.assign(moving, { d:gateAhead(w,moving), v:tune.minPace })
-  w.tick++
-  advanceContest(w)
-  assert.equal(w.contest.carrier,moving.id)
-  assert.equal(w.contest.score[moving.id],0)
-  moving.d = gateAhead(w,moving)
-  w.tick++
-  advanceContest(w)
-  assert.equal(w.contest.score[moving.id],1)
+test('a finishing thief waits for a moving recipient in the final sector and pays no gates retroactively', () => {
+  for (const laps of [1,3,5]) {
+    const w = race('heist',4,laps)
+    const [carrier, moving, parked] = w.players
+    const sector = w.end - gateAhead(w,moving)
+    w.contest.carrier = carrier.id
+    Object.assign(carrier, { d:w.end, finish:w.tick })
+    Object.assign(parked, { d:sector+1, v:tune.minPace-1 })
+    Object.assign(moving, { d:sector-.01, v:tune.minPace })
+    advanceContest(w)
+    assert.equal(w.contest.carrier,-1)
+    moving.d = sector
+    w.tick++
+    advanceContest(w)
+    assert.equal(w.contest.carrier,moving.id)
+    assert.equal(w.contest.score[moving.id],0)
+    moving.d = w.end
+    moving.finish = ++w.tick
+    advanceContest(w)
+    assert.equal(w.contest.score[moving.id],1)
+  }
+})
+
+test('a recovering thief can close the gap, and a stunned leader inherits only on returning to play', () => {
+  const w = race('heist',4,3)
+  const [thief, front, rival] = w.players
+  const c = w.contest
+  const mark = gateAhead(w,thief)
+  c.carrier = thief.id
+  Object.assign(thief,{d:mark-.1,v:tune.minPace+2})
+  Object.assign(front,{d:tune.dropGates*mark,v:50})
+  Object.assign(rival,{d:mark+1,v:40})
+  const runTicks = count => {
+    for (let i=0; i<count; i++,w.tick++) advanceContest(w)
+  }
+  runTicks(tune.dropTicks-1)
+  thief.stun = 1
+  runTicks(1)
+  assert.equal(c.stalled,tune.dropTicks-1)
+  thief.stun = 0
+  thief.d = mark
+  runTicks(tune.dropTicks)
+  assert.equal(c.stalled,0)
+  assert.equal(c.carrier,thief.id)
+  front.d += mark
+  front.stun = 1
+  runTicks(tune.dropTicks+1)
+  assert.equal(c.stalled,tune.dropTicks)
+  assert.equal(c.carrier,thief.id)
+  front.stun = 0
+  runTicks(1)
+  assert.equal(c.carrier,front.id)
+  assert.equal(c.stalled,0)
+  assert.equal(c.lock,w.tick-1+tune.transferLock)
+  assert.deepEqual(c.score,[1,0,0,0])
+})
+
+test('a contested steal survives a timeout until a rival reaches the final sector first', () => {
+  for (const overtakes of [false,true]) {
+    const w = race('heist')
+    const [rival, thief, ...safe] = w.players
+    const c = w.contest
+    const sector = w.end - gateAhead(w,thief)
+    for (const p of safe) Object.assign(p,{d:w.end,finish:w.tick-1})
+    Object.assign(rival,{d:sector-110,x:0,v:10})
+    Object.assign(thief,{d:rival.d-3.4,x:0,v:50})
+    c.carrier = rival.id
+    sweep(w,rival,thief)
+    assert.equal(c.carrier,thief.id)
+    for (let i=0; i<tune.dropTicks; i++,w.tick++) advanceContest(w)
+    assert.equal(c.carrier,thief.id)
+    const first = overtakes ? rival : thief
+    first.d = sector
+    advanceContest(w)
+    assert.equal(c.carrier,first.id)
+    assert.equal(c.score[thief.id],overtakes ? 0 : 1)
+  }
+})
+
+test('the same seeded Heist draw reaches every eligible seat regardless of controller type', () => {
+  const chosen = new Set()
+  for (let seed=0; seed<16; seed++) {
+    const w = race('heist',4,1,seed)
+    const [old,a,b,late] = w.players
+    Object.assign(old,{d:w.end,finish:w.tick})
+    for (const p of [a,b]) Object.assign(p,{d:w.end-10,v:40})
+    late.v = 40
+    const draw = bot => {
+      a.bot = bot
+      b.bot = !bot
+      w.contest.carrier = old.id
+      advanceContest(w)
+      return w.contest.carrier
+    }
+    const id = draw(true)
+    assert.equal(draw(false),id)
+    chosen.add(id)
+  }
+  assert.deepEqual(chosen,new Set([1,2]))
 })
 
 test('the last kart can bank a contested steal including the finish but never inherits a free prize', () => {
@@ -241,21 +323,30 @@ test('a parked thief must release the loot to a rolling driver, but recovery doe
   assert.equal(w.contest.carrier,b.id)
 })
 
-test('waiting at the grid until everyone finishes cannot win a Heist cup stage', () => {
+test('parking, starting late or crawling with the loot cannot win a Heist cup stage', () => {
   const options = { format:'heist', playlist:[0,1], circuit:0, laps:1, power:2, racers:4, level:2 }
-  const cup = createCup(options,7)
-  const w = createGame(7,options,[{}])
-  prepareCup(cup,w)
-  const [last,...rivals] = w.players
-  while (!w.done && rivals.some(p => !p.finish) && w.tick < w.track.limit) step(w,[])
-  assert.ok(!w.done && last.d < 0)
-  assert.equal(w.contest.carrier,-1)
-  while (!w.done && w.tick < w.track.limit) step(w,[gas])
-  assert.ok(last.finish)
-  assert.equal(w.contest.score[last.id],0)
-  assert.equal(standings(w).at(-1),last)
-  assert.equal(scoreCup(cup,w),true)
-  assert.equal(cupStandings(cup,w).at(-1).id,last.id)
+  for (const [seed,strategy] of [[7,'park'],[3,'late'],[12,'crawl']]) {
+    const cup = createCup(options,seed)
+    const w = createGame(seed,options,[{}])
+    prepareCup(cup,w)
+    const [last,...rivals] = w.players
+    const firstGate = gateAhead(w,last)
+    if (strategy === 'crawl') assert.equal(w.contest.carrier,last.id)
+    while (!w.done && rivals.some(p => !p.finish) && w.tick < w.track.limit) {
+      const drive = strategy === 'crawl' ? last.v < tune.minPace+2
+        : strategy === 'late' && rivals.some(p => p.d >= w.end-100)
+      step(w,drive ? [gas] : [])
+    }
+    assert.ok(!w.done && last.d < firstGate)
+    assert.equal(last.d < 0,strategy === 'park')
+    assert.equal(w.contest.carrier,-1)
+    while (!w.done && w.tick < w.track.limit) step(w,[gas])
+    assert.ok(last.finish)
+    assert.equal(w.contest.score[last.id],0)
+    assert.equal(standings(w).at(-1),last)
+    assert.equal(scoreCup(cup,w),true)
+    assert.equal(cupStandings(cup,w).at(-1).id,last.id)
+  }
 })
 
 test('teams score on their last crossing and beat a faster opponent via earlier checkpoints', () => {

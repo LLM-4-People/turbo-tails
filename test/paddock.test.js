@@ -4,7 +4,7 @@ import { once } from 'node:events'
 import { hostGrid, raceClock } from './grid.js'
 import { makeServer } from '../server.js'
 import { gridSize, hz } from '../public/track.js'
-import { ballot, canStart, roomCode } from '../public/paddock.js'
+import { ballot, canStart, roomCode, roomHost } from '../public/paddock.js'
 import { closeCode, reconnectMs } from '../public/network.js'
 import { createGame } from '../public/game.js'
 import { restore } from '../public/protocol.js'
@@ -205,6 +205,112 @@ test(
     assert.equal(state.players[slot].bot, false)
   }
 )
+
+async function waitingPair(t, options) {
+  const { add } = await hostGrid(t)
+  const a = await add({ type: 'host', options })
+  const lobby = await a.next('lobby')
+  const { code } = lobby
+  const b = await add({ type: 'join', code })
+  await b.next('lobby')
+  return { a, b, add, code, lobby }
+}
+
+test('only the owner may remove a driver while a lobby seat is held', { timeout }, async (t) => {
+  const { a, b, add, code } = await waitingPair(t, { circuit: 1 })
+  const { ticket } = await a.next('identity')
+  const c = await add({ type: 'join', code })
+  const { id } = await c.next('identity')
+  await a.next('lobby', (m) => m.members.length === 3)
+  a.ws.terminate()
+  const held = await b.next('lobby', (m) => m.recovering === 1)
+  assert.equal(roomHost(held), undefined)
+  b.send({ type: 'remove', id })
+  b.send({ type: 'setup', options: { circuit: 0 } })
+  b.send({ type: 'start' })
+  b.send({ type: 'vote', circuit: 2 })
+  const waiting = await c.next('lobby', (m) => m.members[0].vote === 2)
+  assert.equal(waiting.options.circuit, 1)
+  assert.equal(canStart(waiting), false)
+  const back = await add({ type: 'resume', code, ticket, racing: false })
+  const owner = await back.next('identity')
+  assert.equal(roomHost(await back.next('lobby')).id, owner.id)
+  b.ws.terminate()
+  const guestLost = await back.next('lobby', (m) => m.recovering === 1)
+  assert.equal(roomHost(guestLost).id, owner.id)
+  const closed = once(c.ws, 'close')
+  back.send({ type: 'remove', id })
+  assert.equal((await closed)[0], closeCode.removed)
+})
+
+test('host succession waits for earlier seats only, regardless of disconnect order', { timeout }, async (t) => {
+  const { advance } = raceClock(t)
+  const { a, b, add, code } = await waitingPair(t)
+  const { id } = await b.next('identity')
+  const c = await add({ type: 'join', code })
+  await a.next('lobby', (m) => m.members.length === 3)
+  c.ws.terminate()
+  await b.next('lobby', (m) => m.recovering === 1)
+  advance(500)
+  a.ws.terminate()
+  const waiting = await b.next('lobby', (m) => m.recovering === 2)
+  assert.equal(roomHost(waiting), undefined)
+  advance(reconnectMs - 500)
+  assert.equal(roomHost(await b.next('lobby', (m) => m.recovering === 1)), undefined)
+  advance(500)
+  const promoted = await b.next('lobby', (m) => !m.recovering && m.members.length === 1)
+  assert.equal(roomHost(promoted).id, id)
+  b.send({ type: 'start' })
+  assert.equal((await b.next('start')).slot, 0)
+})
+
+test('a recovering vote stays in a draw until it expires and never counts twice', { timeout }, async (t) => {
+  const { advance } = raceClock(t)
+  const { a, b, add, code } = await waitingPair(t)
+  const { ticket } = await b.next('identity')
+  a.send({ type: 'vote', circuit: 1 })
+  b.send({ type: 'vote', circuit: 2 })
+  const draw = ballot(await a.next('lobby', (m) => ballot(m).leaders.length === 2))
+  b.ws.terminate()
+  const held = await a.next('lobby', (m) => m.recovering)
+  assert.deepEqual(held.heldVotes, [2])
+  assert.deepEqual(ballot(held), draw)
+  const back = await add({ type: 'resume', code, ticket, racing: false })
+  const restored = await back.next('lobby')
+  assert.equal(restored.heldVotes, undefined)
+  assert.deepEqual(ballot(restored), draw)
+  back.ws.terminate()
+  await a.next('lobby', (m) => m.recovering)
+  advance(reconnectMs)
+  const expired = await a.next('lobby', (m) => !m.recovering && m.members.length === 1 && m.members[0].vote === 1)
+  assert.equal(expired.heldVotes, undefined)
+  assert.equal(ballot(expired).circuit, 1)
+  a.send({ type: 'start' })
+  assert.equal((await a.next('start')).options.circuit, 1)
+})
+
+test('only a new ballot cancels in-flight votes, and old start or ready clicks cannot launch it', { timeout }, async (t) => {
+  const { a, b, lobby } = await waitingPair(t, { circuit: 1, power: 0 })
+  const { options, revision } = lobby
+  a.send({ type: 'setup', options: { ...options, power: 2 } })
+  const engine = await a.next('lobby', (m) => m.revision > revision)
+  b.send({ type: 'vote', circuit: 2, revision })
+  await a.next('lobby', (m) => m.members[1]?.vote === 2)
+  a.send({ type: 'setup', options: { ...engine.options, circuit: 3 } })
+  const reset = await a.next('lobby', (m) => m.revision > engine.revision)
+  b.send({ type: 'vote', circuit: 4, revision: engine.revision })
+  b.send({ type: 'ready', value: true, revision: engine.revision })
+  b.send({ type: 'setup', profile: { name: 'Ada' } })
+  const stale = await a.next('lobby', (m) => m.members[1]?.name === 'Ada')
+  assert.equal(ballot(stale).circuit, 3)
+  assert.equal(canStart(stale), false)
+  b.send({ type: 'ready', value: true, revision: reset.revision })
+  await a.next('lobby', (m) => m.revision === reset.revision && canStart(m))
+  a.send({ type: 'start', revision: engine.revision })
+  a.send({ type: 'vote', circuit: 5, revision: reset.revision })
+  a.send({ type: 'start', revision: reset.revision })
+  assert.equal((await b.next('start')).options.circuit, 5)
+})
 
 test('integer millisecond wakeups keep every fourth tick on time and cap stall recovery', { timeout }, async (t) => {
   const { advance } = raceClock(t)

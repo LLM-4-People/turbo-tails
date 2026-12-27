@@ -163,7 +163,7 @@ test('only the host publishes rules, and the whole cup uses the approved setting
   for (const [round, circuit] of options.playlist.entries()) {
     guest.send({ type: 'ready', value: true, revision: changed.revision })
     await host.next('lobby', m => m.revision === 1 && m.round === round + 1 && canStart(m))
-    host.send({ type: 'start' })
+    host.send({ type: 'start', revision: changed.revision })
     const start = await host.next('start')
     const other = await guest.next('start')
     assert.deepEqual(start.options, { ...approved, circuit })

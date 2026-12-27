@@ -177,7 +177,11 @@ test('a configured public site overrides direct URLs without exposing LAN invita
 })
 test('an outdated simulation is asked to reload before it can join a room', async (t) => {
   const host = await listen(t)
-  const retired = ['turbo-tails.v1', 'turbo-tails.v2', 'turbo-tails.v3', 'turbo-tails.v4', 'turbo-tails.v5', 'turbo-tails.v6']
+  const version = Number(raceProtocol.match(/^turbo-tails\.v(\d+)$/)?.[1])
+  assert.ok(version >= 8, 'v7 predicts different Heist handoffs and fork pickups')
+  assert.equal(textProtocol, raceProtocol + '.json')
+  assert.match(messages.roomVersionMismatch[0], /Recharge la page/)
+  const retired = Array.from({ length: version - 1 }, (_, i) => 'turbo-tails.v' + (i + 1))
     .flatMap(id => [id, id + '.json'])
   for (const protocol of [[], ...retired, 'turbo-tails.retired']) {
     const ws = new WebSocket(raceUrl(host), protocol)
@@ -190,7 +194,7 @@ test('an outdated simulation is asked to reload before it can join a room', asyn
       const message = JSON.parse(event.data)
       assert.equal(message.type, 'error')
       assert.equal(message.code, 'version')
-      assert.match(message.error, /Recharge la page/)
+      assert.equal(message.error, messages.roomVersionMismatch[0])
     }
   }
 })
@@ -236,6 +240,7 @@ test(
     for (let i = 1; i < gridSize; i++) {
       // The last guest uses the same simulation with text packets.
       const guest = await add({ type: 'join', code }, i !== gridSize - 1)
+      assert.equal((await guest.get('identity')).simulation, raceProtocol)
       assert.equal((await guest.get('lobby')).members.length, i + 1)
     }
     const extra = await add({ type: 'join', code })

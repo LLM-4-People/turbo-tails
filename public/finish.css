@@ -763,15 +763,15 @@ dialog[data-screen='results'] {
 @container (height < 172px) {
   .podium b {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     justify-content: center;
-    gap: 0.32em;
+    column-gap: 0.32em;
     padding-bottom: 2.6cqh;
     font-size: clamp(16px, 13cqh, 22px);
   }
   .podium small {
     font-size: 11px;
-    white-space: nowrap;
   }
 }
 .replays {
@@ -804,13 +804,14 @@ dialog[data-screen='results'] {
   height: 1em;
 }
 .board {
+  container-type: inline-size;
   display: grid;
   gap: clamp(4px, 1vmin, 12px);
   font-weight: 800;
   font-size: clamp(16px, min(2.22vw, 2.75vmin), 32px);
   font-variant-numeric: tabular-nums;
-  /* Reserve two minute digits and a four-digit gap on every grid. */
-  --times: 4.42em 4.25em;
+  /* Reserve two minute digits and a four-digit gap, allowing wider labels. */
+  --times: minmax(max-content, 4.42em) minmax(max-content, 4.25em);
   --cols: 1.44em 2.26em minmax(0, 1fr) 2em var(--times);
 }
 .raceColumns,
@@ -1281,6 +1282,15 @@ dialog[data-screen='results'] {
     overflow: hidden;
     text-overflow: ellipsis;
     padding-right: 0.4em;
+  }
+  /* Let the tabs and pager share a row above the two column headings. */
+  @container (width < 27em) {
+    .rankTools:has(.cupTabs) {
+      grid-column: 1 / -1;
+    }
+    .rankTools:has(.cupTabs) + span {
+      grid-column: 5;
+    }
   }
 }
 @media (max-width: 390px) {

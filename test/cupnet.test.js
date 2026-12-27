@@ -125,7 +125,7 @@ test(
     assert.equal(canStart(updated), false)
     replacement.send({ type: 'ready', value: true, revision: updated.revision })
     await guest.next('lobby', (m) => m.revision === updated.revision && canStart(m))
-    guest.send({ type: 'start' })
+    guest.send({ type: 'start', revision: updated.revision })
     const rematch = await guest.next('start')
     assert.equal(rematch.slot, 0)
     assert.deepEqual(rematch.cup.results, [])
@@ -141,7 +141,7 @@ test(
     assert.equal(canStart(alone), true)
     const expired = await add({ type: 'resume', code, ticket: lastSeat.ticket })
     assert.equal((await expired.next('error')).error, 'Place indisponible')
-    guest.send({ type: 'start' })
+    guest.send({ type: 'start', revision: alone.revision })
     const last = await guest.next('start')
     assert.equal(last.cup.grid[1].bot, true)
     assert.equal(last.cup.played, 1)
@@ -223,10 +223,13 @@ test('a host opts into a locked itinerary explicitly and can return to a single 
   )
   assert.equal(reset.round, 1)
   assert.equal(reset.cup, undefined)
-  guest.send({ type: 'vote', circuit: 2 })
+  guest.send({ type: 'vote', circuit: 1, revision: 0 })
   guest.send({ type: 'ready', value: true, revision: reset.revision })
+  const resumed = await captain.next('lobby', (m) => m.revision === reset.revision && canStart(m))
+  assert.equal(resumed.members[1].vote, -1)
+  guest.send({ type: 'vote', circuit: 2, revision: reset.revision })
   await captain.next('lobby', (m) => canStart(m) && m.members[1]?.vote === 2)
-  captain.send({ type: 'start' })
+  captain.send({ type: 'start', revision: reset.revision })
   const single = await captain.next('start')
   assert.equal(single.options.circuit, 2)
   assert.equal(single.cup, undefined)
@@ -253,7 +256,7 @@ test('the paddock switches from ballots to a fixed itinerary, standings and cup 
     members: cup.grid.slice(0, 2).map((p, slot) => ({ ...p, slot, ready: true, points: 0 })),
   }
   function render(panel = 'vote', confirmRules = false) {
-    return screens.lobby({ room, me: 0, host: !confirmRules, panel, controls: '', links: [], confirmRules })
+    return screens.lobby({ room, me: confirmRules ? 1 : 0, panel, controls: '', links: [], confirmRules })
   }
   assert.match(screens.listing([{ ...room, skins: [1] }]), /Coupe · 2 courses/)
   assert.match(render(), /Programme de la coupe/)

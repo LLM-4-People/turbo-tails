@@ -82,7 +82,7 @@
         <svg class="icon" aria-hidden="true"><use href="art/icons.svg#globe" /></svg><span></span>
       </button>
     </main>
-    <button class="action" id="retry" hidden>{{retry}}</button>
+    <a class="action" id="retry" href="">{{retry}}</a>
     <canvas id="race" hidden aria-label="{{track}}"></canvas>
     <div id="tools">
       <button class="round prompt" data-go="sound" aria-label="{{menuEnableSound}}">
@@ -108,6 +108,6 @@
     <div id="touch" hidden></div>
     <dialog id="modal" aria-labelledby="heading"></dialog>
     <output id="notice" role="status" hidden></output>
-    <script type="module" src="main.js"></script>
+    <script type="module" src="main.js" onerror="const link=document.getElementById('retry');link.dataset.failed='';link.focus()"></script>
   </body>
 </html>

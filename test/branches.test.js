@@ -7,6 +7,8 @@ import { chaseMotion, riderLine } from '../public/channels.js'
 import { botInput, planLine } from '../public/pilot.js'
 import { nextDrop, scatter } from '../public/challenges.js'
 import { snapshot, restore } from '../public/protocol.js'
+import { predictRace } from '../public/prediction.js'
+import { cameraRoll } from '../public/replay.js'
 import {
   circuits,
   events,
@@ -34,6 +36,7 @@ import {
   junction,
   leave,
   openEdge,
+  padRadius,
   paths,
   pathCurve,
   reformTick,
@@ -145,9 +148,17 @@ test('each lap seeds road choices and a separate voyage, with a sprint after the
               assert.ok(depth(split, d) > 60)
               const pair = cones.filter((o) => o.d === d)
               assert.equal(pair.length, 2)
+              assert.ok(Math.abs(pair[0].x - pair[1].x) > .5)
               assert.ok([-0.42, 0, 0.42].some((x) => pair.every((o) => Math.abs(o.x - x) > 0.4)))
             }
-            assert.equal(find(express, 'boost').length, 1)
+            const pads = find(express, 'boost')
+            assert.equal(pads.length, 1)
+            const [pad] = pads
+            // Even during a bounce event a ramp and the exit boost
+            // must not trigger together on the same strip of pavement.
+            const scale = channel(split, pad.d, express).scale
+            for (const o of cones) if (o.d === pad.d)
+              assert.ok(Math.abs(o.x - pad.x) * scale > 2 * padRadius)
             const ramps = find(express, 'ramp')
             assert.equal(ramps.length, Number(cutRamp(split)))
             if (ramps.length) {
@@ -301,6 +312,61 @@ test('both box rows pay all the way to the edge at Hyper speed and never cross t
       assert.equal(!!(p.item && p.reserve), route !== express)
       assert.equal(p.spare, 0)
     }
+})
+
+test('narrow shortcuts resolve the visible cone, pad and ramp for every seat and the predicted kart', () => {
+  for (const [seed, d, x, effect] of [
+    [64184, 1952, .42, 'hit'],
+    [64184, 2065, .15, 'turbo'],
+    [10233918, 2034, -.02, 'jump'],
+  ]) for (const direction of ['normal', 'mirror']) {
+    const make = () => createGame(seed, {
+      circuit: 12, laps: 1, racers: 4, power: 2, level: 2, events: 'off', weather: 'off', prize: 'off', direction,
+    }, [{}, {}, {}, {}])
+    const server = make()
+    server.tick = 1880
+    const p = server.players[0]
+    Object.assign(p, { v: 72, d: d - .5, x: direction === 'mirror' ? -x : x, route: express })
+    const bot = structuredClone(server)
+    const driver = bot.players[0]
+    driver.bot = true
+    mirrorPilot(bot, driver).advance()
+    assert.equal(driver.fx, effect)
+    const client = make()
+    const prediction = predictRace(client, 0, cameraRoll(client, [0]))
+    prediction.sync(snapshot(server), true)
+    prediction.advance(gas)
+    step(server, [gas])
+    assert.equal(p.fx, effect)
+    assert.equal(prediction.display().players[0].fx, effect)
+    for (const key of ['stun', 'boost', 'jump']) assert.equal(client.players[0][key], p[key])
+  }
+})
+
+test('a fork measures the width at the row while preserving one shield block and the magnet sweep', () => {
+  for (const route of [express, scenic]) {
+    const sample = (type, mark, offset, lead, item = 0) => {
+      const w = race()
+      const f = section(w, route)
+      const p = w.players[0]
+      const d = f.start + mark
+      w.track.objects = [{ type, d, x: 0, route }]
+      enter(w, p, route, mark - lead, offset / (channel(f, d, route).scale * roadHalfWidth))
+      p.item = item
+      step(w, [item ? use : gas])
+      return p
+    }
+    for (const mark of [42, 240]) {
+      assert.ok(sample('box', mark, 3.31, 2.35).item)
+      assert.equal(sample('box', mark, 3.38, 2.35).item, 0)
+      const pulled = sample('box', mark, 3.48, 7, 7)
+      assert.ok(pulled.magnet && pulled.item)
+      assert.ok(sample('gum', mark, 1.55, .5).stun)
+      assert.equal(sample('gum', mark, 1.69, .5).stun, 0)
+      const blocked = sample('gum', mark, 1.55, .5, 2)
+      assert.ok(blocked.immune && !blocked.shield && !blocked.stun)
+    }
+  }
 })
 
 test('the airborne ribbon charges once and drains partial charge when missed sideways or vertically', () => {

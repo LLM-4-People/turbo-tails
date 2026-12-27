@@ -54,7 +54,7 @@ import { armTrick, advanceTrick, jumpArc, clearTrick } from './tricks.js'
 
 import { advanceHeight, envelope, inTransit, trimHeight, wingPitch } from './altitude.js'
 import { protectedDriver, rescueLane, touchPeril } from './perils.js'
-import { sky, water, glacier, express, cutEdge, wetting, seabedDepth, skyLift, jetLift, jetHeight, waveLoad, samePath, junction, pathCurve, travel, jet, jetRadius, streamGoal, streamActive, pathPull, behind, join, leave, wreck, rescue, openEdge } from './branches.js'
+import { sky, water, glacier, express, cutEdge, wetting, seabedDepth, skyLift, jetLift, jetHeight, waveLoad, samePath, junction, pathCurve, travel, channel, padRadius, jet, jetRadius, streamGoal, streamActive, pathPull, behind, join, leave, wreck, rescue, openEdge } from './branches.js'
 import { bankPressure, frozenLane, iceDepth, skiDepth, snow } from './glacier.js'
 import {gapAt,rampLength,flightTime,rampSlope,retrieve} from './gaps.js'
 import { scatter, nextDrop } from './challenges.js'
@@ -728,6 +728,15 @@ function drive(w, move) {
   move.distance = forwardSpeed(p) * stride
 }
 
+// The lane narrows under the kart, but obstacles and pads retain their
+// physical size. Sample at the row itself, even when a magnet reaches ahead.
+function rowGap(move, o, x) {
+  const scale = move.fork && !move.fork.kind
+    ? channel(move.fork, o.d, o.route, move.sample).scale
+    : move.surfaceScale
+  return Math.abs(x - o.x) * scale
+}
+
 function collect(w, move, o) {
   const { p, distance, previousX, reach } = move
   if ((o.route ?? 0) !== p.route) return
@@ -739,7 +748,7 @@ function collect(w, move, o) {
     const to = distance > 0 ? clamp((ahead + reach) / distance, 0, 1) : 1
     const x0 = mix(previousX, p.x, from)
     const x1 = mix(previousX, p.x, to)
-    const gap = Math.abs(o.x - clamp(o.x, Math.min(x0, x1), Math.max(x0, x1))) * move.surfaceScale
+    const gap = rowGap(move, o, clamp(o.x, Math.min(x0, x1), Math.max(x0, x1)))
     if (gap <= move.nearest) {
       move.box = o
       move.nearest = gap
@@ -755,10 +764,10 @@ const crossingOrder = (a, b) => a.d - b.d || (a.type === 'frost') - (b.type === 
 function crossObject(w, move, o) {
   const { p, input, distance, previousX } = move
   const x = mix(previousX, p.x, (o.d - p.d) / distance)
-  const gap = Math.abs(x - o.x) * move.surfaceScale
+  const gap = rowGap(move, o, x)
   if (o.type === 'ring') return skyGate(w, p, o, gap)
   const danger = hazard(o.type)
-  if (gap > (danger ? 0.215 : 0.24)) return
+  if (gap > (danger ? 0.215 : padRadius)) return
   if (!p.jump) {
     if (danger) {
       if (o.owner !== p.id) hit(w, p, o.type)

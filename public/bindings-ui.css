@@ -167,7 +167,12 @@
   color: var(--ice);
   margin-bottom: 0.7em;
 }
+.bind-prompt {
+  display: flex;
+  flex-direction: column;
+}
 .bind-prompt [role='status'] {
+  overflow: auto;
   padding: 1em;
   background: #061733;
   border-radius: 14px;
@@ -220,7 +225,7 @@ body[data-device] #modal:has(.bind-invalid) header [data-go='back'] .icon {
     font-size: 15px;
   }
   .bind-choice {
-    padding-inline: 0.65em;
+    padding-inline: 0.5em;
   }
   .bind-row {
     padding: 0.19em 0.36em;
@@ -237,12 +242,14 @@ body[data-device] #modal:has(.bind-invalid) header [data-go='back'] .icon {
     justify-content: stretch;
   }
   .bind-choice {
-    padding-inline: 0.46em;
+    padding-inline: 0.27em;
   }
   .bind-tools .icon {
     display: none;
   }
   .bind-hint {
+    white-space: normal;
+    overflow-wrap: anywhere;
     font-size: 13px;
   }
   .bind-row {
@@ -263,6 +270,9 @@ body[data-device] #modal:has(.bind-invalid) header [data-go='back'] .icon {
   }
 }
 @media (max-width: 370px) {
+  .bind-tools .bind-tabs {
+    flex-wrap: wrap;
+  }
   #modal[data-screen='bindings'] {
     --pad: 9px;
     --cell: 34px;

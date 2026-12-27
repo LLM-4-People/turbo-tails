@@ -6,7 +6,7 @@ import { touchKeys } from './controls.js'
 import { createChaseView } from './orbit.js'
 import { cameraFor, cameraNames, createRaceView } from './camera.js'
 import { createSoftware } from './software.js'
-import { createHudLayout, cueWidth, eventWidth, inventoryHeight, inventoryScale, inventoryWidth, nameRoom } from './hud-layout.js'
+import { createHudLayout, cueBounds, cueRow, cueWidth, eventWidth, inventoryHeight, inventoryScale, inventoryWidth, nameRoom } from './hud-layout.js'
 import { visualDefaults } from './visual-options.js'
 import { itemTile } from './bonus.js'
 import { bottleIcon } from './bottle.js'
@@ -596,7 +596,7 @@ export function createGraphics({
 
   // Both renderers submit labels back to front. Give the nearest racer
   // priority and keep the identity badge when a full name won't fit.
-  function nameplates(c, names, width, badgesOnly, game, mode, card) {
+  function nameplates(c, names, width, badgesOnly, game, mode, card, cue) {
     if (!names.length) return
     const height = Math.min(window.innerHeight, (720 * window.innerWidth) / width)
     const minScale = clamp(400 / height, 0.76, 1.28)
@@ -609,7 +609,7 @@ export function createGraphics({
       const r = (plate.r = plateHeight * scale / 2)
       const key = driverLabel(driver)
       const compact = (key.length > 2 ? 22 : 18) * scale
-      let room = nameRoom(plate, width, compact, card)
+      let room = nameRoom(plate, width, compact, card, cue)
       const x = plate.x
       for (let j = i + 1; j < names.length; j++) {
         const other = names[j]
@@ -996,7 +996,20 @@ export function createGraphics({
     ink, silver, yellow, ice, label, plate, gradient, stripe, poly, oval, glint, raceLabel,
     portrait, driverBadge, mark, finishSeconds,
   }
-  const sign = {}
+  const sign = {}, alerts = {}
+  // Plan the short warning beneath the sign before either renderer paints
+  // names. Reuse the same lookup and row for the visible HUD in this seat.
+  function planAlerts(w, p, header, layout, card) {
+    const next = nextEvent(w.track, w.tick)
+    alerts.event = next && next.start - w.tick < 120 ? next : null
+    alerts.stunt = trickCue(p)
+    alerts.incoming = incomingBottle(w, p)
+    if (!card) return null
+    const { incoming, stunt, event } = alerts
+    if (!incoming && !stunt && (!event || p.rescue)) return null
+    const half = incoming ? 123 : stunt ? 145 : Math.min(190, 32 + 6 * eventText(event)[0].length)
+    return cueBounds(alerts, layout, header, card.height, half, incoming ? 31 : stunt ? 23 : 17)
+  }
   function hud(c, w, p, layout, slot, touch, settings, pad, local, camera, order, mode, header, card) {
     const { speedometer = visualDefaults.speedometer } = settings
     const seat = slot === 2 ? 1 : 0
@@ -1120,12 +1133,11 @@ export function createGraphics({
         false
       )
     } else {
-      const next = nextEvent(track, tick)
-      const event = next && next.start - tick < 120
+      const { event, incoming, stunt } = alerts
       let offset = 0
       const route = routeCard(c, w, p, header, H, W, touch, pens, slot, pad, card)
       if(route!==null)offset=route
-      else if (event) offset = eventCard(c, next, tick, header)
+      else if (event) offset = eventCard(c, event, tick, header)
       else if (since < 90) {
         offset = 74
         c.save()
@@ -1139,11 +1151,9 @@ export function createGraphics({
       const age = tick - p.stamp
       const recent = age >= 0 && age < 40 && notice && !p.rescue
       if (offset) mark(0, header - 62, W, offset + 118)
-      const y = Math.max(header + (offset || 27), H * 0.22)
+      const y = cueRow(header, offset, H)
       const span = cueWidth(layout, itemScale, y)
       let cue = true
-      const stunt=trickCue(p)
-      const incoming = incomingBottle(w, p)
       const form = mutationCue(w)
       const part = damage(w, p)
       if (form || part) {
@@ -1178,9 +1188,9 @@ export function createGraphics({
         ) {
           label(c, tr(words.hudAimForRings), 0, y, 26, yellow, 'center', 5, true, span)
         } else if (route !== null && event && !p.rescue) {
-          const warning = tick < next.start
-          const remaining = (warning ? next.start : next.end) - tick
-          const text = tr(words.hudEventCountdown, eventText(next)[0], Math.ceil(remaining / hz))
+          const warning = tick < event.start
+          const remaining = (warning ? event.start : event.end) - tick
+          const text = tr(words.hudEventCountdown, eventText(event)[0], Math.ceil(remaining / hz))
           label(c, text, 0, y, 20, warning ? ice : yellow, 'center', 5, false, span)
         } else if (part && !p.rescue) repairNotice(c, part, y, span, pens)
         else if (!p.route && p.terrain === 0 && age > 40 && age < 100) {
@@ -1415,9 +1425,10 @@ export function createGraphics({
       const layout = !reel && hudLayout(viewport, slot, touch, settings, w.lesson)
       const header = layout && (layout.overhead && w.tick > 42
         ? layout.mapTop + layout.mapWidth / 2 + 42 : layout.narrow ? 150 : 49)
-      const card = !reel && !w.lesson && w.tick > 42 && !p.finish && id === local[i]
-        ? planRoute(w, p, header, layout, sign) : null
-      if (!reel && w.tick > 42) nameplates(c, names, viewport, camera.nameplates === 1, w.contest, mode, card)
+      const driving = !reel && !w.lesson && w.tick > 42 && !p.finish && id === local[i]
+      const card = driving ? planRoute(w, p, header, layout, sign) : null
+      const cue = driving ? planAlerts(w, p, header, layout, card) : null
+      if (!reel && w.tick > 42) nameplates(c, names, viewport, camera.nameplates === 1, w.contest, mode, card, cue)
       if (waterVisor(c,w,p,viewport,camera)) painted = -1
       if (airVisor(c,w,p,viewport,camera)) painted = -1
       if (roadVisor(c,w,p,viewport,camera)) painted = -1

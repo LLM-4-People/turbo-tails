@@ -36,6 +36,65 @@ export function compactShaders(source) {
   })
 }
 
+// Cluster only hoisted declarations, using five-character matches in
+// the 32 KiB deflate history as a guide. Hash collisions can only
+// influence ordering. They cannot change any text in the declarations.
+function nearby(parts) {
+  const n = parts.length
+  const history = 32768
+  const bytes = parts.reduce((total, text) => total + text.length, 0)
+  // Bound the similarity table to 16 MiB and skip small batches.
+  if (bytes < history || n < 2 || n > 2048) return parts
+  // Five low bytes plus the index fit in 51 bits, so numeric sorting
+  // groups fingerprints by value and then by declaration.
+  const windows = new Float64Array(bytes - 4 * n)
+  let cursor = 0
+  for (let i = 0; i < n; i++) {
+    const text = parts[i]
+    let gram = 0
+    for (let j = 0; j < text.length; j++) {
+      gram = (gram >>> 0) * 256 + (text.charCodeAt(j) & 255)
+      if (j >= 4) windows[cursor++] = gram * n + i
+    }
+  }
+  windows.sort()
+  // Weight uncommon matches higher and ignore ubiquitous fragments.
+  const weights = parts.map(() => new Float32Array(n))
+  const ids = []
+  for (let at = 0; at < cursor;) {
+    const next = (Math.floor(windows[at] / n) + 1) * n
+    ids.length = 0
+    while (at < cursor && windows[at] < next) {
+      const i = windows[at++] % n
+      if (ids.at(-1) !== i) ids.push(i)
+    }
+    if (ids.length < 2 || ids.length > 32) continue
+    const weight = 1 / Math.sqrt(ids.length)
+    for (const i of ids) for (const j of ids) weights[i][j] += weight
+  }
+
+  // Prefer compact neighbors and discount old matches as history fills.
+  // Resolve ties in source order, including runs with no shared text.
+  const sizes = parts.map(s => Math.sqrt(s.length * Math.sqrt(Math.sqrt(s.length))))
+  const scores = new Float32Array(n), order = []
+  let next = 0
+  while (order.length < n) {
+    const text = parts[next], row = weights[next]
+    order.push(text)
+    scores[next] = -Infinity
+    const decay = history / (history + 2 * text.length)
+    let best = -Infinity
+    for (let i = 0; i < n; i++) {
+      scores[i] = scores[i] * decay + row[i] / sizes[i]
+      if (scores[i] > best) {
+        next = i
+        best = scores[i]
+      }
+    }
+  }
+  return order
+}
+
 // Move only hoisted function declarations. Leave initializers, imports
 // and expressions in order, and keep shader helpers near their constants.
 function groupFunctions(source) {
@@ -67,9 +126,10 @@ function groupFunctions(source) {
     // Put markup beside the functions that update it. Preserve directives.
     if (scope.body[0]?.directive === undefined && !source.startsWith('#!')) {
       if (scope !== module) return markup.concat(statements, functions).join('')
-      if (!markup.length && !controls.length) return functions.concat(statements).join('')
+      if (!markup.length && !controls.length) return nearby(functions).concat(statements).join('')
     }
-    return statements.concat(markup, controls, functions).join('')
+    const batch = markup.concat(controls, functions)
+    return statements.concat(scope === module ? nearby(batch) : batch).join('')
   }
   return group(module, 0, source.length)
 }

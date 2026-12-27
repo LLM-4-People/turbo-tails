@@ -219,16 +219,20 @@ export function pulse(w, hit, signal) {
   }
 }
 
-// Draw from the unfinished field without favouring a human seat. An
-// automatic handoff of the loot always requires a moving recipient.
+// The fuse can go to any unfinished rival. Automatic loot handoffs
+// require a moving recipient in the race leader's quarter-lap sector.
 const moving = p => !p.rescue && !p.stun && p.v >= contestTuning.minPace
-function deal(w, previous) {
+function deal(w, previous, sector) {
   const c = w.contest
-  c.stalled = 0
-  const eligible = p => !p.finish && p !== previous && (w.format !== 'heist' || moving(p))
+  const eligible = p => !p.finish && p !== previous &&
+    (sector === undefined || (c.gates[p.id] >= sector && moving(p)))
   let count = 0
   for (const p of w.players) if (eligible(p)) count++
-  c.carrier = previous && !previous.finish ? previous.id : -1
+  // A temporary stun at the front cannot grant the stalled carrier
+  // another grace period. Keep the loot on track until the next try.
+  if (!count && previous && !previous.finish) return
+  c.stalled = 0
+  c.carrier = -1
   if (!count) return
   let draw = mixSeed(w.seed ^ Math.imul(w.tick, 0x691b3823)) % count
   for (const p of w.players) if (eligible(p) && draw-- === 0) {
@@ -242,19 +246,28 @@ function cargo(w, signal) {
   const c = w.contest
   const p = w.players[c.carrier]
   if (w.format === 'heist') {
-    for (const r of w.players) bank(w,r,r.d)
-    // Bank the finish before drawing again. An existing holder can still
-    // score while alone. Never gift the remaining gates to a parked kart.
-    // If everyone stopped, retry as they get rolling, without back pay.
+    // Gate counts span the entire race. After the first finisher, only
+    // racers on the last approach may inherit the loot for the final point.
+    let lead = 0
+    for (const r of w.players) {
+      bank(w,r,r.d)
+      lead = Math.max(lead,c.gates[r.id])
+    }
+    const sector = Math.min(lead,w.laps * gates - 1)
     if (!p || p.finish) {
-      if (lastAtRisk(w)) deal(w,p)
+      if (lastAtRisk(w)) deal(w,p,sector)
       else c.carrier = -1
       return
     }
-    // A parked carrier cannot freeze scoring. Keep involuntary downtime
-    // out of the clock, and choose a moving driver for a dropped prize.
-    if (moving(p)) c.stalled = Math.max(0,c.stalled - 3)
-    else if (!p.rescue && !p.stun && ++c.stalled >= contestTuning.dropTicks) deal(w,p)
+    // Crawling just above the parking threshold can leave the prize a
+    // lap behind. Give a trailing holder the same chance to catch up.
+    if (p.rescue || p.stun) return
+    if (moving(p) && lead - c.gates[p.id] < contestTuning.dropGates)
+      c.stalled = Math.max(0,c.stalled - 3)
+    else {
+      c.stalled = Math.min(c.stalled + 1,contestTuning.dropTicks)
+      if (c.stalled === contestTuning.dropTicks) deal(w,p,sector)
+    }
     return
   }
   // The last rival can cross on the detonation tick. Resolve the finish

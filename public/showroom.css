@@ -98,6 +98,9 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
   padding: 0 1em 0 var(--inset, 4.25em);
   font-size: clamp(16px, 2.3vmin, 40px);
 }
+.identity #name:not(:focus) {
+  text-overflow: ellipsis;
+}
 .identity:lang(es) {
   --inset: 5.5em;
 }
@@ -1805,4 +1808,146 @@ body #modal[data-screen='browse'] button.model:is(:focus-visible, .pad) {
 .arrival::before,
 .miniature.arrival::after {
   animation: seat-badge 186ms var(--ease);
+}
+
+/* Keep the title and race button anchored when the browser enlarges
+   the text. Only the list of choices needs to scroll. */
+#modal.reflow[open] {
+  --control: 36px;
+  grid-template-columns: minmax(0, 1fr) max(90px, 28vw) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+#modal.reflow .identity {
+  grid-area: 1/2;
+}
+#modal.reflow[data-screen='setup'] [data-go='back'] {
+  grid-area: 1/3;
+}
+#modal.reflow .setup {
+  grid-area: 2/1/3/-1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  align-self: stretch;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scroll-padding: 8px;
+}
+body[data-device] #modal.reflow .setup,
+#modal.reflow:has(.split-steps) .setup {
+  margin-top: 36px;
+}
+body[data-device] #modal.reflow[data-screen='setup']:not(:has(.split-steps)) header #padHints {
+  position: absolute;
+  grid-area: auto;
+  left: var(--safe-left);
+  top: calc(var(--safe-top) + var(--control) + .3em);
+  width: 90%;
+  justify-content: start;
+}
+.reflow .showroom {
+  grid-area: auto;
+  padding: 0;
+}
+.reflow .stage {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  height: clamp(100px, 26dvh, 210px);
+}
+.reflow .rail,
+.reflow .raceOptions {
+  width: 100%;
+  height: auto;
+  grid-auto-rows: auto;
+  background: var(--plate);
+  border-radius: 16px;
+  padding: 6px;
+}
+.reflow .rail .carousel {
+  container-type: inline-size;
+  height: auto;
+}
+#modal.reflow .rail .browse {
+  height: auto;
+  padding-block: 10px;
+  flex-direction: row;
+  text-align: left;
+}
+#modal.reflow .rail .miniature {
+  right: 0;
+  width: min(17cqw, 82px);
+}
+#modal.reflow .rail .lane-copy {
+  flex: 1;
+  justify-items: start;
+  overflow-wrap: anywhere;
+}
+.reflow .lane-title {
+  width: 100%;
+  font-size: 12px;
+}
+#modal.reflow .lane-name b {
+  font-size: clamp(20px, 6cqw, 30px);
+  white-space: normal;
+}
+.reflow .racers,
+.reflow .setup .course-tools {
+  grid-area: auto;
+  position: static;
+  justify-self: center;
+  width: min(100%, 26em);
+}
+.reflow .racers {
+  height: 56px;
+}
+.reflow .setup .course-tools {
+  display: grid;
+}
+#modal.reflow .setup .course-chart {
+  margin: 0;
+  translate: none;
+  width: min(92%, 230px);
+  max-height: 110px;
+  justify-self: center;
+  grid-area: auto;
+}
+.reflow .raceOptions {
+  grid-area: auto;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr));
+}
+.reflow .raceOptions .group {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+.reflow .raceOptions .group h3 {
+  align-self: start;
+}
+.reflow .power .choice {
+  flex-direction: column;
+  height: auto;
+  padding: 4px;
+}
+#modal.reflow .commit {
+  grid-area: 3/1/4/-1;
+  grid-template-columns: .8fr 1fr;
+  padding: 0;
+  width: 100%;
+  height: auto;
+}
+#modal.reflow .split-steps {
+  grid-area: 1/1;
+  justify-content: start;
+}
+.reflow:has(.split-steps) h2 {
+  clip-path: inset(100%);
+  position: absolute;
+}
+@container split-steps (width < 230px) {
+  .reflow .slots li:last-child .seat-name {
+    clip-path: inset(100%);
+    position: absolute;
+  }
 }

@@ -8,12 +8,12 @@ import { createGame, idle } from '../public/game.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { buttonLabel, defaultBindings, remap } from '../public/bindings.js'
-import { captureHoldMs, touchKeys } from '../public/controls.js'
+import { captureHoldMs } from '../public/controls.js'
 import { touchBonus } from '../public/bonus.js'
 import { createOrbitInput } from '../public/orbit-input.js'
 import { createChaseView } from '../public/orbit.js'
 import { hz } from '../public/track.js'
-import { inputSession } from './input-session.js'
+import { inputSession, pointerSurface, touchKey } from './input-session.js'
 
 function pad(index, id = 'Twin') {
   return {
@@ -2340,6 +2340,46 @@ test('both Sony center values restore steering at zero dead zone', t => {
   }
 })
 
+test('a split disconnect preserves only held keyboard pedals until release, blur, remap or normal pause', t => {
+  const { state, root, frame, controls: { read, reset, setBindings } } = menuControls(t)
+  state.split = true
+  state.screen = 'race'
+  const key = keyboard(root)
+  const custom = remap(defaultBindings(), 1, 'keys', 'gas', 1, 'KeyF')
+  setBindings(custom)
+  const drive = () => read(1, true, frame())
+  for (const code of ['KeyF', 'KeyD', 'ShiftLeft', 'Space']) key(code)
+  reset(true)
+  state.screen = 'pause'
+  key('ArrowDown')
+  state.screen = 'race'
+  assert.deepEqual(drive(), { ...idle, gas: 1 })
+  assert.deepEqual(read(0, true, frame()), idle)
+  reset(true)
+  state.screen = 'pause'
+  key('KeyF', {}, 'keyup')
+  key('KeyW')
+  state.screen = 'race'
+  assert.deepEqual(drive(), idle)
+  key('KeyS')
+  reset(true)
+  assert.deepEqual(drive(), { ...idle, brake: true })
+  root.dispatchEvent(new Event('blur'))
+  root.dispatchEvent(new Event('focus'))
+  assert.deepEqual(drive(), idle)
+  key('KeyF')
+  reset(true)
+  setBindings(remap(custom, 1, 'keys', 'left', 0, 'KeyF'))
+  assert.deepEqual(drive(), idle)
+  key('KeyW')
+  reset()
+  assert.deepEqual(drive(), idle)
+  state.split = false
+  key('ArrowUp')
+  reset(true)
+  assert.deepEqual(read(0, false, frame()), idle)
+})
+
 test('a deflected replacement cannot restart assisted gas or take the other pedal away', t => {
   const { ps, xbox, state, frame, root, devices, controls: { connection, read, reset } } = menuControls(t)
   state.screen = 'race'
@@ -2483,18 +2523,6 @@ test('a menu can close between polls without carrying over the newly held camera
   assert.ok(result.x > 0 && result.zoom > 0)
 })
 
-function pointerSurface() {
-  const captures = new Set()
-  const canvas = Object.assign(new EventTarget(), {
-    width: 960, height: 540,
-    getBoundingClientRect() { return { left: 0, top: 0, width: this.width, height: this.height } },
-    setPointerCapture(id) { captures.add(id) },
-    hasPointerCapture(id) { return captures.has(id) },
-    releasePointerCapture(id) { captures.delete(id) },
-  })
-  return { canvas, captures }
-}
-
 test('drags stay in their starting pane, pinch zooms only that pane and double taps recenter', (t) => {
   const { canvas, captures } = pointerSurface()
   const { state, root, controls: { readOrbit } } = menuControls(t, canvas)
@@ -2607,26 +2635,6 @@ test('a new browser snapshot preserves the connection but a same-model hot swap 
   assert.deepEqual(captured, [null])
 })
 
-function touchKey(document, action) {
-  const touch = document.querySelector('#touch')
-  const { canvas: button, captures: fingers } = pointerSurface()
-  const classes = new Set()
-  button.dataset = { action }
-  button.textContent = touchKeys[action]
-  button.setAttribute = (key, value) => { button[key] = value }
-  button.getAttribute = key => button[key]
-  button.classList = {
-    add: name => classes.add(name), contains: name => classes.has(name), remove: name => classes.delete(name),
-  }
-  // A child icon can receive the event. The captured button owns its state.
-  touch.closest = () => button
-  function send(type, pointerId = 1) {
-    if (type !== 'pointerdown') fingers.delete(pointerId)
-    touch.dispatchEvent(Object.assign(new Event(type), { pointerId, pointerType: 'touch' }))
-  }
-  return { touch, button, fingers, classes, send }
-}
-
 test('a brief gas tap reaches one driving step and remains with the touch seat', t => {
   const { document, controls, frame } = itemInput(t)
   const { send } = touchKey(document, 'gas')
@@ -2646,6 +2654,48 @@ test('a brief gas tap reaches one driving step and remains with the touch seat',
   send('pointerup')
   controls.reset()
   assert.equal(gas(), false)
+})
+
+test('a canceled drift loses its deferred press but keeps completed taps and other fingers', t => {
+  const { document, controls } = inputSession(t)
+  const { send } = touchKey(document, 'drift')
+  let interruptions = 0
+  controls.bind({ menu: () => false, interrupt: () => interruptions++ })
+  const drift = defer => controls.read(0, false, [], defer).drift
+  for (const end of ['pointercancel', 'lostpointercapture']) {
+    const count = interruptions
+    send('pointerdown')
+    assert.ok(drift(true))
+    send(end)
+    assert.equal(drift(), false)
+    assert.equal(interruptions, count + 1)
+    send('pointerdown')
+    send('pointerdown', 2)
+    send(end)
+    assert.ok(drift(true))
+    send('pointerup', 2)
+    send('lostpointercapture', 2)
+    send('pointerdown', 3)
+    send(end, 3)
+    assert.equal(interruptions, count + 1)
+    assert.ok(drift())
+    assert.equal(drift(), false)
+  }
+})
+
+test('hiding the touch panel releases captures and deferred actions without losing keyboard input', t => {
+  const { document, controls, frame, key } = itemInput(t)
+  const read = defer => controls.read(0, true, frame(), defer)
+  key('ArrowRight')
+  for (const action of ['brake', 'drift', 'gas', 'use']) {
+    const { send, fingers, classes } = touchKey(document, action)
+    send('pointerdown')
+    assert.ok(read(true)[action])
+    assert.equal(controls.releaseTouch(), action === 'drift')
+    assert.equal(fingers.size, 0)
+    assert.equal(classes.has('down'), false)
+    assert.deepEqual(read(), { ...idle, steer: 1 })
+  }
 })
 
 test('the touch bonus ignores inactive presses and accepts a release and re-press between polls', t => {
