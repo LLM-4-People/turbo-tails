@@ -80,6 +80,7 @@ void main(){
     const { render, loadScene } = game().graphics
     const { createGame } = await import('/game.js')
     const { circuits, biomeFor } = await import('/track.js')
+    const { edgeProfile } = await import('/environment.js')
     const { glacier, rescueTicks, reformTick } = await import('/branches.js')
     const { frozenLane, glacierTerrain } = await import('/glacier.js')
     const { rain, sandstorm, fog, blizzard, frost, fire } = await import('/weather.js')
@@ -160,7 +161,7 @@ void main(){
     }
     for (const circuit of circuits.keys()) {
       const biome = biomeFor(circuit)
-      const sea = [0, 3, 5].includes(biome)
+      const sea = edgeProfile(circuit).floor === 3
       const liquid = ![1, 4].includes(biome)
       check(circuit, 'dry', false, sea)
       check(circuit, 'terrain patch', liquid, liquid, 0, { patch: true })
