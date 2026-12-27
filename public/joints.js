@@ -224,8 +224,14 @@ export function joints(base,p,t,pose,stage=false,out=new Float32Array(16*bones.l
   const body=r[skeleton.body]=prepend(seat,pivot([0,-1.495,0],Z(-roll),X(.24*duck),Y(turnBody)))
   const head=r[skeleton.head]=prepend(body,pivot(neck,Z(roll-tilt),Y(focus-turnBody),X(.42*duck+.12*flutter)))
   const speed=clamp(ride,0,1)
-  r[skeleton.scarf]=prepend(body,pivot([0,-.747,-.46],Y(steer*.42+.13*wave),X((stage?-.42:.125+.25*speed)+.11*wave+flutter)))
-  r[skeleton.crest]=prepend(head,pivot([0,.71,0],X(-.05*wave-.15*speed),Z(.28*flutter)))
+  // Spring velocities keep the ears and crest moving after turn-in,
+  // without any extra animation state when a replay seeks backwards.
+  const lag=stage?0:clamp(.12*(p.rollRate||0),-.18,.18)
+  const jolt=stage?0:clamp(.08*(p.heaveRate||0)-.12*(p.pitchRate||0),-.24,.24)
+  // The scarf streams past the left bolster as the shoulders rotate.
+  const wind=stage?steer*.42:1.02-turnBody+.13*steer+lag
+  r[skeleton.scarf]=prepend(body,pivot([0,-.747,-.46],Y(wind+.13*wave),X((stage?-.42:.17+.37*speed-jolt)+.11*wave+flutter)))
+  r[skeleton.crest]=prepend(head,pivot([0,.71,0],X(-.05*wave-.15*speed+jolt),Z(.28*flutter+lag)))
   const smile=stage?.10+lift*.11:.016+.14*lift+.08*Math.max(0,-duck)+(p.stun?.16:0)
   r[skeleton.jaw]=prepend(head,pivot([0,-.36,.59],X(smile)))
   r[skeleton.trophy]=body
@@ -239,7 +245,7 @@ export function joints(base,p,t,pose,stage=false,out=new Float32Array(16*bones.l
   const look=pose.gazeY??clamp(-duck*.19+.016*wave,-.10,.10)
   for(const limb of limbs){
     const {s,side}=limb
-    const twitch=flutter+Math.sin(phase*1.75+s)*.036
+    const twitch=flutter+Math.sin(phase*1.75+s)*.036+jolt+s*lag
     let splay=-s*(.045*lift+.075*twitch)-.37*tilt
     let fold=clamp((twitch-.12*speed)*flutterAmp,-.34,.28)
     if(skin===8)splay+=.13*wave+s*.15*lift

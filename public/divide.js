@@ -1,3 +1,5 @@
+import { daylight } from './vista.js'
+import { branchStage } from './world-art.js'
 import { vectorAt } from './mesh.js'
 import { channel, cutBridge, cutEdge, cutEdgeDepth, depth, express, routeLength, scenic } from './branches.js'
 import { archFloor, bankLength, bankLevel, bankScale, environment, guardRail, outerShore, projectedStrip } from './environment.js'
@@ -8,6 +10,8 @@ import { clamp, mix, sides, smooth } from './math.js'
 import { surface } from './monuments.js'
 import { roadHalfWidth } from './track.js'
 import { instanceBy } from './instance.js'
+import { shortcutStatus } from './shortcut.js'
+import { drawHatch, shortcutGate } from './shortcut-art.js'
 
 // Terrain follows the same pair of splines used for driving and collision.
 // Cache the survey in road coordinates, never in either driver's view.
@@ -227,7 +231,7 @@ function project(world, row, view = [[], []]) {
   return view
 }
 
-function ribbon(draw, world, id, a, b, first, last, i, detail, t, tether) {
+function ribbon(draw, world, id, a, b, first, last, i, detail, t, tether, hatch) {
   const { quad, billboard } = draw
   const v = a.arms[i].v,
     u = b.arms[i].v
@@ -253,11 +257,11 @@ function ribbon(draw, world, id, a, b, first, last, i, detail, t, tether) {
   const lo = a.arms[i],
     hi = b.arms[i]
   const { material } = lo
-  if (lo.fold !== 9 || hi.fold !== 9)
+  if (!hatch && (lo.fold !== 9 || hi.fold !== 9))
     quad(p[9], p[lo.fold], q[hi.fold], q[9], white, material,
       [lo.u, lo.mark, lo.uFold, hi.mark, hi.u, hi.uFold],
       1, lo.insideWeather, lo.foldWeather, hi.foldWeather, hi.insideWeather)
-  if (lo.fold !== 0 || hi.fold !== 0)
+  if (!hatch && (lo.fold !== 0 || hi.fold !== 0))
     quad(p[lo.fold], p[0], q[0], q[hi.fold], white, material,
       [lo.uFold, lo.mark, 8 * side, hi.mark, hi.uFold],
       1, lo.foldWeather, lo.outsideWeather, hi.outsideWeather, hi.foldWeather)
@@ -332,6 +336,7 @@ function ribbon(draw, world, id, a, b, first, last, i, detail, t, tether) {
     return arm.v[j][0] - side * arm.origin
   }
   function terrain(j, m, col, k = j + 1) {
+    if (profile.world && m < 0 && m !== -34) m = -48
     const uv =
       m === -48
         ? [j === 19 ? 0.41 : 0, z, j === 18 ? 0.41 : 1, end]
@@ -513,13 +518,13 @@ const forkFrame = gateModel()
 
 // Two open lanes and no centre post. A driver approaching exactly on
 // the seam can still read both arrows and cross the line safely.
-function gateway(draw, { at }, f, t) {
+function gateway(draw, { at }, f, t, state) {
   const { quad, billboard } = draw
   const ink = panelFront - .027
   for (const s of sides) {
     const vectors = draw.vectors ?? []
     const fast = s === f.side
-    const tint = fast ? gold : mint
+    const tint = fast ? state?.remaining === 0 ? 0xff314d : gold : mint
     const pt = (x, y, z, out) => at(f.start + z, s * x, y + gateLift, out)
     for (let i = 0; i < forkFrame.vertices.length; i++) {
       const { x, y, z } = forkFrame.vertices[i]
@@ -533,6 +538,10 @@ function gateway(draw, { at }, f, t) {
     const arrow = (x, y, color) => {
       const v = (a, b) => pt(x + a, y + b, ink)
       for (const k of sides) quad(v(0, 0), v(-0.94, k * 0.77), v(-0.06, k * 0.77), v(0.97, 0), color)
+    }
+    if (fast && state) {
+      shortcutGate(draw, at, pt, f, state, t)
+      if (!state.remaining) continue
     }
     emblem(draw, at, f.start, pt(2.52, fast ? 6.35 : 7.32, -.95), fast, t)
     for (let j = fast ? 0 : 1; j < 2; j++) {
@@ -597,7 +606,8 @@ function mergeMarker({ quad, billboard }, { at }, arm, d, tint) {
 function vault(draw, world, a, b, id, phase) {
   const { quad, billboard } = draw
   const pt = (x, y, d) => world.at(d, x, y)
-  const city = id === 2
+  const theme = world.layout.edge.world && daylight[world.layout.edge.course]
+  const city = id === 2 || theme
   const steps = world.compact ? 12 : 16
   const arch = (u, v) => {
     const angle = u * Math.PI
@@ -620,8 +630,8 @@ function vault(draw, world, a, b, id, phase) {
     const z = (aft ? 3 : 0) + (face === 1 ? -0.48 : 0) + 0.23 * grit
     return [x, y, z]
   }
-  surface({ quad, pt }, a.d, 5, steps, arch, cliff[id], rock[id])
-  if (id === 0 || id === 5) {
+  surface({ quad, pt }, a.d, 5, steps, arch, theme ? theme.verge : cliff[id], theme ? -34 : rock[id])
+  if (!theme && (id === 0 || id === 5)) {
     const overgrowth = (u, v) => {
       const [x, y, z] = arch(u * 0.75 + 0.125, v === 0 ? 0.2 : 0.4)
       return [x, y + (v ? 0.17 : 0.36 + 0.54 * Math.sin(u * 27 + phase)), z - 0.055]
@@ -630,7 +640,7 @@ function vault(draw, world, a, b, id, phase) {
   }
   // Keep little pools of light under the lip. Their reflections and
   // shadows travel over the cars as they pass through the cut.
-  const light = [0xffe487, 0xffc65d, 0xff5aca, 0x80faff, 0xff7738, 0x8cff7f][id]
+  const light = theme ? theme.trim : [0xffe487, 0xffc65d, 0xff5aca, 0x80faff, 0xff7738, 0x8cff7f][id]
   for (const s of sides) {
     const [x, y, z] = arch(0.5 + s * 0.255, 0)
     const foot = pt(x, y - 0.23, a.d + z - 0.11)
@@ -658,7 +668,8 @@ function mast(draw, world, row, next, id) {
     return [x, q.y + h + (leg ? 0 : 1.81 * rim), rear ? 3 : section === 1 ? -0.25 : 0]
   }
   const steps = half * 2
-  surface({ quad, pt }, row.d, 5, steps, rail, color, id === 3 ? -41 : id === 5 ? -44 : -34)
+  const theme = world.layout.edge.world && daylight[world.layout.edge.course]
+  surface({ quad, pt }, row.d, 5, steps, rail, theme ? theme.road : color, theme ? -34 : id === 3 ? -41 : id === 5 ? -44 : -34)
   let last
   for (let i = 0; i <= steps; i++) {
     const at = (v) => {
@@ -892,7 +903,12 @@ export function roadFork(draw, world, w, p, z, f, t) {
   for (let i = 0; i < 2; i++) {
     const here = !p.route || p.route === (i ? scenic : express) || b.rise < 0.58
     const detail = near && here ? (world.compact ? 1 : 2) : !world.compact && gap < 158 ? 1 : 0
-    ribbon(draw, world, id, a, b, first, last, i, detail, t, p.tether && p.route === express)
+    const hatch = !i && w.track.world && drawHatch(draw, world, w, f, a, b)
+    ribbon(draw, world, id, a, b, first, last, i, detail, t, p.tether && p.route === express, hatch)
+    if (w.track.world) {
+      if (local % 20 === 7 + i * 10 && depth(f, z) > 24) branchStage(draw, world, w, p, a, i, t)
+      continue
+    }
     const wet = (id === 0 || id === 4 || id === 5) && cascade(draw, world, id, a, b, i, f.phase, t)
     const free = !a.mast && !b.mast && !a.vault && !b.vault
     const arm = b.arms[i],
@@ -911,17 +927,17 @@ export function roadFork(draw, world, w, p, z, f, t) {
       if (near && index % 4 === 1 && (i || index % 7 !== 2)) place(24, false)
     }
   }
-  forkStructures(draw, world, f, a, b, id, t)
+  if (z === f.start) gateway(draw, world, f, t, shortcutStatus(w, f))
+  forkStructures(draw, world, f, a, b, id, t, w.track.world)
 }
 
-function forkStructures(draw, world, f, a, b, id, t) {
-  if (a.d === f.start) gateway(draw, world, f, t)
+function forkStructures(draw, world, f, a, b, id, t, theme) {
   if (f.end - a.d === 30) {
     mergeMarker(draw, world, a.arms[0], a.d, gold)
     mergeMarker(draw, world, a.arms[1], a.d, mint)
   }
   if (a.mast) mast(draw, world, a, b, id)
-  if (a.station === 0) headland(draw, world, a, id, t)
+  if (!theme && a.station === 0) headland(draw, world, a, id, t)
   if (a.cable || b.cable) viaduct(draw, world, a, b, t)
   if (a.vault) vault(draw, world, a, b, id, f.phase + 0.27 * a.d)
 }
@@ -936,6 +952,11 @@ vec3 divideWall(vec3 base){
   vec2 p=vec2(normal.z+.28*normal.x,normal.y);
   float light=max(dot(lightDir,n),0.);
   float detail=1.-smoothstep(38.,120.,view.z);
+  if(themed){
+    float stripe=1.-smoothstep(.016,.057,abs(uv.x-.86));
+    vec3 wall=mix(roadTone,vergeTone,smoothstep(.14,.92,uv.x));
+    return wall*(.63+.56*light+.21*tile(0,p*.16).g)+trimLight*.37*stripe;
+  }
   if(circuit==2){
     vec3 ray=reflect(normalize(view),n);
     vec2 pane=p*vec2(.44,.51);

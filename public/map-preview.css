@@ -49,6 +49,14 @@
   align-items: center;
   padding: 0 4vw;
 }
+.cyclorama > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.52;
+}
 .exhibit.circuit .cyclorama:after {
   background:
     linear-gradient(0deg, #041430 3%, #041430e8 17%, transparent 47%),
@@ -402,5 +410,68 @@
   .lap-key.multi {
     font-size: 8px;
     gap: 0;
+  }
+}
+
+/* Use the race meshes on the badges, with their silhouettes just above
+   the metal rim. The foreground stays clear of the focus ring and tick. */
+canvas[data-landmark] {
+  display: block;
+  pointer-events: none;
+}
+.circuit .miniature i:has([data-landmark]) {
+  background:
+    linear-gradient(152deg, color-mix(in srgb, var(--tone) 44%, transparent), #071537a6 88%),
+    var(--panorama) center var(--view) / auto 306%;
+}
+.circuit .miniature [data-landmark] {
+  position: absolute;
+  left: 50%;
+  top: 43%;
+  translate: -50% -50%;
+  height: 137%;
+  width: auto;
+  filter: drop-shadow(0 0.12em 0.08em #00143394);
+}
+.circuit .browse [data-landmark] {
+  height: 115%;
+}
+.proposal-map {
+  display: grid;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  min-height: 0;
+}
+.proposal-map,
+.lap-preview:has([data-landmark]) {
+  grid-template-columns: 34% minmax(0, 1fr);
+}
+:is(.proposal-map, .lap-preview) [data-landmark] {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  min-height: 0;
+  filter: drop-shadow(0 0.7dvh 1.1dvh #00133880);
+  animation: trace-in 0.36s var(--ease);
+}
+.lap-preview:has([data-landmark]) :is(.lap-key, .lap-strip) {
+  grid-column: 1/-1;
+}
+@media (aspect-ratio >= 1/1) and (min-width: 475px) {
+  .exhibit.circuit .display:has([data-landmark]) {
+    grid-template-columns: 36fr 64fr;
+    gap: 0.5vmin;
+  }
+  .exhibit.circuit .display:has([data-landmark]) .legend b {
+    font-size: min(5.1vw, 9.5dvh);
+  }
+}
+@media (3/4 <= aspect-ratio < 1/1) and (max-height: 570px), (max-width: 474px) and (aspect-ratio >= 1/1) {
+  .lap-preview:has([data-landmark]) {
+    grid-template-columns: 19% minmax(0, 1fr) minmax(0, 1.8fr);
+  }
+  .lap-preview:has([data-landmark]) .lap-key {
+    grid-column: 3;
   }
 }

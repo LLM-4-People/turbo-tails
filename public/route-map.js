@@ -1,6 +1,7 @@
 import { instance, instanceBy } from './instance.js'
 import * as words from './dictionary.js'
 import { labels, language, tr } from './i18n.js'
+import { routes } from './catalog.js'
 import { clamp, curve } from './track.js'
 import { sectionAt, sectionsOnLap, sides } from './math.js'
 import { elevation } from './exposure.js'
@@ -33,26 +34,17 @@ export const passages = {
   [sky]: {
     get label() { return tr(words.takeoff) },
     icon: 'M-21-13L-4-7L0 0L4-7L21-13L15-2L5 1L12 1L7 7L3 7L0 13L-3 7H-7L-12 1H-5L-15-2Z',
-    names: labels([
-      words.mapTradeWinds, words.mapThermals, words.mapExpressLane, words.mapAurora, words.mapPlume, words.mapCanopy,
-      words.mapMainsail, words.mapMirage, words.mapViaduct, words.mapSpires, words.mapCumulus, words.mapFireflies,
-    ]),
+    names: labels(routes, route => route.passages.sky),
   },
   [water]: {
     get label() { return tr(words.dive) },
     icon: 'M-19 7C-11 7-13-14 4-14Q14-14 17-3Q12-9 7-5C0 2 11 9 20 6Q8 17-5 9Q-13 14-19 7ZM-2-7Q-9-2-8 4Q-3-1-2-7Z',
-    names: labels([
-      words.mapReef, words.mapRapids, words.mapCanal, words.mapFjord, words.mapSprings, words.mapTorrent,
-      words.mapBarrierReef, words.mapOasis, words.mapCanalLock, words.mapCaves, words.mapFoam, words.mapPond,
-    ]),
+    names: labels(routes, route => route.passages.water),
   },
   [glacier]: {
     get label() { return tr(words.mapGlacier) },
     icon: 'M-2-4V-9L-6-13-5-16-2-14V-20H2V-14L5-16 6-13 2-9V-4L7-7 8-12 12-13 11-9 16-12 19-8 13-5 17-3 14-1 9-2 5 0 9 2 14 1 17 3 13 5 19 8 16 12 11 9 12 13 8 12 7 7 2 4V9L6 13 5 16 2 14V20H-2V14L-5 16-6 13-2 9V4L-7 7-8 12-12 13-11 9-16 12-19 8-13 5-17 3-14 1-9 2-5 0-9-2-14-1-17-3-13-5-19-8-16-12-11-9-12-13-8-12-7-7Z',
-    names: labels([
-      words.mapIcebergs, words.mapWhitePass, words.mapIceRink, words.iceFloes, words.mapSummit, words.mapFirTrees,
-      words.mapCrystals, words.mapFrostedDune, words.mapFrozenPier, words.mapPinnacles, words.mapBlueSteel, words.mapClearing,
-    ]),
+    names: labels(routes, route => route.passages.ice),
   },
 }
 

@@ -587,7 +587,7 @@ dialog[data-screen='room'] {
   gap: 0.35em;
   font-size: clamp(12px, 1.8vmin, 16px);
 }
-.pitTotals .rowPilot:first-child {
+.pitTotals .rowPilot[data-rank='1'] {
   border-color: #ffc94299;
   color: var(--sun);
 }

@@ -1,19 +1,22 @@
 import { cleanPlayer } from './game.js'
+import * as words from './dictionary.js'
+import { tr } from './i18n.js'
 import { fromSeed } from './math.js'
 import { portrait } from './persona.js'
 
-export function podium(rank, margin, replays = '', finale = false, badge = '') {
-  const winners = rank.slice(0, 3).map(cleanPlayer)
-  const winner = rank[0].finish || finale ? 'champion winner' : 'champion'
+export function podium({ rank, finale, decided, team, champions }, margin, replays, badge) {
+  const winners = (team ? champions : rank.slice(0, 3)).map(cleanPlayer)
+  const winner = decided ? 'champion winner' : 'champion'
+  const label = team ? tr(words.hudTeam, team) : winners[0].name
   const racers = winners
     .map(
       (driver, place) =>
-        `<div class="${place ? 'companion' : winner}" data-skin="${driver.skin}">${portrait(driver.skin)}</div>`
+        `<div class="${place && !team ? 'companion' : winner}" data-skin="${driver.skin}">${portrait(driver.skin)}</div>`
     )
     .join('')
   return `<div class="podium${finale ? ' coronation' : ''}">
-    <div aria-hidden="true" class="applause">${racers}</div>
-    <b><span><i>${winners[0].name}</i>${badge}</span><small>${margin}</small></b>
+    <div aria-hidden="true" class="applause${team ? ' partners' : ''}">${racers}</div>
+    <b><span><i>${label}</i>${team ? '' : badge}</span><small>${margin}</small></b>
     <div class="replays">${replays}</div>
   </div>`
 }

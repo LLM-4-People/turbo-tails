@@ -1,5 +1,6 @@
 import { circuits } from './track.js'
 import { frameTimeLabel, reportHistory, reportSchema } from './race-report.js'
+import { formatName } from './race-rules.js'
 import { tr } from './i18n.js'
 import * as words from './dictionary.js'
 
@@ -11,10 +12,11 @@ const choices = [
 
 function latest(report) {
   if (!report) return '<p class="report-empty">' + tr(words.reportsEmpty) + '</p>'
+  const format = report.format ? ' · ' + formatName(report) : ''
   const stat = (name, value) => `<div><dt>${tr(name)}</dt><dd>${value}</dd></div>`
   return `<section class="report-latest map${report.circuit}">
     <div class="report-landmark">
-      <h3><small>${tr(words.reportsLatest)}</small>${circuits[report.circuit]}</h3>
+      <h3><small>${tr(words.reportsLatest)}${format}</small>${circuits[report.circuit]}</h3>
       <b>${tr(words.percent, report.progress)}</b>
     </div>
     <progress value="${report.progress}" max="${reportSchema.progress}" aria-label="${tr(words.lessonProgress)}"></progress>

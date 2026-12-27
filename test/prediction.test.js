@@ -6,6 +6,10 @@ import { express, scenic, sky, water, glacier, junction, rescueTicks, reformTick
 import { glacierTerrain } from '../public/glacier.js'
 import { snapshot, restore } from '../public/protocol.js'
 import { predictRace } from '../public/prediction.js'
+import { contestTuning, spectatorPace } from '../public/contest.js'
+import { createRaceCues } from '../public/race-cues.js'
+import { forwardSpeed } from '../public/chassis.js'
+import { vaultCue, vaultTiming, vaultWindow } from '../public/vault.js'
 import { dizzyTicks, heldSteer, wobbleSteer } from '../public/fizz.js'
 import { createInterpolation } from '../public/interpolation.js'
 import { cameraRoll } from '../public/replay.js'
@@ -14,6 +18,95 @@ import { newReport } from '../public/race-report.js'
 import { itemRoad } from './item-fixture.js'
 
 const gas = { gas: 1 }
+
+test('camera correction cannot open or close the summit release window', () => {
+  const make = () => createGame(17, { circuit: 0, laps: 1, racers: 4 }, [{}])
+  for (const side of [-1, 1]) {
+    const server = make(), client = make()
+    const prediction = predictRace(client, 0, cameraRoll(client, [0]))
+    const present = createInterpolation()
+    const kart = server.players[0]
+    server.tick = 100
+    Object.assign(kart, { x: 0, v: 49, slide: .99 })
+    const hill = server.track.crests.find(c => c.end - c.d > 95)
+    const gate = hill.d - forwardSpeed(kart) * vaultTiming.start
+    kart.d = gate + 2 * side
+    prediction.sync(snapshot(server), true)
+    prediction.display()
+    server.tick++
+    kart.d = gate - 2 * side
+    prediction.sync(snapshot(server))
+    const view = present(prediction.display(), .25)
+    const pose = view.players[0]
+    assert.ok((pose.d - gate) * side > 0)
+    assert.equal(vaultWindow(vaultCue(view, pose)), side < 0)
+    assert.equal(vaultCue(view, pose), vaultCue(client, client.players[0]))
+  }
+})
+
+test('an unobserved brake at the cutoff cannot retire a live seat or play a false knockout', () => {
+  const make = () => createGame(219, { format: 'elimination', circuit: 0, racers: 4, laps: 2 }, [{}, {}, {}, {}])
+  const server = make(), client = make()
+  const cutoff = server.contest.next
+  server.tick = cutoff - 10
+  for (const [i, p] of server.players.entries())
+    Object.assign(p, { d: [130, 130.01, 200, 221][i], v: 35, x: i % 2 ? .65 : -.65 })
+  const race = predictRace(client, 0, cameraRoll(client, [0]))
+  const out = []
+  const sound = createRaceCues((key, _, seat) => { if (key === 'out') out.push(seat) })
+  race.sync(snapshot(server), true)
+  while (server.tick < cutoff + 2) {
+    step(server, [gas, { brake: true }, gas, gas])
+    race.advance(gas)
+    const view = race.display()
+    sound(view, [0, 1])
+    assert.equal(client.contest.out[0], 0)
+    assert.equal(view.players[0].finish, 0)
+  }
+  assert.equal(server.contest.out[1], cutoff)
+  assert.deepEqual(out, [])
+  race.sync(snapshot(server))
+  assert.deepEqual(race.display().contest.out, server.contest.out)
+  race.advance(gas)
+  sound(race.display(), [0, 1])
+  assert.deepEqual(out, [1])
+})
+
+test('score and cargo announcements wait for the authority even when controls replay locally', () => {
+  for (const format of ['potato', 'heist', 'leapfrog']) {
+    const make = () => createGame(312, { circuit: 0, format, racers: 4 }, [{}])
+    const client = make(), server = make()
+    const race = predictRace(client, 0, cameraRoll(client, [0]))
+    server.tick = 30
+    race.sync(snapshot(server))
+    const field = format === 'potato' ? 'earned' : 'score'
+    client.contest[field][0] = 7
+    client.contest.carrier = (server.contest.carrier + 1) % client.players.length
+    const view = race.display()
+    assert.equal(view.contest[field][0], 0)
+    assert.equal(view.contest.carrier, server.contest.carrier)
+    server.contest[field][0] = 2
+    server.tick++
+    race.sync(snapshot(server))
+    assert.equal(race.display().contest[field][0], 2)
+  }
+})
+
+test('a retired spectator follows the faster clock without stalling the control connection', () => {
+  const world = createGame(834, { format: 'elimination', circuit: 0, laps: 3 }, [{}])
+  const { spectatorDelay, spectatorRamp, spectatorMax } = contestTuning
+  const out = world.contest.next
+  world.players[0].finish = world.contest.out[0] = out
+  world.contest.next += out
+  world.tick = out + spectatorDelay + spectatorRamp
+  const race = predictRace(world, 0, cameraRoll(world, [0]))
+  assert.equal(spectatorPace(world), spectatorMax)
+  const before = world.tick
+  for (let i = 0; i < 4; i++) race.advance(gas)
+  assert.equal(race.display().tick - before, 4 * spectatorMax)
+  assert.equal(race.stalled(), false)
+})
+
 function straight(forks = false) {
   const w = createGame(385, { circuit: 2, power: 2, laps: 3 }, [{ car: 7 }, { car: 7 }])
   w.players.length = 2

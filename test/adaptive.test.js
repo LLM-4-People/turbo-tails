@@ -5,6 +5,7 @@ import { botInput, planLine } from '../public/pilot.js'
 import { hz, nearby, visibleObjects } from '../public/track.js'
 import { snapshot, restore } from '../public/protocol.js'
 import { mirrorPilot } from './race-fixture.js'
+import { vaultCue, vaultReady, vaultWindow } from '../public/vault.js'
 
 function straight(level = 1, count = 1) {
   const w = createGame(
@@ -35,6 +36,48 @@ function run(level, throttle, behind = false) {
   }
   return w
 }
+
+test('a visible crest takes the same held drift and timed release through an ordinary seat', () => {
+  const releases = []
+  for (const level of [0, 1, 2]) {
+    const w = straight(level)
+    const p = w.players[1]
+    const hill = w.track.crests.find(h => h.d > 80 && h.end - h.d > 95)
+    Object.assign(p, { d: hill.d - 25, x: 0, v: 43, slide: .16, line: 0 })
+    assert.equal(botInput(w, p, { range: 8, wind: 0 }).drift, false)
+    assert.equal(botInput(w, p, { range: 80, wind: 0 }).drift, true)
+    p.slide = 0
+    const { advance } = mirrorPilot(w, p)
+    let held = 0
+    for (let tick = 0; tick < hz && !p.jump; tick++) {
+      const phase = vaultCue(w, p), ready = vaultReady(p)
+      const input = advance()
+      if (input.drift) held++
+      if (p.jump) {
+        assert.ok(ready && vaultWindow(phase))
+        assert.ok(!input.drift && !input.use)
+        releases.push(phase)
+      }
+    }
+    assert.ok(held && p.jump, 'missed crest on difficulty ' + level)
+  }
+  assert.ok(releases[0] > releases[1] && releases[1] > releases[2])
+})
+
+test('a fast kart can load a visible crest without reading a hidden orbital core', () => {
+  const w = straight()
+  const p = w.players[1]
+  const hill = w.track.crests.find(h => h.d > 80 && h.end - h.d > 95)
+  Object.assign(p, { d: hill.d - 40, v: 90, x: 0, lateral: 0, steer: 0, line: 0, slide: .25 })
+  w.track.world = 'orbit'
+  w.track.sites = [{ kind: 'core', d: p.d + 700 }]
+  const air = { wind: 0, range: 80 }
+  const actual = botInput(w, p, air)
+  w.track.sites = []
+  assert.deepEqual(actual, botInput(w, p, air))
+  assert.ok(actual.drift)
+  assert.equal(botInput(w, p, { ...air, range: 30 }).drift, false)
+})
 
 test('each tier adjusts gradually to active drivers and keeps its own difficulty', () => {
   const speeds = [0.62, 1].map((gas) => [0, 1, 2].map((level) => run(level, [gas]).players.at(-1).v))

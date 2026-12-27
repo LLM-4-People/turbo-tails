@@ -1,4 +1,5 @@
 import { racePlace } from './game.js'
+import { crossing } from './contest-results.js'
 import { hz, clamp } from './track.js'
 import { express, scenic, sky, water, glacier } from './branches.js'
 import { inTransit } from './altitude.js'
@@ -12,6 +13,7 @@ export function raceMeter(record, world, slot = 0) {
   const driver = world.players[slot]
   const online = record.mode === 'online'
   record.circuit = world.track.circuit
+  record.format = record.mode === 'tutorial' ? null : world.format ?? reportSchema.format[0]
   record.car = driver.car
   record.driver = driver.skin
   record.power = world.power
@@ -76,9 +78,10 @@ export function raceMeter(record, world, slot = 0) {
 
   function position(w) {
     const p = w.players[slot]
+    const finish = crossing(w, p)
     record.place = w.tick > 0 ? racePlace(w, slot) : 0
-    record.progress = p.finish ? 100 : clamp(Math.floor(100 * p.d / w.end), 0, 99)
-    record.finishMs = Math.min(Math.round(p.finish * 1000 / hz), reportSchema.finishMs)
+    record.progress = finish ? 100 : clamp(Math.floor(100 * p.d / w.end), 0, 99)
+    record.finishMs = Math.min(Math.round(finish * 1000 / hz), reportSchema.finishMs)
   }
 
   // Server time is independent of the predicted clock. Even during a hold,

@@ -6,7 +6,10 @@ import { languages, readLanguage } from '../public/locale.js'
 import { prepareLanguage } from '../public/languages.js'
 import { reactionText, roomError } from '../public/rooms.js'
 import { createGame, step, idle } from '../public/game.js'
-import { items } from '../public/track.js'
+import { items, hz } from '../public/track.js'
+import { routes } from '../public/catalog.js'
+import { contestTuning } from '../public/contest.js'
+import { formatName, formatTip, minimumLaps, raceFields } from '../public/race-rules.js'
 
 function browser(language = 'es-MX') {
   const saved = new Map()
@@ -144,4 +147,44 @@ test('all three locales see their own item and room messages and simulate the sa
   }
   for (let i = 0; i < 3; i++) assert.equal(new Set(samples.map(x => x.messages[i])).size, 3)
   assert.equal(new Set(samples.map(x => x.state)).size, 1)
+})
+
+test('format descriptions and circuit guidance follow a live language switch and the race rules', t => {
+  globalThis.document = browser().document
+  t.after(() => { delete globalThis.document })
+  const formats = raceFields.find(field => field.key === 'format')
+  const circuits = routes.filter(route => route.world)
+  const params = {
+    echo: minimumLaps({ format: 'echo' }),
+    potato: contestTuning.potatoTicks / hz,
+    elimination: contestTuning.eliminationTicks / hz,
+  }
+  const samples = Object.keys(languages).map(code => {
+    useLanguage(document, code)
+    assert.equal(formats.title, tr(words.formatTitle))
+    assert.equal(new Set(formats.choices.map(format => formatName({ format }))).size, formats.choices.length)
+    const tips = formats.choices.map(format => {
+      const tip = formatTip({ format })
+      assert.ok(tip && tip.length <= 120, code + ' ' + format)
+      assert.doesNotMatch(tip, /[{}]/)
+      if (format in params) assert.ok(tip.includes(String(params[format])))
+      return tip
+    })
+    const action = tr(words.driftAction)
+    const touch = tr(words.inputTouchDrift)
+    const hint = tr(words.menuVaultTip, action)
+    const hold = tr(words.hudVaultHold, touch)
+    assert.ok(hint.includes(action) && hold.includes(touch))
+    tips.push(hint, hold)
+    for (const route of circuits) {
+      assert.equal(new Set(Object.values(route.passages)).size, 3)
+      assert.ok(route.signature.card[0])
+      tips.push(route.tip, route.signature.card[1])
+    }
+    assert.ok(tips.every(Boolean))
+    return tips
+  })
+  for (const [i, tip] of samples[0].entries()) {
+    assert.equal(new Set(samples.map(tips => tips[i])).size, samples.length, tip)
+  }
 })

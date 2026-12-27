@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createGame, step } from '../public/game.js'
-import { hz, hoverHeight, maxLaps, nearby, sight, terrainAt, topSpeed, powerScale } from '../public/track.js'
+import { circuits, hz, hoverHeight, maxLaps, nearby, sight, skyRoutesPerLap, terrainAt, topSpeed, powerScale } from '../public/track.js'
 import { reformTick, rescueTicks } from '../public/branches.js'
 import {
   gapAt, deckLift, rampLength, rampRise, rampHeight, requiredSpeed, spansFor, takeoffRoom, landingRoom,
@@ -65,15 +65,20 @@ test('the displayed approach speed clears every span with every kart and power c
   }
 })
 
-test('all jump approaches vary by lap and scale with engine power',()=>{
+test('every course rotates through all jump spans at each engine power', () => {
   for (const power of powerScale.keys()) {
-    const {track}=createGame(385,{power,laps:maxLaps},[{}])
-    const spans=track.gaps.map(g=>g.end-g.start).sort((a,b)=>a-b)
-    assert.deepEqual(spans,spansFor(powerScale[power],maxLaps))
-    for (const gap of track.gaps) {
-      const need=requiredSpeed(gap)
-      assert.ok(need < Math.min(...topSpeed)*powerScale[power])
-      assert.ok(need > 26*powerScale[power])
+    const scale = powerScale[power]
+    const cycle = spansFor(scale, maxLaps)
+    for (const circuit of circuits.keys()) {
+      const { track } = createGame(385, { circuit, power, laps: maxLaps }, [{}])
+      const jumps = skyRoutesPerLap(track.length)
+      const spans = track.gaps.map(g => g.end - g.start).sort((a, b) => a - b)
+      assert.deepEqual(spans, cycle.flatMap(span => Array(jumps).fill(span)), circuits[circuit])
+      for (const gap of track.gaps) {
+        const need = requiredSpeed(gap)
+        assert.ok(need < Math.min(...topSpeed) * scale)
+        assert.ok(need > 26 * scale)
+      }
     }
   }
 })

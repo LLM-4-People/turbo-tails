@@ -1,4 +1,5 @@
 import { reportBytes, reportHistory, reportPath, validBuild, validReport } from './race-report.js'
+import { downloadFile } from './download.js'
 
 const modeKey = 'turbo-tails-report-mode'
 const historyKey = 'turbo-tails-races'
@@ -217,17 +218,10 @@ export function reportJournal(window, localPlay, signal, restrict) {
 
   function download() {
     if (!history().length) return false
-    let url
     try {
       const file = new window.Blob(records.map(row => JSON.stringify(row) + '\n'), { type: 'application/x-ndjson' })
-      const link = window.document.createElement('a')
-      link.download = 'Turbo-Tails-races.ndjson'
-      link.href = url = window.URL.createObjectURL(file)
-      link.click()
-      return true
-    } catch { return false } finally {
-      if (url) window.setTimeout(() => window.URL.revokeObjectURL(url), 0)
-    }
+      return downloadFile(window, '-races.ndjson', file)
+    } catch { return false }
   }
 
   const journal = {

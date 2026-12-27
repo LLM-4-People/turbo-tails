@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { createGame, step } from '../public/game.js'
-import { minRacers, maxRacers, maxLaps } from '../public/track.js'
+import { fromSeed, minRacers, maxRacers, maxLaps } from '../public/track.js'
 import { snapshot, restore } from '../public/protocol.js'
 import { createPacketReader, createStateEncoder, decodeState, readPacket } from '../public/wire.js'
 import { kartSource } from '../scripts/kart.js'
@@ -150,6 +150,38 @@ test('packed poses and optional columns retain signed zero, escape values and re
   }
 })
 
+test('linked seats can change any optional column, reset to the grid, or freeze and resume a clock', () => {
+  const random = fromSeed(77043)
+  const encode = createStateEncoder()
+  const grid = snapshot(createGame(1707, { circuit: 0, racers: maxRacers }, [{}, {}]))
+  const samples = [-0, 0, 1, 1.001, -3.14, 17, 127, 255, 256, Math.PI, 123456789, Number.MAX_SAFE_INTEGER]
+  let before = { ...grid, tick: 2 }
+  let received = decodeState(encode(before))
+  for (let i = 1; i <= 160; i++) {
+    const elapsed = 1 + Math.floor(random() * 93)
+    const cars = before.cars.map((row, seat) => {
+      if ((i + seat) % 13 === 0) return grid.cars[seat].slice()
+      return row.map((v, index) => {
+        const chance = random()
+        if (chance < .4) return v
+        if (chance < .6) return grid.cars[seat][index]
+        if (typeof v === 'boolean') return !v
+        if (typeof v === 'string') return chance < .8 ? 'landing' : '⊕'
+        if (chance < .75) return Math.max(0, v - elapsed)
+        return samples[Math.floor(random() * samples.length)]
+      })
+    })
+    const state = { ...grid, tick: before.tick + elapsed, cars }
+    const raw = encode(state, before.tick, before)
+    const next = decodeState(raw, received)
+    assert.deepEqual(next, state)
+    assert.deepEqual(received, before)
+    assert.deepEqual(encode(next, before.tick, received), raw)
+    before = state
+    received = next
+  }
+})
+
 test('a crowded race can grow the encoder without corrupting existing packets', () => {
   const encodeState = createStateEncoder()
   const w = createGame(21, { racers: maxRacers }, [{}])
@@ -226,6 +258,20 @@ test('the first crossing is always complete and linked finishers keep losing gla
   // Missing the crossing must still clear the throw and wobble together.
   assert.deepEqual(decodeState(encode(snapshot(world), base.tick), base), snapshot(world))
   assert.deepEqual(decodeState(encode(snapshot(world))), snapshot(world))
+  // A late effect can change a previously parked seat. Resend its row,
+  // then resume the shorter coasting representation when it settles.
+  const resting = snapshot(world)
+  world.tick += 4
+  Object.assign(driver, { fx: 'pass', stamp: world.tick, v: 37 })
+  const changed = snapshot(world)
+  const active = encode(changed, resting.tick, resting)
+  assert.deepEqual(decodeState(active, resting), changed)
+  world.tick += 4
+  driver.dazzle -= 4
+  const held = snapshot(world)
+  const still = encode(held, changed.tick, changed)
+  assert.deepEqual(decodeState(still, changed), held)
+  assert.ok(still.length < active.length)
 })
 
 test('a full-length large-grid race resumes in less than a fifth of the JSON payload', () => {
@@ -236,7 +282,7 @@ test('a full-length large-grid race resumes in less than a fifth of the JSON pay
   const w = make()
   const joins = []
   const receive = createPacketReader()
-  let since, streamed = 0
+  let since, previous, streamed = 0, linked = 0
   const inputs = [{ gas: 1 }, { gas: 0.87 }]
   let wire = 0, text = 0, prizes = 0, traps = 0, finishes = 0, samples = 0
   while (!w.done) {
@@ -249,6 +295,10 @@ test('a full-length large-grid race resumes in less than a fifth of the JSON pay
     assert.deepEqual(decodeState(bytes), state)
     const update = encodeState(state, since)
     assert.deepEqual(receive(update), state)
+    const diff = encodeState(state, since, previous)
+    previous = decodeState(diff, previous)
+    assert.deepEqual(previous, state)
+    linked += diff.length
     if (!since || since <= 0) assert.deepEqual(bytes, update)
     since = state.tick
     streamed += update.length
@@ -278,6 +328,7 @@ test('a full-length large-grid race resumes in less than a fifth of the JSON pay
   }
   // Include the prize, traps and input acknowledgements in the grid budget.
   assert.ok(streamed <= samples * maxRacers * 38, streamed / samples + ' bytes per update on a live socket')
+  assert.ok(linked < streamed, 'seat prediction should still help after skipping seven updates')
   assert.ok(wire <= samples * maxRacers * 48, wire / samples + ' bytes per update')
   assert.ok(wire * 5 < text, wire + ' bytes compared to ' + text + ' bytes as JSON')
 })

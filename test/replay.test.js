@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createGame } from '../public/game.js'
 import { dizzyTicks, tossTicks } from '../public/fizz.js'
-import { cameraRoll, replayAt, showLength, motionLength } from '../public/replay.js'
+import { cameraRoll, lastPass, replayAt, showLength, motionLength } from '../public/replay.js'
 import { circuits, hz, roadHalfWidth } from '../public/track.js'
 import { channel, junction, leave, express, scenic, sky, water } from '../public/branches.js'
 
@@ -202,4 +202,54 @@ test('a nearby kart short of the line never gets a guessed finish time', () => {
   const [clip] = recorder.cut()
   assert.equal(clip.duel, undefined)
   assert.equal(clip.place, 1)
+})
+
+test('the director seeks the last visible pass under the eased clock, excluding rescues and retirements', () => {
+  const w = createGame(21, { circuit: 1, format: 'elimination' }, [{}])
+  const film = cameraRoll(w, [0])
+  for (w.tick = 0; w.tick <= 124; w.tick += 4) {
+    const [p, q, r, s] = w.players
+    p.d = w.end + w.tick - 124
+    q.d = p.d + (30 - w.tick) / 2
+    r.d = p.d + (89 - w.tick) / 2
+    s.d = p.d + (110 - w.tick) / 2
+    if (w.tick >= 108) w.contest.out[s.id] = s.finish = 108
+    if (w.tick === 124) p.finish = 124
+    film.capture()
+  }
+  const [clip] = film.cut()
+  const pose = () => replayAt(w, clip, lastPass(clip)).world
+  assert.ok(Math.abs(pose().tick - 89) < 0.004)
+  for (const frame of clip.frames) frame.players[2].rescue = 1
+  assert.ok(Math.abs(pose().tick - 30) < 0.004)
+  for (const frame of clip.frames) frame.players[1].route = water
+  assert.equal(lastPass(clip), undefined)
+})
+
+test('a pass inside the last network packet and both duel cameras preserve the actual crossing', () => {
+  const w = createGame(12, { circuit: 7 }, [{}, {}])
+  const film = cameraRoll(w, [0])
+  for (w.tick = 80; w.tick <= 124; w.tick += 4) {
+    for (const p of w.players.slice(0, 2)) {
+      const finish = 122 + p.id
+      p.d = w.end - Math.max(0, finish - w.tick) * (p.id ? 0.5 : 1)
+      if (w.tick >= finish) p.finish = finish
+    }
+    film.capture()
+  }
+  const [clip] = film.cut()
+  const initial = structuredClone(clip)
+  const moment = lastPass(clip)
+  assert.ok(Math.abs(replayAt(w, clip, moment).world.tick - 121) < 0.002)
+  for (const aspect of [390 / 844, 16 / 9]) {
+    const original = replayAt(w, clip, motionLength, aspect)
+    for (const angle of [1, 2]) {
+      const reel = replayAt(w, clip, motionLength, aspect, angle)
+      assert.deepEqual(reel.world.players, original.world.players)
+      assert.notEqual(reel.shot.side, original.shot.side)
+      assert.ok(reel.shot.eye > original.shot.eye && reel.shot.zoom < original.shot.zoom)
+      assert.ok(Object.values(reel.shot).every(Number.isFinite))
+    }
+  }
+  assert.deepEqual(clip, initial)
 })

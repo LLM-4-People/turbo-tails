@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { orbitCanvasBrowser } from './orbit-canvas-browser.js'
 import { reportsBrowser } from './reports-browser.js'
+import { replayBrowser } from './replay-browser.js'
 import { tiltBrowser } from './tilt-browser.js'
 import { padBrowser } from './pad-browser.js'
 import { bindingBrowser } from './bindings-browser.js'
@@ -11,6 +12,7 @@ import { sessionBrowser } from './session-browser.js'
 import { loadingBrowser } from './loading-browser.js'
 import { selectionBrowser } from './selection-browser.js'
 import { raceRulesBrowser } from './race-rules-browser.js'
+import { expansionBrowser } from './expansion-browser.js'
 import { nativeDefinition } from '../public/visual-options.js'
 import { uhdBrowser, uhdOptions } from './uhd-browser.js'
 import { uhdView } from '../scripts/frame-meter.js'
@@ -941,6 +943,7 @@ async function setupChecks() {
   await loadingBrowser({page,go,wait})
   await selectionBrowser({page,go,wait})
   await raceRulesBrowser({page,go,wait})
+  await expansionBrowser({ page: racePage, go, wait })
 }
 async function settingsChecks() {
   const api = { page, go, wait }
@@ -951,6 +954,7 @@ async function settingsChecks() {
 try {
   if (uhd) await uhdBrowser({ page, go, wait, errors }, uhd)
   else if (process.argv.includes('--reports')) await reportsBrowser({ page, go, wait })
+  else if (process.argv.includes('--director')) await replayBrowser({ page, go, wait }, process.argv.includes('--webgl'))
   else if (process.argv.includes('--tilt')) await tiltBrowser({ page, go, wait })
   else if (process.argv.includes('--setup')) await setupChecks()
   else if (process.argv.includes('--pad')) await padBrowser({ page, go, wait })
@@ -964,6 +968,7 @@ try {
       await padBrowser({ page, go, wait })
       await settingsChecks()
       await tiltBrowser({ page, go, wait })
+      await replayBrowser({ page, go, wait })
       await setupChecks()
       await split()
       await solo()

@@ -307,6 +307,7 @@ test('the driver and shell share coverage in every pass at the sight limit and d
   const light = ink(-4, trim[p.car])
   let glow, peak = 0
   gl.bufferSubData = (_, offset, data, start, count) => {
+    if (data instanceof Uint16Array) return
     const vertices = new Float32Array(data.buffer)
     for (let i = start; i < start + count; i += 4 * stride) {
       if (data[i + 3] === light) glow = vertices[i + 6]

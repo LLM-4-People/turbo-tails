@@ -129,6 +129,9 @@ export function createInterpolation() {
     history.tick = clock.tick
     history.phase = phase
     Object.assign(view, scene)
+    // Offline and network cues share the same whole-tick input window.
+    view.physicsPlayers = scene.physicsPlayers ?? players
+    view.physicsTick = scene.physicsTick ?? tick
     view.tick = displayTick
     view.players = cars
     for (let i = 0; i < players.length; i++) {

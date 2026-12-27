@@ -1,4 +1,5 @@
 import { step } from './game.js'
+import { copyContest, spectatorPace, tracksWholeField } from './contest.js'
 import { heldSteer } from './fizz.js'
 import { restore } from './protocol.js'
 import { clamp, cruiseSpeed } from './track.js'
@@ -23,6 +24,10 @@ const aligned = (a, b) => a === b || (!a && continuous(b)) || (!b && continuous(
 export function predictRace(world, slot, film, onStall, onConfirm) {
   const history = []
   const inputs = []
+  // A predicted retirement would mute live controls before the server
+  // decides whose kart was last. Only the authority can remove a driver.
+  if (world.format === 'elimination') world.predicting = true
+  let official = world.format === 'potato' || tracksWholeField(world) ? copyContest(world) : null
   let confirmed = world.tick
   let completed = false
   let silent = 0
@@ -58,13 +63,17 @@ export function predictRace(world, slot, film, onStall, onConfirm) {
     flush()
     if (completed || stalled()) return
     if (++silent === limit) onStall?.()
-    if (world.tick - confirmed >= limit) return
+    const pace = spectatorPace(world)
+    if (world.tick - confirmed >= limit * pace) return
     const controls = { ...input, use: !!trigger }
-    if (history.length === limit) history.shift()
-    history.push({ sequence, controls, trigger })
+    if (pace > 1) history.length = 0
+    else {
+      if (history.length === limit) history.shift()
+      history.push({ sequence, controls, trigger })
+    }
     trigger = 0
     const before = world.tick
-    simulate(controls)
+    for (let i = 0; i < pace && !world.done; i++) simulate(controls)
     view.motionClock.tick += world.tick - before
     for (const p of world.players) {
       const error = offsets[p.id]
@@ -175,6 +184,9 @@ export function predictRace(world, slot, film, onStall, onConfirm) {
 
   function restoreState(packet, reset) {
     restore(world, packet)
+    // Replaying local inputs can predict a steal or checkpoint before
+    // remote opponents arrive. Announce only confirmed changes.
+    if (official) official = copyContest(world)
     for (const p of world.players) {
       const error = offsets[p.id]
       error.finish = p.finish
@@ -203,6 +215,11 @@ export function predictRace(world, slot, film, onStall, onConfirm) {
     if (completed) return world
     const sameTick = view.tick === world.tick
     Object.assign(view, world)
+    if (official) view.contest = official
+    // A smoothed camera can be several metres from an input window.
+    // Expose the unsmoothed controls and clock to the timing cues.
+    view.physicsPlayers = world.players
+    view.physicsTick = world.tick
     view.done = false
     view.players = cars
     for (const p of world.players) {

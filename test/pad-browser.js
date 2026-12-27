@@ -1,3 +1,5 @@
+import { driftAction, menuVaultTip } from '../public/dictionary.js'
+import { tr } from '../public/i18n.js'
 import { profileKey } from '../public/profile-storage.js'
 import assert from 'node:assert/strict'
 import { cameraNames } from '../public/camera.js'
@@ -6,6 +8,8 @@ import { device, input } from './sony-fixture.js'
 import { advanceToRaceSetup, checkSplitStep } from './page-session.js'
 import { padTaps } from './pad-taps.js'
 import { navigationBrowser } from './navigation-browser.js'
+
+const vaultTip = page => page.locator('#modal .reserve').filter({ hasText: tr(menuVaultTip, tr(driftAction)) })
 
 export async function padBrowser({ page, go, wait }) {
   const p = await page(false, true)
@@ -195,6 +199,7 @@ export async function padBrowser({ page, go, wait }) {
 
   // Enter via pairing, then return directly to the menu using only a pad.
   await go(p, 'help')
+  assert.equal(await vaultTip(p).count(), 1)
   await go(p, 'pair')
   assert.equal(await p.locator('[data-go="test"]:visible').count(), 1)
   await ps(ok)
@@ -411,6 +416,13 @@ async function cameraViews(page, go, wait) {
       })
     })
     assert.ok(accessible, 'Start remains available throughout the guide at ' + width)
+    const readable = await vaultTip(p).evaluate(tip => {
+      tip.scrollIntoView({ block: 'center', behavior: 'instant' })
+      const { x, y, width, height } = tip.getBoundingClientRect()
+      return tip.scrollWidth <= tip.clientWidth + 1 &&
+        [y + 2, y + height - 2].every(at => tip.contains(document.elementFromPoint(x + width / 2, at)))
+    })
+    assert.ok(readable, 'Crest Vault controls stay clear of pinned buttons at ' + width)
   }
   await go(p, 'race')
   await wait(p, 'race')

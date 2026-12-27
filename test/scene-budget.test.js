@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { parseModule, walk } from '../scripts/javascript.js'
 import { projectFiles } from '../scripts/project-files.js'
 import { renderTarget } from './render-target.js'
+import { panelMap } from './panel-map.js'
 import { cameraFor, rigs } from '../public/camera.js'
 import { express, junction, rescueTicks } from '../public/branches.js'
 import { createGame } from '../public/game.js'
@@ -211,7 +212,10 @@ test('crowded views on each course submit every surface and racer through the ac
   const cleared = [], ranges = []
   let testing = false, writes = true, covered, nearViews = 0
   const quads = Array(4), triangles = Array(3), parts = Array(3)
+  const panels = panelMap()
   Object.assign(gl, {
+    vertexAttribPointer: panels.vertexAttribPointer,
+    bindVertexArray: panels.bindVertexArray,
     BLEND: 0x0be2, DEPTH_TEST: 0x0b71,
     useProgram(value) { slot = value },
     enable(key) {
@@ -242,9 +246,16 @@ test('crowded views on each course submit every surface and racer through the ac
     },
     depthMask(write) { writes = write; pass = write || testing ? 0 : 3 },
     bufferSubData(_, offset, data, start, count) {
-      assert.equal(faces, 0, 'upload the scene once per seat')
-      assert.equal(offset + start, 0)
       assert.ok(count > 0 && count <= data.length)
+      if (data instanceof Uint16Array) {
+        assert.ok(faces > 0)
+        assert.equal(offset, start * 2)
+        panels.load(data, start, count)
+        return
+      }
+      assert.equal(offset + start, 0)
+      assert.equal(faces, 0, 'upload the scene once per seat')
+      panels.reset()
       faces = count / (4 * stride)
       vertices = data
       assert.ok(Number.isInteger(faces))
@@ -256,6 +267,7 @@ test('crowded views on each course submit every surface and racer through the ac
       }
     },
     drawElements(_, count, kind, offset) {
+      panels.draw(count, offset)
       if (actor) {
         assert.equal(depth, true)
         assert.equal(blended, false)
@@ -311,6 +323,7 @@ test('crowded views on each course submit every surface and racer through the ac
         cleared.length = ranges.length = 0
         covered = false
         gpu.view(seat, split, horizontal, w, p, width, camera)
+        faces += panels.saved
         assert.equal(testing, false)
         assert.equal(writes, true)
         if (split) assert.equal(covered, false, 'retain the simple pass on small seats')
@@ -329,10 +342,10 @@ test('crowded views on each course submit every surface and racer through the ac
         // tail and draws crossing the unsigned-short index page boundary.
         let first = 0
         for (const { pass, slot, count, offset } of ranges) {
-          assert.equal(offset, first % (0xffff >> 2) * 6 * Uint16Array.BYTES_PER_ELEMENT)
+          assert.equal(offset, panels.offset(first))
           if (pass === 3) assert.equal(slot, translucentFamily)
           for (let i = first; i < first + count / 6; i++) {
-            const material = vertices[i * 4 * stride + 3] >> 24
+            const material = vertices[panels.vertex(i) * stride + 3] >> 24
             const allowed = family(material)
             if (!(allowed & slot)) assert.fail('incompatible surface program for ' + material)
             if (pass === 0) {

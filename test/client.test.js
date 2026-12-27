@@ -156,7 +156,10 @@ test('the mesh worker can build karts without loading race rules or track genera
     entryPoints: ['sculptor.js'], format: 'esm', bundle: true, metafile: true, write: false,
   })
   assert.ok(metafile.inputs['garage.js'])
-  for (const name of ['game.js', 'track.js']) assert.ok(!metafile.inputs[name], name)
+  // Shared vehicle animation can use bottle sway. Choosing items for
+  // teams and constructing their circuits belong on the race side.
+  for (const name of ['game.js', 'track.js', 'tactics.js', 'worlds.js', 'race-rules.js'])
+    assert.ok(!metafile.inputs[name], name)
 })
 
 test('custom property spacing preserves content, empty values and CSS operators', () => {

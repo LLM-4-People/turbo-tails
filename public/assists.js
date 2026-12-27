@@ -1,6 +1,7 @@
 import { bendPull, clamp, curve, hz, turnRate } from './track.js'
 import { pathCurve } from './branches.js'
 import { inTransit } from './altitude.js'
+import { vaultCue } from './vault.js'
 
 const bonusDelay = 2 * hz
 
@@ -10,12 +11,22 @@ function bend(track, p) {
 
 // Give the driver room to hold a line and choose either road at a split.
 // Anticipate the sideways motion still to come after releasing the stick.
-function correction(track, p, corners) {
+function correction(world, p, corners, drift) {
   const coast = p.jump || p.terrain === 2 || p.frost ? 0.38 : 0.24
   const line = p.x + p.lateral * coast
   const edge = Math.max(0, Math.abs(line) - (corners ? 0.28 : 0.54))
-  const turn = corners ? bendPull(bend(track, p), p.v) / turnRate(p.car, p.slide) : 0
-  return clamp(turn - Math.sign(line) * edge * 2.8, -1, 1)
+  const turn = corners ? bendPull(bend(world.track, p), p.v) / turnRate(p.car, p.slide) : 0
+  const steer = clamp(turn - Math.sign(line) * edge * 2.8, -1, 1)
+  // Don't spend a neutral spring hold on a computer-generated slide.
+  // Full correction still protects the driver at an approaching rail.
+  if (Math.abs(line) < .85 && (drift || Math.abs(steer) > .4) &&
+      Number.isFinite(vaultCue(world, p, true))) {
+    // Keep below the lock threshold even if the same input sample spans
+    // several ticks of an increasingly tight turn.
+    const limit = drift ? .05 : .4
+    return clamp(steer, -limit, limit)
+  }
+  return steer
 }
 
 export function applyThrottle(input) {
@@ -45,7 +56,7 @@ export function createAssist() {
           p.v > 28 && !p.jump && !inTransit(p.route) && input.steer * bend(world.track, p) > 0.12)
         input.drift = true
     } else if (options.steeringAssist && p.v > 0) {
-      input.steer = correction(world.track, p, options.steeringAssist === 2)
+      input.steer = correction(world, p, options.steeringAssist === 2, input.drift)
     }
     // A reserve has its own pickup clock. Also leave time after a press
     // so an older online snapshot cannot spend the next item immediately.

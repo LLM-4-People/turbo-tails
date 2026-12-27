@@ -1,14 +1,14 @@
 import { driverCount } from './sculpt.js'
 import { buildModel, meshKey, meshOrder } from './driver-model.js'
+import { garageModel, buildShell } from './garage.js'
 
 function send(key, mesh) {
   self.postMessage({ ...key, mesh }, [mesh.vertices.buffer])
 }
 
-async function kart(job) {
+function kart(job) {
   const { car, detail } = job
   try {
-    const { garageModel, buildShell } = await import('./garage.js')
     send(job, detail === undefined ? garageModel(car) : buildShell(car, detail))
   } catch {
     self.postMessage(job)

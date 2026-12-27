@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { getEventListeners } from 'node:events'
 import { test } from 'node:test'
 import { raceDiagnostics } from '../public/diagnostics.js'
+import { startContest } from '../public/contest.js'
 import { predictRace } from '../public/prediction.js'
 import { snapshot } from '../public/protocol.js'
 import { validReport } from '../public/race-report.js'
@@ -81,6 +82,27 @@ test('only active time and the first local seat enter one report for a shared ra
   assert.equal(report.loadMs, 44)
   assert.equal(report.frames, 2)
   assert.equal(report.worstMs, 20)
+})
+
+test('a retired driver and a sole survivor end normally while a straggler can still time out', t => {
+  const { diagnostics, last, world } = fixture(t)
+  world.format = 'elimination'
+  for (const state of ['retired', 'survivor', 'straggler']) {
+    startContest(world)
+    diagnostics.begin(false, null)
+    world.tick = 500
+    world.done = true
+    for (const p of world.players) {
+      const retired = state === 'retired' ? !p.id : p.id > 0
+      p.finish = world.contest.out[p.id] = retired ? world.tick - p.id : 0
+    }
+    if (state === 'straggler') world.contest.out[1] = 0
+    diagnostics.end('finish')
+    const report = last()
+    assert.equal(report.outcome, state === 'straggler' ? 'timeout' : 'finish')
+    assert.equal(report.finishMs, 0)
+    assert.ok(report.progress < 100)
+  }
 })
 
 test('interrupted online attempts count each hold once, including the final disconnect', t => {
@@ -342,5 +364,6 @@ test('changing consent or clearing does not revive a previous attempt or upload 
   end('finish')
   assert.equal(last().outcome, 'finish')
   assert.equal(last().mode, 'tutorial')
+  assert.equal(last().format, null)
   assert.deepEqual(posts, [last()])
 })

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { formatName } from '../public/race-rules.js'
 import { frameGroups, reportHistory, reportPath, reportSchema, validBuild, validReport } from '../public/race-report.js'
 
 export async function reportsBrowser({ page, go, wait }) {
@@ -102,6 +103,7 @@ export async function reportsBrowser({ page, go, wait }) {
     for (const { build, turboTails: report } of rows) {
       assert.ok(validBuild(build) && validReport(report))
       assert.equal(report.mode, 'solo')
+      assert.equal(report.format, 'classic')
       assert.equal(report.renderer, 'canvas')
       assert.equal(report.locale, 'fr')
       assert.ok(report.frames > 0 && report.frameMs95 > 0)
@@ -122,6 +124,7 @@ export async function reportsBrowser({ page, go, wait }) {
     assert.equal(shared.outcome, 'left')
     assert.equal(shared.pauses, 1)
     assert.equal(shared.hidden + shared.assetErrors, 0)
+    assert.ok((await p.locator('.report-latest small').textContent()).includes(formatName(shared)))
     assert.equal(await p.locator('.report-latest dd').last().innerText(), shared.frameMs95 + ' ms')
     assert.equal(posts.length, 1)
     assert.equal(posts[0].method(), 'POST')

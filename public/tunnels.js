@@ -4,6 +4,11 @@ import { shaderPalette } from './stream.js'
 import { sight } from './track.js'
 import { spire as pillar } from './expansion.js'
 import { clamp, mod, sides } from './math.js'
+import { unitRing } from './mesh.js'
+import { daylight } from './vista.js'
+import { worldModel } from './world-model.js'
+import { blade, blossom } from './world-house.js'
+import { courseOfName } from './world-material.js'
 
 const pi = Math.PI
 // Light, secondary light, bevel, deep reveal, exterior and its surface.
@@ -79,11 +84,133 @@ const cap = [
   [0, 1],
 ]
 
+// The centrepieces are bolted into the upper collar. Their origin is the
+// road's centreline at the mouth, so a bend cannot shear a moving part.
+function crown(m, theme, palette, variant) {
+  const { trim, sun, grade, road, verge, haze } = palette
+  const n = m.detail ? 16 : 10
+  const phase = m.t * .019 + variant
+  const disk = (x, y, z, r, depth, color) => m.rod(x,y,z,x,y,z-depth,r,color,n)
+  const brace = (x,y,u,v,z,width,color) => m.rod(x,y,z,u,v,z,width,color,5)
+  if (theme === 'garden') {
+    // The petals share a root with the stem, even while the head nods.
+    for (const s of sides) {
+      const sway = Math.sin(phase + s)
+      const x = 14.1*s + .94*sway, y = 22.4 + 1.35*s
+      const green = (verge >>> 1) & 0x7f7f7f
+      m.rod(s*17,-1,1,x,y,0,.96,green,6,.64)
+      for (const h of [8,13]) {
+        const u = 17*s + (x-17*s)*(h+1)/(y+1)
+        blade(m,u,h,.38,s*9,2+sway,4,1.6,3.4,verge,green)
+      }
+      blossom(m,x,y,.25+.12*sway,s>0 ? trim : sun,false)
+    }
+  } else if (theme === 'tiny') {
+    // Two slices spring out of the breakfast toaster at different times.
+    for (const s of sides) {
+      const y = 22.3 + 1.6 * Math.max(0, Math.sin(phase*1.46 + s)) ** 4
+      for (const inset of [0,1]) {
+        const x = 3.7*s, z = -.62*inset, tint = inset ? sun : road
+        m.box(x,(y+18)/2,z,6-.64*inset,y-18,.94,tint)
+        m.ball(x,y,z,3.38-.32*inset,1.76-.27*inset,.63,tint,8)
+      }
+    }
+    m.box(0,18.4,0,17.5,3.43,4.13,trim)
+    m.box(0,20.17,0,17.6,.36,4.18,grade)
+    m.box(9.26,18.8,0,1.53,.74,1.29,road)
+  } else if (theme === 'atlas') {
+    // Open book with staggered leaves and a projecting ribbon.
+    for (const s of sides) {
+      for (let j = 0; j <= 3; j++) {
+        const a = s * (.14 + .155*j)
+        m.box(5.1*s*Math.cos(a),17.03+5.1*s*Math.sin(a),0,10.4,j ? .34 : .89,
+          4.8-.18*j,j ? j===1 ? sun : grade : verge,0,0,a)
+      }
+    }
+    m.box(-2.41,17.36,-2.41,1.34,2.46,.38,trim)
+  } else if (theme === 'paint') {
+    // Wet ridges hang from a horizontal paint roller on its bent handle.
+    m.rod(-8,19,0,8,19,0,2.45,trim,n)
+    m.rod(7.95,19,0,10,19,0,.47,grade,6)
+    brace(9.84,19,9.84,14.5,0,.39,grade)
+    brace(9.84,14.5,13.5,12.5,0,.68,verge)
+    for (let i = -3; i <= 3; i++) {
+      const drop = 1.46 + .54*Math.sin(i*1.91 + phase)
+      m.rod(i*2.19,18.68,-2.21,i*2.19,18.68-drop,-2.49,.45,i%2 ? trim : verge,5,.29)
+    }
+  } else if (theme === 'orbit') {
+    m.ball(0,21,0,4.47,4.47,4.47,verge,n)
+    // The tilted ring passes in front of the near hemisphere, behind the far one.
+    const ellipse = unitRing(n)
+    for (let i = 1; i <= n; i++) {
+      const [a,b] = ellipse[i-1], [c,d] = ellipse[i]
+      m.rod(7*a,21+2.4*a+1.1*b,5.7*b,7*c,21+2.4*c+1.1*d,5.7*d,.32,sun,4)
+    }
+    const a = Math.cos(phase), b = Math.sin(phase)
+    m.ball(7*a,21+2.4*a+1.1*b,5.7*b,.86,.86,.86,trim,6)
+  } else if (theme === 'time') {
+    for (const s of sides) {
+      m.box(0,21.5+4.52*s,0,10.4,.78,4.18,road)
+      m.rod(0,21.5,0,0,21.5+4.25*s,0,.34,trim,n,3.64)
+      m.rod(s*4.2,17,0,s*4.2,26,0,.37,sun,6)
+    }
+    for (let i = 0; i < 4; i++)
+      m.ball(0,22.65-2.37*mod(i/4+phase*.3,1),-1.07,.17,.28,.17,sun,4)
+  } else if (theme === 'magnetic') {
+    // A pair of steel poles connected by the red and blue yoke.
+    const radius = 4, count = 8
+    for (let i = 0; i < count; i++) {
+      const a = pi*i/count, b = pi*(i+1)/count
+      brace(radius*Math.cos(a),22+radius*Math.sin(a),radius*Math.cos(b),
+        22+radius*Math.sin(b),0,1.46,i < count/2 ? trim : 0xf45166)
+    }
+    for (const s of sides) {
+      m.box(s*radius,20.63,0,2.75,3.21,2.7,s>0 ? trim : 0xf45166)
+      m.box(s*radius,17.92,0,2.78,2.44,2.76,grade)
+    }
+  } else if (theme === 'park') {
+    // Alternating canvas peaks on the midway ticket booth.
+    for (let j = -2; j <= 2; j++) {
+      const h = 25.52 - Math.abs(j)*2.34, x = 4.8*j
+      m.rod(x,16.53,0,x,h,0,3.93,j%2 ? grade : trim,8,.18)
+      m.rod(x,h-.3,0,x,h+1.65,0,.13,road,4)
+      m.box(x+.9,h+1.21,.13,1.86,.91,.2,haze,0,0,.18*Math.sin(phase+j))
+    }
+  } else if (theme === 'nested') {
+    m.box(0,20,0,13.41,6.44,3,road)
+    m.box(0,20,-1.59,7.38,4.98,.38,verge)
+    for (let j = -2; j <= 2; j++) {
+      m.box(2.23*j,23.96,0,1.15,1.66,1.21,sun)
+      m.box(1.26*j,20,-1.83,.71,2.9+1.2*Math.sin(phase+j),.27,trim)
+    }
+    for (const s of sides) for (let j = -1; j <= 1; j++)
+      m.box(7.6*s,20+1.94*j,0,2.02,.86,1.54,sun)
+  } else {
+    const gear = theme === 'clock'
+    const y = 21.63
+    disk(0,y,.87,5.1,2.04,gear ? trim : road)
+    disk(0,y,-1.12,gear ? 3.7 : 2.15,.41,gear ? road : trim)
+    disk(0,y,-1.48,.69,.5,sun)
+    if (gear) {
+      for (let j = 0; j < 12; j++) {
+        const a = j*pi/6 + phase*.36
+        m.box(5.24*Math.cos(a),y+5.24*Math.sin(a),0,1.95,1.45,1.69,trim,0,0,a)
+        if (!(j%3)) brace(0,y,3.88*Math.cos(a),y+3.88*Math.sin(a),-1.56,.39,sun)
+      }
+    } else {
+      brace(8.6,17,7.6,23.4,-2.24,.37,grade)
+      brace(7.6,23.4,3,20,-2.24,.36,grade)
+      m.box(3,20,-1.99,1.51,.88,1.74,sun,0,0,.66)
+    }
+  }
+}
+
 export function tunnels(draw, world, w, p, start, t) {
   const { track } = w
   for (const tunnel of track.tunnels ?? []) {
     if (tunnel.start > (world.end ?? p.d + sight) + 5 || tunnel.end < start - 4) continue
-    build(draw, world, track.id, p.d, start, t, tunnel)
+    const model = track.world && worldModel(draw, world, w, p, t)
+    build(draw, world, track.id, p.d, start, t, tunnel, model)
   }
 }
 
@@ -94,7 +221,8 @@ function build(
   camera,
   start,
   t,
-  tunnel
+  tunnel,
+  model
 ) {
   // Let a fully deployed wing pass the lanterns even on the outside
   // kerb. Only the reflectors attach directly to the guardrails below.
@@ -102,12 +230,16 @@ function build(
   const spanScale = 1.14
   const at = (z, x, y) => road(z, x * spanScale, y)
   const { start: mouth, end, variant = 0 } = tunnel
-  const [light, accent, rim, reveal, body, texture] = palettes[id]
+  const theme = model && model.w.track.world
+  const paint = theme && daylight[model.w.track.circuit]
+  const timber = theme === 'garden' || theme === 'atlas' || theme === 'park'
+  const [light, accent, rim, reveal, body, texture] = paint ?
+    [paint.trim, paint.sun, paint.grade, paint.road, paint.verge, timber ? -33 : -34] : palettes[id]
   const arc = sections[id][compact ? 1 : 0]
   const span = end - mouth
-  const stone = id === 1 || id === 3 || id === 4
+  const jagged = theme ? theme === 'garden' : id === 1 || id === 3 || id === 4 || id === 5
   const direction = variant === 1 ? -1 : 1
-  const guide = [0x195564, 0x874715, 0x304286, 0x325c78, 0x872515, 0x46702b][id]
+  const guide = theme ? (light >>> 1) & 0x7f7f7f : [0x195564, 0x874715, 0x304286, 0x325c78, 0x872515, 0x46702b][id]
   // A single shared rim between adjacent cells makes bends light-tight.
   function ring(z, radius = 0, relief = 0) {
     return arc.map(([x, y, nx, ny, u]) => {
@@ -233,8 +365,13 @@ function build(
         material,
         lean * s
       )
-    let height = 3.5
-    if (id === 0) {
+    const height = id === 5 ? 2.92 : 3.5
+    if (theme) {
+      mount(-1.46, 1.04, height+.91, taper, reveal, texture)
+      mount(height-.93, .79, 1.96, globe, light, -26)
+      mount(height+.65, 1.07, 1.33, cap, body, texture)
+      mount(height+1.66, .35, .56, taper, accent, -34)
+    } else if (id === 0) {
       mount(-1.36, 1.08, 3.26, taper, rim, -34)
       mount(1.57, 0.79, 3.74, globe, light, -26)
       mount(4.79, 0.87, 1.07, cap, accent, -34)
@@ -261,7 +398,6 @@ function build(
       mount(-1.1, 0.47, 6.41, prism, light, -43, 3.02)
       mount(-1.01, 0.71, 2.76, taper, reveal, -42, 3.28, 0.49)
     } else {
-      height = 2.92
       mount(-1.6, 0.67, 4.28, taper, 0xffd895, -44)
       mount(2.01, 1.07, 1.78, globe, accent, -26)
       mount(3.07, 1.25, 2.29, cap, 0xf3454c, -45)
@@ -273,8 +409,7 @@ function build(
     if (z < start - 4 || !distance(z - camera)) return
     const front = facing === 1
     const detail = front && Math.abs(z - camera) < 195
-    const jagged = stone || id === 5
-    const material = id === 1 || id === 5 ? -33 : -34
+    const material = theme ? texture : id === 1 || id === 5 ? -33 : -34
     let last = ring(z)
     function edge(offset, r, color, m = material, jitter = 0) {
       const next = ring(z - offset * facing, r, jitter)
@@ -302,6 +437,19 @@ function build(
       halo(pos, 8.5, light, 0.59)
     }
     if (!front) return
+    if (theme) {
+      // Common buttresses meet the arch on its spring line. The wide
+      // feet sink into the verge and stay outside the swept wing tips.
+      for (const s of sides) {
+        lantern(z,s)
+        box(14.6*s,-2,z-1.38,4.12,13.98,6.9,body,texture)
+        box(14.6*s,11.68,z-1.67,4.68,1.15,7.13,reveal,texture)
+        box(14.6*s,12.6,z-1.76,4.8,.34,7.32,accent,-26)
+        box(13.29*s,1.3,z-1.59,.46,9.65,.34,light,-26)
+      }
+      crown(model.place(z,0),theme,paint,variant)
+      return
+    }
     for (const s of sides) {
       const left = s * direction < 0
       const h = left ? 21 : 16
@@ -556,7 +704,7 @@ function build(
   }
 
   function motes(z, s, phase) {
-    const ember = id === 4
+    const ember = !theme && id === 4
     const n = compact ? 7 : 15
     for (let j = 0; j < n; j++) {
       const a = phase + j * 21.27
@@ -567,7 +715,7 @@ function build(
       const size = Math.sin(pi * v) * (0.8 + 0.45 * Math.sin(a + t * 0.047))
       const hue = ember ? light : j % 4 === 0 ? light : accent
       halo(point, size * 1.28, hue, 0.33)
-      billboard(point, 0.24 * size, size * (ember ? 0.77 : 0.24), undefined, 0xffeb9c, 0.88, -4)
+      billboard(point, 0.24 * size, size * (ember ? 0.77 : 0.24), undefined, theme ? rim : 0xffeb9c, 0.88, -4)
     }
   }
 
@@ -588,18 +736,18 @@ function build(
       last = undefined
       continue
     }
-    if (animated) {
+    if (animated && (!theme || theme === 'garden' || theme === 'orbit')) {
       const side = ((d / 36) % 2 === 0 ? 1 : -1) * direction
       const phase = (mouth + d) * 0.59 + variant * 0.93
-      if (id === 0) {
+      if (!theme && id === 0) {
         shoal(z + 6, side, phase)
         shoal(z + 17, -side, phase + 0.89)
       }
-      if (id === 3) {
+      if (!theme && id === 3) {
         crystals(z + 8, side, phase)
         crystals(z + 15, -side, phase + 2.36)
       }
-      if (id === 4 || id === 5) {
+      if (theme || id === 4 || id === 5) {
         motes(z + 8, side, phase)
         motes(z + 17, -side, phase + 1.29)
       }
@@ -630,12 +778,15 @@ function build(
         const x = s * 10.41
         const lamp = (d / stride + variant) % 3 === 0 ? accent : light
         const phase = d * 0.253 + variant + pi * s * 0.5
-        let h = 1.72
-        if (id === 0) {
+        const h = id === 1 ? 5.46 + .78 * Math.sin(phase) : id === 5 ? 1.53 + .32 * Math.cos(phase) : 1.72
+        if (theme) {
+          box(x+.23*s,h-.51,z-.04,.68,1.23,1.31,reveal,-26)
+          box(x-.11*s,h-.22,z-.13,.36,.54,1.42,lamp,-26)
+          box(x+.11*s,h+.38,z-.12,.74,.18,1.39,guide,-26)
+        } else if (id === 0) {
           box(x, h - 0.19, z - 0.19, 0.47, 0.36, 1.28, lamp, -26)
           box(x, h + .16, z - .12, .54, .14, 1.19, 0x256179, -26)
         } else if (id === 1) {
-          h = 5.46 + 0.78 * Math.sin(phase)
           // The glass enters both brass cups. Their outer ends and the
           // rear of the short bracket remain visible from the reverse lane.
           const n = compact || Math.abs(z - camera) > 55 ? 4 : 6
@@ -665,7 +816,6 @@ function build(
           for (let j = 0; j < 3; j++)
             box(x, h + j * 0.44, z - 0.03, 0.21, 0.16, 3.23, j === 0 ? light : 0x9d2109, -26)
         } else {
-          h = 1.53 + 0.32 * Math.cos(phase)
           const n = compact ? 5 : 7
           pillar(
             scene,
@@ -737,6 +887,9 @@ function build(
 export const portalMaterial = `
 // @glsl
 ${shaderPalette('enamel', palettes, 0, true)}
+vec3 portalHue(){
+  return themed ? trimLight : enamel[circuit];
+}
 float skylight(float d){
   return (1.-smoothstep(5.,53.,d))*(1.-.76*beam.w);
 }
@@ -751,7 +904,7 @@ vec3 portalLight(vec3 c,vec2 coursePos,bool rail){
   float edge=smoothstep(3.6,8.8,x);
   float streak=1./(1.+sq(1.5*(x-6.97))+sq(.132*(d+5.4)));
   float pool=1./(1.+sq(.64*(x-8.7))+sq(.137*(d+2.8)));
-  vec3 hue=enamel[circuit];
+  vec3 hue=portalHue();
   vec3 glass=mix(hue,vec3(1.,.91,.65),.29);
   vec3 fill=mix(haze,glass,.56)*smoothstep(-2.,10.,d)*(.34+.08*edge);
   vec3 light=fill+hue*(.26*pool+.08*edge)+glass*.29*streak;
@@ -792,7 +945,52 @@ vec3 tunnelSurface(int m,vec3 c) {
     float shell=abs(p.x);
     float height=saturate(1.-shell/23.);
     float filterLight=grain.g;
-    if(circuit==0) {
+    if(themed){
+      // Keep the fixtures visible through dark adaptation. Subtle moving
+      // highlights pick up the same pigments as the entrance and verge.
+      float fade=1.-smoothstep(.3,1.8,fwidth(p.y));
+      vec3 wall=mix(roadTone,vergeTone,.18+.51*grain.g);
+      vec3 tint=trimLight;
+      float glow=0.;
+      if(course==${courseOfName('garden')}){
+        vec2 leaf=tile(6,q*1.6).rg;
+        float vein=cos(1.57*shell+sin(.38*p.y)+2.8*leaf.r);
+        wall=vergeTone*(.54+leaf.g)+.16*roadTone;
+        tint=mix(sun,vergeTone,.52);
+        glow=smoothstep(.86,1.,vein)*(.26+.41*leaf.g);
+        filterLight=leaf.r+.48*leaf.g;
+      }else if(course==${courseOfName('orbit')}){
+        float dust=smoothstep(.67,.89,n.r)*smoothstep(.51,.78,grain.g);
+        float band=exp(-.84*abs(shell-7.-4.*sin(.18*p.y+time*.42)));
+        glow=.57*band+1.17*dust;
+        tint=mix(sun,haze,dust);
+      }else if(course==${courseOfName('paint')} || course==${courseOfName('atlas')}){
+        float edge=fract((p.y+3.2*n.g)*.087);
+        float ink=course==${courseOfName('paint')} ? n.r*1.3 : .29+.23*sin(.6*shell);
+        glow=smoothstep(ink-.19,ink,edge)*(1.-smoothstep(ink,ink+.07,edge));
+        tint=mix(trimLight,vergeTone,smoothstep(.25,.71,grain.g));
+      }else if(course==${courseOfName('park')} || course==${courseOfName('tiny')}){
+        vec2 panel=p*vec2(.14,.17);
+        float stripe=panel.y+(course==${courseOfName('park')} ? .36*panel.x : .5*floor(panel.x));
+        float band=.5+.5*cos(6.283*stripe);
+        glow=.42*smoothstep(.54,.72,band);
+        wall=mix(wall,sun,.3*band);
+      }else if(course==${courseOfName('clock')} || course==${courseOfName('time')}){
+        float angle=.72*p.y+sin(.49*shell);
+        float tooth=smoothstep(.47,.62,cos(3.*angle));
+        glow=(.38+.62*tooth)*exp(-1.21*abs(shell-11.-2.2*cos(angle+time)));
+      }else if(course==${courseOfName('vinyl')}){
+        float beat=sin(floor(p.y*.7)*.81+time*4.3);
+        glow=smoothstep(.13,.3,abs(fract(p.y*.7)-.5))*
+          (1.-smoothstep(.8,1.2+1.52*(1.+beat),abs(shell-12.)));
+        tint=mix(trimLight,sun,.5+.5*beat);
+      }else{
+        float bend=sin(.57*p.y+time*.67);
+        float line=course==${courseOfName('nested')} ? clamp(5.*bend,-1.,1.) : 2.9*bend;
+        glow=exp(-3.*abs(shell-11.-line))+.29*exp(-2.*abs(shell-8.-line));
+      }
+      c=wall*(.087+.16*grain.g+.27*door)+tint*(.38*glow*fade+.12*door);
+    }else if(circuit==0) {
       vec2 wave=tile(3,q*1.41+vec2(time*.28,0.)).rg;
       float crest=tile(3,q*1.9-wave*.19-vec2(.0,time*.31)).g;
       float glint=smoothstep(.52,.99,wave.g*crest+.24*n.g);
@@ -851,7 +1049,7 @@ vec3 tunnelSurface(int m,vec3 c) {
       float shine=exp(-.56*abs(shell-18.9));
       float reveal=exp(-.13*sq(p.y-3.7+1.75*height-.16*p.x));
       float fleck=.41+.85*filterLight;
-      vec3 spill=enamel[circuit]*(.24+.24*shaft+.18*shine+.11*reveal);
+      vec3 spill=portalHue()*(.24+.24*shaft+.18*shine+.11*reveal);
       c+=day*(spill+.12*sun*(.44+reveal))*fleck*(1.-.63*c);
       mist*=1.-.51*day;
     }

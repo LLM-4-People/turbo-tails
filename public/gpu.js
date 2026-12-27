@@ -1,15 +1,21 @@
 import { definitions, visualDefaults } from './visual-options.js'
 import { surfaceBatch, surfaceBuffer, fallScale, ink, rgb, stride } from './stream.js'
-import { createRaceView } from './camera.js'
+import { createRaceView, raceHorizon } from './camera.js'
+import { lightDirection, skyOffset, skyScale, skyTravel, sources } from './illumination.js'
 import { routed } from './channels.js'
+import { coilRow, coilStrip } from './gravity.js'
+import { flux } from './world-orbit.js'
+import { mutationScale } from './impact.js'
 import { daylight, vista } from './vista.js'
 import { bottle, flight } from './toss.js'
 import { roadFork } from './divide.js'
 import { skySection, skyView } from './stratosphere.js'
 import { glacierSection, glacierSky } from './blizzard.js'
 import { transitionWakes } from './wakes.js'
+import { tyreTraces } from './tyre-traces.js'
 import { diveSection, diveState } from './submerge.js'
 import { beacon, drawPerils } from './hazard-art.js'
+import { vaultMarks } from './vault-marks.js'
 import {reserved, tunnelAt,lightAt} from './exposure.js'
 import {tunnels} from './tunnels.js'
 import { bonus } from './pickups.js'
@@ -18,14 +24,16 @@ import {ravine} from './ravine.js'
 import {encounters} from './encounters.js'
 import {gapAt,rampLength} from './gaps.js'
 import {glacier, junction, reformTick, sky as airLane, water} from './branches.js'
-import { mix, smooth, sides, tau } from './math.js'
+import { colorMix, mix, smooth, sides, tau } from './math.js'
 import { atmosphereField, weatherScene, flash } from './atmosphere.js'
 import { frontAt, amount, weatherTypes, sunlight, rain, frost } from './weather.js'
 import { festival, reactions, gate } from './festival.js'
 import { particlePlane, spar } from './mesh.js'
 import { gantry } from './gantry.js'
+import { worldGrid } from './world-grid.js'
+import { releaseWorld, worldModel } from './world-model.js'
 import { landmarks } from './wildways.js'
-import { landscape, rooted, footprint, standPost, terrace } from './landscape.js'
+import { landscape, rooted, footprint, bankShade, standPost, terrace } from './landscape.js'
 import { registerScenery } from './scenery-model.js'
 import { renderRuns } from './monuments.js'
 import { skyParade, desertRails, waysideTraffic } from './procession.js'
@@ -37,6 +45,7 @@ import {
   visibility,
   sight,
   orbitCoverage,
+  cockpit,
   racerVisibility,
   visibleRacer,
   labelVisibility,
@@ -58,10 +67,13 @@ import { link, matchesBuffer, releaseContext, resizeCanvas } from './programs.js
 import {joints,bodyFrame,seatFrame,studioFrame} from './joints.js'
 import {driverProgram,players} from './driver3d.js'
 import { rescueVisibility } from './vehicle.js'
+import { contestOpacity, drawContest } from './contest-actors.js'
+import { clearApproach, occupiedStage, unpainted, worldArt } from './world-art.js'
+import { paintWay } from './world-craft.js'
 
-const lights = daylight.map(({haze, sun, grade, trim, road}) => ({
+const lights = daylight.map(({haze, sun, grade, trim, road, verge}) => ({
   haze: rgb(haze), sun: rgb(sun), grade: rgb(grade),
-  trimLight: trim && rgb(trim), roadTone: road && rgb(road),
+  trimLight: trim && rgb(trim), roadTone: road && rgb(road), vergeTone: verge && rgb(verge),
 }))
 
 export const atlasLayout = {
@@ -188,7 +200,12 @@ export function sceneCoverage(world, a, b, c, d, material = -1) {
   return orbitCoverage(world.sin, smooth((gap - .86) / .87))
 }
 
-const skyTravel = .066
+// A camera following a bend steers the same bounded panorama as the
+// road heading. Only deliberate orbit input can expose the wrap seam.
+const period = 1 - panoramaOverlap
+const pan = yaw => 3 * period * yaw / tau
+export const skyTurn = (world, turn) => turn + pan(world.aim) * skyScale / skyTravel
+
 // Keep the horizon in the same part of the painting when entering orbit.
 // Roll can expose more sky at either corner, especially on split screens.
 export function skyFrame(width, horizon, bank, ascent, turn, out = {}) {
@@ -202,7 +219,9 @@ export function skyFrame(width, horizon, bank, ascent, turn, out = {}) {
   out.v1 = anchor + (out.bottom - horizon) / height
   // A long bend must never reverse the sky. Retain the original initial
   // pan rate and ease towards the limits of the single forward panel.
-  out.offset = skyTravel * (4 / tau) * Math.atan(turn * (tau / (4 * 175)))
+  out.offset = skyOffset(turn)
+  out.anchor = anchor
+  out.height = height
   out.edge = half + Math.max(48, roll * Math.max(horizon, 720 - horizon) + 1)
   out.span = Math.max(1460, out.edge / (.5 - panoramaOverlap - skyTravel))
   return out
@@ -210,10 +229,14 @@ export function skyFrame(width, horizon, bank, ascent, turn, out = {}) {
 
 // Keep the sun on its bearing as the view pans. Mask the whole flare
 // before the post-processing pass can sample outside the current seat.
-export function sunView(world, width, crop, id, pitch, tilt, glare) {
-  const x = .5 + .309 * Math.sin(id * 52 / 91)
-    - (crop.offset * crop.span + world.sin * world.lens) / width
-  const y = .868 - pitch * .37 + tilt / 720
+export function sunView(world, width, crop, course, pitch, tilt, glare) {
+  const source = sources[course]
+  const rise = (crop.anchor - source[1]) * crop.height
+  const bank = world.bank ?? 0
+  const shift = world.orbitYaw == null ? world.sin * world.lens : pan(world.orbitYaw) * crop.span
+  const side = (source[0] - crop.offset) * crop.span - shift
+  const x = .5 + (side - bank * rise) / width
+  const y = 1 - ((world.skyline ?? raceHorizon({ pitch }, 0)) - tilt - rise - bank * side) / 720
   const edge = .5 - Math.max(Math.abs(x - .5), Math.abs(y - .5))
   return [x, y, glare ? glare * smooth(world.cos) * smooth(edge * 9) : 0]
 }
@@ -224,8 +247,7 @@ export function sunView(world, width, crop, id, pitch, tilt, glare) {
 export function panoramaPanels({ edge: extra, span, offset }, yaw, emit) {
   const center = .5 + offset
   if (!yaw) return emit(-extra, extra, center - extra / span, center + extra / span, false)
-  const period = 1 - panoramaOverlap
-  const origin = center + 3 * period * yaw / tau
+  const origin = center + pan(yaw)
   const left = origin - extra / span, right = origin + extra / span
   for (let i = Math.floor((left - panoramaOverlap) / period); i * period < right; i++) {
     const start = i * period
@@ -277,8 +299,8 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
       gl.uniform1i(loc(name),unit)
     }
     // A new route, storm or tunnel must not query the driver mid-frame.
-    for(const key of ['circuit','course','trimLight','roadTone','skyTone','scatter','flora',
-      'clock','dive','skyOffset','haze','sun','reflection',
+    for(const key of ['circuit','course','themed','trimLight','roadTone','vergeTone','skyTone','scatter','flora',
+      'clock','paper','dive','skyOffset','haze','sun','reflection',
       'lightDir','lens','front','band','mistColor','passage','beam','trackForward']) loc(key)
   }
 
@@ -309,7 +331,7 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
     }
   }
   let batch = surfaceBatch()
-  const { elements, upload } = surfaceBuffer(gl)
+  const { elements, upload, rows } = surfaceBuffer(gl, true)
   const paint = pipeline(gl, programs, elements)
   gl.enable(gl.DEPTH_TEST)
   gl.depthFunc(gl.LEQUAL)
@@ -325,7 +347,7 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
   // Keep one slot and end per run, reusing the list across both seats.
   const runs = []
   let cursor = 0, compatible = -1
-  const indexCount = () => (6 * n) / (stride * 4)
+  const indexCount = () => (6 * n) / (stride * 4) + rows.saved
   function endRun() {
     runs[cursor++] = compatible & -compatible
     runs[cursor++] = indexCount()
@@ -333,6 +355,29 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
   function distance(gap, limit) {
     opacity = visibility(gap, limit, draw.bounds)
     return opacity > 0
+  }
+  function grow() {
+    const next = surfaceBatch(batch, n)
+    translucent += next.data.length - batch.data.length
+    batch = next
+  }
+  function solid(mask, words) {
+    const common = compatible & mask
+    if (common) compatible = common
+    else {
+      if (!mask) throw Error('Unknown material')
+      endRun()
+      compatible = mask
+    }
+    const base = n
+    n += words
+    return base
+  }
+  // Negative alpha requests screen-door coverage for the entire opaque
+  // mesh, including its cast shadow. Internal panels stay hidden.
+  function tintAlpha(alpha, soft) {
+    if (coverage >= 1) return alpha
+    return alpha === 1 && !soft && coverage !== fallScale ? -coverage : alpha * coverage
   }
   function quad(
     a,
@@ -357,35 +402,69 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
     // They test against solid geometry, but never cut holes in one another.
     const mask = family(m)
     const soft = mask === translucentFamily || (m === -4 && uv !== footprint) || (m === -1 && alpha < 0.65)
-    // A negative tint alpha requests screen-door coverage for the entire
-    // opaque mesh, including its cast shadow. Internal panels stay hidden.
-    if (coverage < 1) alpha = alpha === 1 && !soft && coverage !== fallScale ? -coverage : alpha * coverage
+    alpha = tintAlpha(alpha, soft)
     // Reserve the full face once. Local offsets avoid mutating the
     // shared stream cursor for every scalar of every vertex.
-    if (n === translucent) {
-      const next = surfaceBatch(batch, n)
-      translucent += next.data.length - batch.data.length
-      batch = next
-    }
+    if (n === translucent) grow()
     const { point } = batch
-    let base
-    if (soft) base = translucent -= 4 * stride
-    else {
-      const common = compatible & mask
-      if (common) compatible = common
-      else {
-        if (!mask) throw Error('Unknown material')
-        endRun()
-        compatible = mask
-      }
-      base = n
-      n += 4 * stride
-    }
+    const base = soft ? (translucent -= 4 * stride) : solid(mask, 4 * stride)
     const stamp = ink(m, color)
     point(base, a, stamp, uv[0], uv[1], alpha, na)
     point(base + stride, b, stamp, uv[2], uv[1], alpha, nb)
     point(base + 2 * stride, c, stamp, uv.length > 5 ? uv[5] : uv[2], uv[3], alpha, nc)
     point(base + 3 * stride, d, stamp, uv.length > 4 ? uv[4] : uv[0], uv[3], alpha, nd)
+  }
+  // Vehicle lofts and tyre rings share one solid material and coverage
+  // per row. Keep the original winding and rolling UV phase for each
+  // panel, reserving the complete row before taking the stream writer.
+  quad.band = (strip, current, last, width, row, color, m, wheel, uv, phase) => {
+    if (!row || opacity <= .007) return
+    const count = width - 1
+    const words = count * 4 * stride
+    if (n + words > translucent) grow()
+    let base = solid(family(m), words)
+    const { point } = batch
+    const stamp = ink(m, color)
+    const alpha = tintAlpha(opacity, false)
+    const step = 12 / count
+    const left = wheel ? uv[0] : 0, right = wheel ? uv[2] : 1
+    // A wheel's V at the previous panel's end may round differently
+    // than the next start. Preserve those seams with independent faces.
+    let share = true
+    if (wheel) for (let i = 1; i < count && share; i++) {
+      share = Math.fround((i - 1) * 12 / count - phase + step) === Math.fround(i * 12 / count - phase)
+    }
+    const stored = share && rows.reserve(base, count, wheel)
+    if (stored) {
+      n -= words - stored
+      base -= rows.rewind * stride
+      for (let i = 0; i <= count; i++, base += 2 * stride) {
+        const a = strip[last + i], b = strip[current + i]
+        if (wheel) {
+          const v = i === count ? (i - 1) * 12 / count - phase + step : i * 12 / count - phase
+          point(base, a.p, stamp, left, v, alpha, a.n)
+          point(base + stride, b.p, stamp, right, v, alpha, b.n)
+        } else {
+          // Plain -5 lofts have no texture. Both neutral U endpoints
+          // select the same paint, outside the pearl and bevel ranges.
+          point(base, a.p, stamp, 0, 0, alpha, a.n)
+          point(base + stride, b.p, stamp, 0, 1, alpha, b.n)
+        }
+      }
+      if (base < n) batch.data.fill(0, base, n)
+      return
+    }
+    for (let i = 0; i < count; i++, base += 4 * stride) {
+      const a = strip[last + i], c = strip[current + i + 1]
+      const b = wheel ? strip[current + i] : strip[last + i + 1]
+      const d = wheel ? strip[last + i + 1] : strip[current + i]
+      const v = wheel ? i * 12 / count - phase : 0
+      const end = wheel ? v + step : 1
+      point(base, a.p, stamp, left, v, alpha, a.n)
+      point(base + stride, b.p, stamp, right, v, alpha, b.n)
+      point(base + 2 * stride, c.p, stamp, right, end, alpha, c.n)
+      point(base + 3 * stride, d.p, stamp, left, end, alpha, d.n)
+    }
   }
   function sceneryQuad(a, b, c, d, color, m, uv, alpha, na, nb, nc, nd) {
     const k = sceneCoverage(draw.bounds, a, b, c, d, m)
@@ -439,7 +518,7 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
     fade(alpha) { opacity *= alpha },
   }
   const raceView = createRaceView()
-  const crop = {}
+  const crop = {}, direction = []
   function drawView(w, p, viewport, camera, compact, rect) {
     const { id, circuit: course = id } = w.track
     const t = w.tick
@@ -459,9 +538,10 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
     const tunnel = visibleTunnel(w.track, p, world)
     const eyes=lightAt(w.track,p.d,p.dazzle)
     const sheltered=(1-eyes.shade)*ground
-    skyFrame(viewport, horizon, bank, ascent, turn, crop)
-    const glare=(1-.48*ascent-.83*cold[0])*(1-wet[0])*sunlight(w.track,p.d,front)
-    const sunPosition = sunView(world, viewport, crop, id, pitch, skyline - horizon,
+    skyFrame(viewport, horizon, bank, ascent, skyTurn(world, turn), crop)
+    const clarity = clearApproach(w.track, p.d)
+    const glare=clarity*(1-.48*ascent-.83*cold[0])*(1-wet[0])*sunlight(w.track,p.d,front)
+    const sunPosition = sunView(world, viewport, crop, course, pitch, skyline - horizon,
       glare * (course === 7 ? .52 : course === 11 ? .35 : 1))
     let clearSky=1-wet[0]-cold[0],local=0,beyond=0
     if(front){
@@ -473,21 +553,14 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
       }
       clearSky*=clamp(1.17-beyond*1.38,0,1)
     }
+    const paper = unpainted(w)
     const palette = lights[course]
     const { haze, grade } = palette
     const { offset } = crop
-    const light = [(course===6 || course===9 || course===11 ? -.57 : .72) - offset * 2,
-      course===6 ? .44 : id === 1 ? .5 : .71, id === 2 ? -.36 : .38 + offset]
-    if (world.orbit) {
-      // Rotate the sunlight with the road, including the direction used
-      // by both shadow passes.
-      const { sin, cos } = world
-      const x = light[0], z = light[2]
-      light[0] = x * cos - z * sin
-      light[2] = x * sin + z * cos
-    }
+    const light = lightDirection(world, course, world.aim ? skyOffset(turn) : offset, direction)
     const projection = [(2 * lens) / viewport, (2 * lens) / 720, 1 - horizon / 360, bank]
     n = cursor = 0
+    rows.reset()
     compatible = -1
     translucent = batch.data.length
     opacity = 1
@@ -497,11 +570,11 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
     world.layout = environment(w.track, w.seed)
     const sky = (x, y) => [(x * skyDistance) / lens, ((horizon - y) * skyDistance) / lens, skyDistance]
     const { top, bottom, v0, v1 } = crop
-    panoramaPanels(crop, world.yaw, (left, right, u, v, blend) => {
+    panoramaPanels(crop, world.orbitYaw, (left, right, u, v, blend) => {
       quad(sky(left, top), sky(right, top), sky(right, bottom), sky(left, bottom), blend ? 0 : white, -3,
         [u, v0, v, v1], 1, cold)
     })
-    skyParade(quad, world, w, turn, t, clearSky)
+    if (!w.track.world) skyParade(quad, world, w, turn, t, clearSky)
     draw.bounds = world.orbit ? world : undefined
     draw.quad = world.orbit ? sceneryQuad : quad
     const castStart = surroundings(draw, world, w, p, t, ground, tunnel)
@@ -540,20 +613,23 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
             palettes[slot] = palette
             gl.uniform1i(loc('circuit'),id)
             gl.uniform1i(loc('course'),course)
+            gl.uniform1i(loc('themed'),!!w.track.world)
             gl.uniform3fv(loc('haze'),haze)
             gl.uniform3fv(loc('sun'),palette.sun)
             if (palette.trimLight) {
               const { skyTone, scatter, flora } = daylight[course]
               gl.uniform3fv(loc('trimLight'),palette.trimLight)
               gl.uniform3fv(loc('roadTone'),palette.roadTone)
+              gl.uniform3fv(loc('vergeTone'),palette.vergeTone)
               gl.uniform3fv(loc('skyTone'),skyTone)
               gl.uniform3fv(loc('scatter'),scatter)
               gl.uniform3fv(loc('flora'),flora)
             }
           }
           gl.uniform1f(loc('clock'),t)
+          gl.uniform1f(loc('paper'),paper)
           gl.uniform4fv(loc('dive'),wet)
-          gl.uniform1f(loc('skyOffset'), offset + .19 * world.sin)
+          gl.uniform1f(loc('skyOffset'), offset + .19 * Math.sin(world.orbitYaw))
           gl.uniform1i(loc('reflection'),reflections)
           gl.uniform3fv(loc('lightDir'),light)
           gl.uniform4fv(loc('lens'),projection)
@@ -573,7 +649,7 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
       }
     }
     paint({
-      drawBatch, racers, reflects, castStart, sky: world.yaw ? 0 : 6,
+      drawBatch, racers, reflects, castStart, sky: world.orbitYaw ? 0 : 6,
       cover: world.orbit || rect[2] * rect[3] < coverPixels ? 0 : skyCover(batch, castStart, count, projection),
       count,
       total: count + (6 * tail) / (stride * 4),
@@ -586,7 +662,7 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
       plane: world.plane,
       sunPosition,
       weather:[front?.type??0,local,t,viewport/720],
-      exposure:[eyes.shade,eyes.exit * smooth(world.cos),camera.visor ? wet[0] : 0],
+      exposure:[eyes.shade,eyes.exit * smooth(world.cos) * clarity,camera.visor ? wet[0] : 0],
     })
     return labels
   }
@@ -862,20 +938,30 @@ export function surroundings(draw, world, w, p, t, ground = 1, tunnel = visibleT
     else if (fork?.kind === water) diveSection(draw, world, w, p, z, fork, t)
     else if (fork?.kind === glacier) glacierSection(draw, world, w, p, z, fork, t)
     else if (fork) roadFork(draw, world, w, p, z, fork, t)
-    else roadway(draw, world, track, z, w.tick, draw.material)
+    else {
+      roadway(draw, world, track, z, w.tick, draw.material)
+      if (track.world === 'paint') paintWay(draw, world, w, z)
+    }
   }
-  if (!draw.simple) landscape(draw, world, w, p, start, t)
+  // The software pass blends against the finished road immediately.
+  tyreTraces(draw, world, w, p, t)
+  if (track.world) worldArt(draw, world, w, p, t)
+  else if (!draw.simple) landscape(draw, world, w, p, start, t)
   scenery(draw, world, w, p, start, t)
-  waysideTraffic(draw, world, w, p, t)
-  renderRuns(draw, world, w, p, start, t, landmarks(track, world.layout).route)
-  if (!draw.simple || track.id === 0) festival(draw, world, w, p, t)
+  if (!track.world) {
+    waysideTraffic(draw, world, w, p, t)
+    renderRuns(draw, world, w, p, start, t, landmarks(track, world.layout).route)
+    if (!draw.simple || track.id === 0) festival(draw, world, w, p, t)
+  }
   if (tunnel) tunnels(draw, world, w, p, start, t)
   if (!draw.simple) encounters(draw, world, w, p, t)
   drawPerils(draw, world, w, p, t)
+  vaultMarks(draw, world, w, p)
+  if (track.world) releaseWorld(draw)
   return castStart
 }
 
-const axle = (space, r) => space.at(r.d, r.x * roadHalfWidth, hoverHeight(r))
+const axle = (space, r, height = 0) => space.at(r.d, r.x * roadHalfWidth, hoverHeight(r) + height)
 
 export function drawActors(draw, world, w, p, t, camera, viewport, horizon, bank) {
   const { track } = w
@@ -883,7 +969,7 @@ export function drawActors(draw, world, w, p, t, camera, viewport, horizon, bank
   const { lens } = world
   const actors = []
   const margin = world.orbit ? Math.sqrt(1 + world.sideLimit ** 2) : 0
-  let focus
+  let focus, seat, scale
   // A broadside view can put a leader between the driver and the eye.
   // Reuse the routed axle for sorting, culling and obstruction testing.
   const queue = (item, driver) => {
@@ -922,23 +1008,28 @@ export function drawActors(draw, world, w, p, t, camera, viewport, horizon, bank
       if (alpha <= .004) continue
       draw.fade(alpha)
     }
-    if (object?.type === 'party') ball(draw, world, object, t, w.tick, id)
+    if (object?.type === 'party') ball(draw, world, object, t, w.tick, track)
     else if (object?.type === 'ring' || object?.type === 'portal') {
       gate(draw, world, object, t)
     } else if (object) bonus(draw, space, actor, t)
     else {
       const self = !!camera.exhibit || driver === p || driver.id === camera.flyover?.seat
-      let alpha = rescueVisibility(driver) * (driver.coastAlpha ?? 1)
+      let alpha = rescueVisibility(driver) * (driver.coastAlpha ?? 1) * contestOpacity(w, driver, t)
       if (!self && (world.orbit || d < p.d)) {
-        if (!focus) {
+        scale ??= mutationScale(w, p)
+        const other = mutationScale(w, actor)
+        if (!focus || (world.coilRoad && !seat)) {
           const target = routed(world, track, p)
-          focus = axle(target.space, target.actor)
+          focus ??= axle(target.space, target.actor)
+          if (world.coilRoad) seat = axle(target.space, target.actor, cockpit * scale)
         }
-        alpha *= racerVisibility(focus, point ?? axle(space, actor))
+        // A magnetic ceiling puts the helmet below the tyre contact.
+        alpha *= seat ? racerVisibility(seat, axle(space, actor, cockpit * other), scale, other, 0)
+          : racerVisibility(focus, point ?? axle(space, actor), scale, other)
       }
       if (alpha <= .004) continue
       draw.coverage(alpha, driver.rescue > reformTick)
-      const height = draw.vehicle(draw, space, actor, self, t, draw.seams, id, w.players,track)
+      const height = draw.vehicle(draw, space, actor, self, t, draw.seams, id, w.players, track, w)
       if (!driver.rescue && draw.distance(d - p.d, 61)) {
         reactions(draw, space, actor, t, camera.flashes)
       }
@@ -959,6 +1050,7 @@ export function drawActors(draw, world, w, p, t, camera, viewport, horizon, bank
       }
     }
   }
+  if (w.contest) drawContest(draw, world, w, p, t)
   return labels
 }
 
@@ -976,7 +1068,7 @@ const folded = rails.map((p, i) => p[2] ?? i)
 
 // Resolve detail at the row, never the cell. Adjacent cells share the
 // same geometry and lighting coordinates even when looking backwards.
-function roadRow({ at, layout, sea, frame, compact }, d, row = [], skipRails) {
+function roadRow({ at, layout, sea, frame, compact, coilRoad }, d, row = [], skipRails) {
   const section = layout.edge
   const level = bankLevel(layout, d)
   // Blend the paint into the broad panels before folding the small faces.
@@ -987,6 +1079,8 @@ function roadRow({ at, layout, sea, frame, compact }, d, row = [], skipRails) {
   const detail = smooth(phase)
   const profile = row.profile = detail ? full : folded
   const height = row.height ??= []
+  if (coilRoad) coilRow(coilRoad, d, row)
+  const edgeAt = coilRoad ? coilRoad.deck : at
   for (let i = 0; i < sides.length; i++) {
     const s = sides[i]
     const bank = row[i] ??= { rail: [] }
@@ -1005,17 +1099,10 @@ function roadRow({ at, layout, sea, frame, compact }, d, row = [], skipRails) {
     const y = height[j] = q ? mix(q[1], p[1], detail) : p[1]
     for (let i = 0; i < sides.length; i++) {
       const edge = row[i].rail
-      edge[j] = at(d, sides[i] * x, y, edge[j])
+      edge[j] = edgeAt(d, sides[i] * x, y, edge[j])
     }
   }
   return row
-}
-
-function railPaint(base, paint, k) {
-  if (k === 1) return paint
-  if (!k) return base
-  return mix(base >> 16, paint >> 16, k) << 16 |
-    mix(base >> 8 & 255, paint >> 8 & 255, k) << 8 | mix(base & 255, paint & 255, k)
 }
 
 function roadway({ quad, corners }, world, track, z, tick, material) {
@@ -1031,13 +1118,15 @@ function roadway({ quad, corners }, world, track, z, tick, material) {
   const margin = world.orbit ? stripMargin(world, z - 1, end) : 0
   if (margin > outerShore && margin > taper + Math.max(
     layout.width(z, -1), layout.width(z, 1), layout.width(end, -1), layout.width(end, 1))) return
-  const skipRails = margin > 10
+  const skipRails = margin > (world.coilRoad ? 18 : 10)
   const { first, last } = projectedStrip(world, roadKey, roadRow, z, end, skipRails)
   const bevel = !skipRails && (first.profile === full || last.profile === full)
   const paint = Math.min(first.paint, last.paint)
   const finish = mod(z, length) < 3
   const alternate = mod(z, 6) < 3
-  const accent = daylight[track.circuit ?? id].trim
+  const palette = daylight[track.circuit ?? id]
+  const accent = palette.trim
+  const custom = track.world
   // Supply the edge of the physics zone to the road material itself.
   // One surface gives both dry and wet portions the exact same depth.
   const zone = zoneAt(track, z)
@@ -1045,7 +1134,9 @@ function roadway({ quad, corners }, world, track, z, tick, material) {
     zone ? [shoreline(track, zone, d, tick) * roadHalfWidth, zone.side, 1] : bottom
   const near = edge(z),
     far = edge(end)
-  quad(
+  const coil = first.charge && last.charge
+  if (coil) coilStrip(quad, first, last, z, end, white, material(track, z), near, far, flux(coil))
+  else quad(
     first[0].rail[0],
     first[1].rail[0],
     last[1].rail[0],
@@ -1075,13 +1166,13 @@ function roadway({ quad, corners }, world, track, z, tick, material) {
   }
   const trim = alternate ? accent || curbPaint[id]
     : night ? 0x6bffff : id === 4 ? 0x412950 : 0xfff8f7
-  const beam = night ? 0x292254 : canyon ? 0x9e492b : 0x2a82c3
-  const lip = bevel && railPaint(trim, night ? 0x19d9ff : alternate ? 0xd32441 : 0xbabeda, paint)
-  const skirt = bevel && railPaint(trim, night ? 0x423581 : canyon ? 0xda773d : 0x24a6d0, paint)
-  const base = bevel && railPaint(beam, night ? 0x201b56 : canyon ? 0x773b26 : 0x226a97, paint)
-  const sill = bevel && railPaint(beam, night ? 0x6975c9 : canyon ? 0xffc881 : 0xf1fdff, paint)
-  const stripe = bevel && railPaint(beam, night ? 0x32feff : canyon ? 0xf9a747 : 0x87edff, paint)
-  const crown = bevel && railPaint(beam, night ? 0x97baff : canyon ? 0xfac885 : 0xf4feff, paint)
+  const beam = custom ? palette.road : night ? 0x292254 : canyon ? 0x9e492b : 0x2a82c3
+  const lip = bevel && colorMix(trim, custom ? accent : night ? 0x19d9ff : alternate ? 0xd32441 : 0xbabeda, paint)
+  const skirt = bevel && colorMix(trim, custom ? palette.verge : night ? 0x423581 : canyon ? 0xda773d : 0x24a6d0, paint)
+  const base = bevel && colorMix(beam, custom ? palette.road : night ? 0x201b56 : canyon ? 0x773b26 : 0x226a97, paint)
+  const sill = bevel && colorMix(beam, custom ? palette.verge : night ? 0x6975c9 : canyon ? 0xffc881 : 0xf1fdff, paint)
+  const stripe = bevel && colorMix(beam, custom ? accent : night ? 0x32feff : canyon ? 0xf9a747 : 0x87edff, paint)
+  const crown = bevel && colorMix(beam, custom ? palette.grade : night ? 0x97baff : canyon ? 0xfac885 : 0xf4feff, paint)
   const uv = [0, z, 0, end, 0, 0]
   for (let i = 0; i < sides.length; i++) {
     const s = sides[i]
@@ -1096,6 +1187,8 @@ function roadway({ quad, corners }, world, track, z, tick, material) {
       quad(front.rail[left], front.rail[right], rear.rail[nextRight], rear.rail[nextLeft], col, -11, uv)
     }
     const width = front.width, next = rear.width
+    if (coil) quad(at(z, 0, -.36), front.inner, rear.inner, at(end, 0, -.36),
+      tint, verge, [0, z, s * vergeStart, end])
     quad(front.inner, front.outer, rear.outer, rear.inner, tint, verge,
       [s * vergeStart, z, front.u, end, s * vergeStart, rear.u])
     const left = width + taper,
@@ -1120,7 +1213,7 @@ function roadway({ quad, corners }, world, track, z, tick, material) {
       [s * left, z, s * outerShore, end, s * right]
     )
     if (id === 1 && (track.circuit ?? id) === id) desertRails(quad, at, s, z, section.shelf, corners)
-    if (night) {
+    if (night && !custom) {
       quad(
         at(z, s * width, -0.18, corners[0]),
         at(z, s * width, -0.34, corners[1]),
@@ -1144,7 +1237,7 @@ function roadway({ quad, corners }, world, track, z, tick, material) {
       band(7, 10, crown)
     }
     band(10, 11, night ? 0xbf8aff : canyon ? 0xffebc0 : white)
-    if (first.post && mod(z, 6) === 0) {
+    if (!coil && first.post && mod(z, 6) === 0) {
       // Fold the post and reflector into the beam before retiring them.
       const k = first.post
       let corner = 0
@@ -1200,15 +1293,10 @@ function roadway({ quad, corners }, world, track, z, tick, material) {
   }
 }
 
-function scenery(
-  { quad, billboard, atlas, distance, vectors },
-  world,
-  w,
-  p,
-  start,
-  t
-) {
+function scenery(draw, world, w, p, start, t) {
+  const { quad, billboard, atlas, distance, vectors } = draw
   const { track } = w
+  const stage = track.world && worldModel(draw, world, w, p, t)
   const { at, frame, sideLimit, layout, end, orbit } = world
   const { id, length } = track
   const night = id === 2
@@ -1217,7 +1305,7 @@ function scenery(
   const accent = trim || (night ? 0x63fbff : canyon ? 0xffc143 : 0xff3d50)
   const support = night ? 0x392563 : canyon ? 0x864835 : 0xe5ebff
   const visible = []
-  visibleSites(landmarks(track, layout), length, start, end, (site, z) => visible.push({ site, z }))
+  if (!track.world) visibleSites(landmarks(track, layout), length, start, end, (site, z) => visible.push({ site, z }))
   for (let i = visible.length - 1; i >= 0; i--) {
     const { site, z } = visible[i]
     if (reserved(track,z,site.radius+2)) continue
@@ -1228,18 +1316,8 @@ function scenery(
     const y = layout.height(z, side, site.x)
     const feet = at(z, x, y)
     if (feet[2] < -1 || Math.abs(feet[0]) > feet[2] * sideLimit + h * 1.4) continue
-    const floor = (u, v) => at(z + v, x + u, layout.height(z + v, side, Math.abs(x + u)) + 0.1)
     const shade = (u, v, r, depth, alpha) =>
-      quad(
-        floor(u - r, v + depth),
-        floor(u + r, v + depth),
-        floor(u + r, v - depth),
-        floor(u - r, v - depth),
-        night ? 0x08041e : 0x172036,
-        -4,
-        footprint,
-        alpha
-      )
+      bankShade(quad, world, z + v, x + u, r, depth, night ? 0x08041e : 0x172036, alpha)
     const r = site.radius
     const shadeStrength = visibility(z - p.d, 149, world)
     if (shadeStrength) {
@@ -1283,11 +1361,16 @@ function scenery(
     // The stands are the widest fixtures. Include the waving flags,
     // spectators and glows beyond their roof and the projecting signal.
     if (orbit && stripMargin(world, z - 2, z + 2) > 20) continue
+    if (track.world && occupiedStage(track, z)) continue
     const gate = gateAt(track, z)
     if (gate) gantry(quad, at, w, z, t, f.z, world.compact, vectors)
     if (z % 33 === 0 && sector > 51 && sector < gateSpacing - 18 && Math.abs(curve(track, z)) > 0.51) {
       const dir = Math.sign(curve(track, z))
       beacon({ quad, billboard }, at, z, -dir)
+    }
+    if (stage) {
+      worldGrid(stage, z, section, sector, gate, rand)
+      continue
     }
     const stand = sector >= 6 && sector < standLength && z % 9 === 0
       ? terrace(quad, vectors, at, layout, w, z, t, rand, world)
@@ -1330,7 +1413,7 @@ function scenery(
 
 // The prize rolls on a transverse axis and squashes briefly at each bounce.
 // Its markings travel with the mesh, including after a side-wall rebound.
-function ball({ quad, billboard }, { at, compact }, b, t, tick, id) {
+function ball({ quad, billboard }, { at, compact }, b, t, tick, track) {
   const x = b.x * roadHalfWidth,
     z = b.d
   if (b.burst) {
@@ -1373,7 +1456,8 @@ function ball({ quad, billboard }, { at, compact }, b, t, tick, id) {
   const c = Math.cos(spin),
     s = Math.sin(spin)
   const steps = compact ? 12 : 20
-  const color = [0xff285b, 0xffab20, 0xbc33ff, 0x3685fe, 0xff4c1d, 0x12f2b8][id]
+  const theme = track.world && daylight[track.circuit]
+  const color = theme ? theme.trim : [0xff285b, 0xffab20, 0xbc33ff, 0x3685fe, 0xff4c1d, 0x12f2b8][track.id]
   let prev
   for (let v = 0; v <= steps / 2; v++) {
     const latitude = ((v * 2) / steps - 0.5) * Math.PI
@@ -1400,8 +1484,9 @@ function ball({ quad, billboard }, { at, compact }, b, t, tick, id) {
           B,
           C,
           D,
-          color,
-          -14,
+          theme && (v === 1 || v === steps / 2 || v === steps / 4) ? theme.sun :
+            theme && (j + v) % 5 === 0 ? theme.road : color,
+          theme ? -5 : -14,
           [(j - 1) / steps, ((v - 1) * 2) / steps, j / steps, (v * 2) / steps],
           1,
           N,

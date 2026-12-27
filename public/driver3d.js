@@ -1,3 +1,4 @@
+import {clearCoat} from './illumination.js'
 import {coordinates,clipDepth} from './lighting.js'
 import {bones, vertexStride, surfaceBits, surfaceMask, meshIndices} from './sculpt.js'
 
@@ -36,8 +37,18 @@ void main(){
 // @endglsl
 }`
 
-// Reflection strips from the light tent are compiled only for the
-// gallery. The shared world shader keeps its original branches.
+// Track paint reflects the same sky colour and moving light as the
+// scenery. Keep the studio light tent exclusive to gallery renders.
+const raceCoat=`
+// @glsl
+  if(part==1||part==2)color+=fog*(.046+.18*rim)*sky;
+  if(part==4){
+    float level=R.y+.12*dot(R.xz,L.xz);
+    vec3 horizon=mix(fog*.16+.042,fog*.52+vec3(.28,.32,.385),smoothstep(-.22,.21,level));
+    color=mix(color*1.12,horizon,.063+.39*rim);
+    color+=halo*.57+finishLight(R,L,fog)+vec3(1.,.947,.81)*(.78*sheen(Hn,92.)+.15*sheen(Hn,12.));
+// @endglsl
+  }else `
 const lacquer=`if(mood.w>0. && part==4){
 // @glsl
     float gloss=pow(max(0.,1.-nv),3.);
@@ -57,7 +68,7 @@ const lacquer=`if(mood.w>0. && part==4){
     color=base*(.57+.52*direct)+vec3(.039,.036,.04)*(.56*rim+.31*sky)+vec3(.35,.34,.48)*sheen(Hn,22.)*.15;
 // @endglsl
   }else `
-const surface=(coat='')=>`#version 300 es
+const surface=coat=>`#version 300 es
 // @glsl
 precision highp float;
 precision highp int;
@@ -91,6 +102,7 @@ float pile(vec2 uv,float width){
   return mix(mix(a.x,a.y,f.x),mix(a.z,a.w,f.x),f.y)-.5;
 }
 
+${coat===raceCoat?clearCoat:''}
 vec3 rolloff(vec3 c){
   vec3 d=max(vec3(0.),c-.77);
   return min(c,.77)+d/(1.+3.9*d);
@@ -187,18 +199,27 @@ void main(){
   pixel=vec4(color,1.);
 // @endglsl
 }`
-export const driverProgram=[project,surface()]
+export const driverProgram=[project,surface(raceCoat)]
 export const studioProgram=[project,surface(lacquer)]
 
 export function players(gl, loc, cast, raceShell) {
   const saved=new WeakMap()
   function buffer(mesh){
     const existing=saved.get(mesh)
-    if(existing)return existing
+    if(existing){
+      if(mesh.streamVertices){
+        // Animated landmarks share one studio buffer. Replace only the
+        // live prefix and keep every static driver and kart resident.
+        gl.bindBuffer(gl.ARRAY_BUFFER,existing.vbo)
+        gl.bufferSubData(gl.ARRAY_BUFFER,0,mesh.vertices,0,mesh.streamVertices*vertexStride)
+      }
+      return existing
+    }
     const vao=gl.createVertexArray()
     gl.bindVertexArray(vao)
-    gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer())
-    gl.bufferData(gl.ARRAY_BUFFER,mesh.vertices,gl.STATIC_DRAW)
+    const vbo=gl.createBuffer()
+    gl.bindBuffer(gl.ARRAY_BUFFER,vbo)
+    gl.bufferData(gl.ARRAY_BUFFER,mesh.vertices,mesh.streamVertices?gl.DYNAMIC_DRAW:gl.STATIC_DRAW)
     const bytes = Float32Array.BYTES_PER_ELEMENT
     let offset = 0
     for (let i = 0; i < 3; i++) {
@@ -210,7 +231,7 @@ export function players(gl, loc, cast, raceShell) {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer())
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,meshIndices(mesh),gl.STATIC_DRAW)
     gl.bindVertexArray(null)
-    const item={vao,count:mesh.indexCount}
+    const item={vao,vbo,count:mesh.indexCount}
     saved.set(mesh,item)
     return item
   }
@@ -238,7 +259,7 @@ export function players(gl, loc, cast, raceShell) {
         gl.uniform1f(opacity,alpha)
         previous = alpha
       }
-      gl.drawElements(gl.TRIANGLES,mesh.count,gl.UNSIGNED_SHORT,0)
+      gl.drawElements(gl.TRIANGLES,asset?.streamVertices?asset.streamVertices*1.5:mesh.count,gl.UNSIGNED_SHORT,0)
     }
     if(clip)gl.uniform1i(clipLocation,false)
     gl.bindVertexArray(null)

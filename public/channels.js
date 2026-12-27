@@ -5,6 +5,7 @@ import { gapAt, deckLift, rampLength } from './gaps.js'
 import { clamp, mix, smooth } from './math.js'
 import {rearTrack} from './chassis.js'
 import { roadHalfWidth } from './track.js'
+import { surfaceFrame } from './gravity.js'
 
 function elevation(f, d, r) {
   if (r.route === glacier) return bermHeight(f, d, r.x)
@@ -159,9 +160,13 @@ export function routed(world, track, r) {
   const f=r.route && junction(track,r.d)
   if (!f) {
     const g=gapAt(track,r.d,rampLength+2,2)
-    if (!g) return {space:world,actor:r}
-    const at=(u,x,h=0)=>world.at(u,x,h+deckLift(track,u))
-    return {space:{...world,at},actor:{...r,overGap:r.d>=g.start && r.d<g.end}}
+    const coil = world.coilRoad && world.coilRoad.actor(r)
+    if (!g && !coil && !world.sphere) return {space:world,actor:r}
+    const at = g ? (u,x,h=0)=>world.at(u,x,h+deckLift(track,u)) : coil || world.at
+    const frame = coil || world.sphere
+      ? u => surfaceFrame(world.frame(u), at, u, r.x * roadHalfWidth) : world.frame
+    const actor = g ? {...r,overGap:r.d>=g.start && r.d<g.end} : r
+    return {space:{...world,at,frame},actor}
   }
   const {d,route}=r
   const q=channel(f,d,route)
@@ -193,7 +198,8 @@ export function routed(world, track, r) {
     const left = bank(-half), right = bank(half)
     const slope = (right - left) / (2 * half)
     const bankLift = bank(0) - (left + right) * .5
-    return { ...part, s: dx / length, c: dz / length, slope, bankLift, grade: (ahead[1] - back[1]) * .5 }
+    const local = { ...part, s: dx / length, c: dz / length, slope, bankLift, grade: (ahead[1] - back[1]) * .5 }
+    return world.sphere ? surfaceFrame(local, at, u, x) : local
   }
   const actor={...r,x:r.x*q.scale,boxX:(r.boxX??0)*q.scale,
     deploy: deployment(f, d)}

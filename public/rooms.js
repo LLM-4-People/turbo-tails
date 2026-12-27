@@ -1,8 +1,9 @@
-import { minRacers, maxRacers, racersFor, circuits, cars, mod } from './track.js'
+import { minRacers, maxRacers, racersFor, circuits, cars } from './track.js'
 import { ballot, canStart, codeSize, cupLocked, reactions, roomErrors, roomSymbols } from './paddock.js'
 import { cleanPlayer, driverLabel } from './game.js'
 import { cupActive, cupStandings } from './cup.js'
-import { lineup, pointsTable } from './playlist.js'
+import { teamsFor } from './contest.js'
+import { lineup, mapClass, pointsTable } from './playlist.js'
 import { hasRaceRules, publishedRules } from './race-editor.js'
 import * as words from './dictionary.js'
 import { tr } from './i18n.js'
@@ -39,7 +40,6 @@ export function field(options, humans, held = 0) {
 }
 
 export function roomScreens({ icon, button, action, avatar, course, details }) {
-  const panorama = (i) => 'map' + mod(i, circuits.length + 1)
   const to = (name, label, symbol, extra = '') =>
     button(name, '', symbol, 'pitIcon', 'aria-label="' + label + '" title="' + label + '" ' + extra)
 
@@ -98,13 +98,13 @@ export function roomScreens({ icon, button, action, avatar, course, details }) {
         <span class="gridCount"><i>${code}<span>${skins.length} / ${total}</span></i>${label}</span>
         ${icon('caret-right')}`,
           '',
-          'pitTile publicRace ' + panorama(options.circuit),
+          'pitTile publicRace ' + mapClass(options.circuit),
           `aria-label="${tr(words.roomJoinListing, code, race, skins.length, total, info)}"`
         )
       })
       .join('')
   }
-  function roster(state, first, active, { label, info, total }) {
+  function roster(state, table, active, { label, info, total }) {
     const { room, me, host, remove, panel } = state
     const heading = tr(words.driverCount, total)
     const expanded = panel === 'grid'
@@ -118,7 +118,8 @@ export function roomScreens({ icon, button, action, avatar, course, details }) {
             'pitView',
             `aria-pressed="${expanded}" aria-label="${tr(words.roomViewAllPlayers, heading, info)}"`
           )
-    const points = first ? tr(words.roomCupTotal) : tr(words.roomFinishPoints, total)
+    const positions = room.options.format === 'leapfrog' ? teamsFor(total) : total
+    const points = table ? tr(words.roomCupTotal) : tr(words.roomFinishPoints, positions)
     const max = Math.max(...room.members.map((p) => p.points))
     const rows = room.members
       .map((p, i) => {
@@ -128,7 +129,9 @@ export function roomScreens({ icon, button, action, avatar, course, details }) {
         const status = i === 0 ? tr(words.roomHost) : p.ready ? tr(words.roomReady) : tr(words.notReady)
         const seat = driverLabel({ id: active ? p.slot : i })
         const role = mine ? tr(words.roomYourKart, cars[pilot.car]) : cars[pilot.car]
-        const leader = first ? first.id === p.slot : max && p.points === max
+        const leader = table
+          ? table[0].id === p.slot || table.some(row => row.place === 1 && row.id === p.slot)
+          : max && p.points === max
         const pair = `<div class="pitPair">${avatar(pilot)}<i class="pos${pilot.car}"></i><em>${seat}</em></div>`
         const line =
           remove === p.id
@@ -165,7 +168,7 @@ export function roomScreens({ icon, button, action, avatar, course, details }) {
               '</small>' +
               (mine === i ? icon('check') : ''),
             '',
-            'ballot ' + panorama(i),
+            'ballot ' + mapClass(i),
             'aria-pressed="' + (mine === i) + '"'
           )
         )
@@ -208,14 +211,16 @@ export function roomScreens({ icon, button, action, avatar, course, details }) {
         .map((p, i) => {
           const badge = role(p)
           const driver = badge.kind === 'player' && !badge.self ? tr(words.driver) : badge.text
-          return `<li data-kind="${badge.kind}" title="${badge.text} · ${p.name}" class="rowPilot${badge.self ? ' self' : ''}">
-          <b>${i + 1}</b>${avatar(p)}
-          <span><b>${p.name}</b><small>${driver} · +${p.award}</small></span>
+          const place = p.place ?? i + 1
+          const team = p.team == null ? '' : tr(words.hudTeam, p.team + 1) + ' · '
+          return `<li data-kind="${badge.kind}" data-rank="${place}" title="${badge.text} · ${p.name}" class="rowPilot${badge.self ? ' self' : ''}">
+          <b>${place}</b>${avatar(p)}
+          <span><b>${p.name}</b><small>${driver} · ${team}+${p.award}</small></span>
           <strong>${pointsLabel(p.points)}</strong>
         </li>`
         })
         .join('')}</ol>
-      ${pointsTable(table.length)}`
+      ${pointsTable(table.length, table[0].team == null ? undefined : 'leapfrog')}`
   }
   function lobby(state) {
     const { room, me, host, panel, remove, links, share, controls, confirmRules } = state
@@ -246,7 +251,7 @@ export function roomScreens({ icon, button, action, avatar, course, details }) {
     const mosaic =
       track < 0
         ? '<span class="pitMosaic">' +
-          candidates.map((i) => '<i class="' + panorama(i) + '"></i>').join('') +
+          candidates.map((i) => '<i class="' + mapClass(i) + '"></i>').join('') +
           '</span>'
         : ''
     const round = options.playlist
@@ -268,14 +273,16 @@ export function roomScreens({ icon, button, action, avatar, course, details }) {
       return controls
     }
     const lead = table && role(table[0])
-    const badge = lead && `<em data-kind="${lead.self ? 'self' : lead.kind}">${lead.text}</em>`
-    return `<div class="race-line raceBanner ${panorama(track)}">
+    const team = table?.[0].team
+    const leader = team == null ? table?.[0].name : tr(words.hudTeam, team + 1)
+    const badge = lead && team == null ? `<em data-kind="${lead.self ? 'self' : lead.kind}">${lead.text}</em>` : ''
+    return `<div class="race-line raceBanner ${mapClass(track)}">
       ${mosaic}<div><small>${winner ? tr(words.roomCupWinner) : round}</small>
-      <b>${winner ? winner.name : chosen}</b>${winner ? badge : ''}
+      <b>${winner ? leader : chosen}</b>${winner ? badge : ''}
       <span>${details(options)}</span></div>
       ${
         active
-          ? `<div class="pitLeader">${icon('trophy')}<span>${table[0].name}</span>${badge}</div>`
+          ? `<div class="pitLeader">${icon('trophy')}<span>${leader}</span>${badge}</div>`
           : button(
               'copycode',
               '<span class="code">' + room.code + '</span>' + icon('copy'),
@@ -286,7 +293,7 @@ export function roomScreens({ icon, button, action, avatar, course, details }) {
       }
     </div>
     <div class="paddock${panel === 'grid' ? ' expanded' : ''}">
-      <section>${roster(state, table?.[0], active, grid)}
+      <section>${roster(state, table, active, grid)}
         <div class="pitRadio">${reactions.map(([, symbol], i) => to('react-' + i, reactionText(i), symbol)).join('')}
           <output role="status" id="radio">${room.recovering ? tr(words.roomPlayerReconnecting) : confirmRules ? tr(words.roomRulesChanged) : grid.bots ? tr(words.roomFillGrid) : tr(words.roomFullGrid)}</output>
         </div>

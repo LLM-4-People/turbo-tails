@@ -8,11 +8,12 @@ import { inputSession } from './input-session.js'
 import { raceSound } from '../public/soundscape.js'
 import { mixLevels } from '../public/sound-options.js'
 import { hz, fromSeed } from '../public/track.js'
+import { tyreSlip } from '../public/traction.js'
 import { createFoley } from '../public/foley.js'
 
 // Inspect the control signals of the same three continuous voices in
 // each environment. The separate browser suite measures real audio.
-test('the waterline silences spray and a rising kart unloads the pumps before a single exit', () => {
+function roadProbe() {
   const w = createGame(35544, { circuit: 0 }, [{}])
   const p = w.players[0]
   const dive = w.track.voyages.find((f) => f.kind === water)
@@ -26,6 +27,7 @@ test('the waterline silences spray and a rising kart unloads the pumps before a 
   }
   const ctx = { currentTime: 0, createBiquadFilter: () => node, createStereoPanner: () => node }
   const voices = [],
+    signals = [],
     bursts = [],
     hits = []
   const meter = () => ({
@@ -58,8 +60,9 @@ test('the waterline silences spray and a rising kart unloads the pumps before a 
         const id = voices.length
         voices.push(0)
         return {
-          set(hz) {
-            voices[id] = hz
+          set(...values) {
+            signals[id] = values
+            voices[id] = values[0]
           },
         }
       },
@@ -67,11 +70,11 @@ test('the waterline silences spray and a rising kart unloads the pumps before a 
   }
   const levels = mixLevels({ sound: true, effects: true, engineVolume: 0 })
   const mixer = raceSound(ctx, studio, levels, createFoley(fromSeed(35544)))
-  function pose(route, d, altitude = 0, trim = 0, terrain = route === water ? 0 : -1) {
+  function pose(route, d, altitude = 0, trim = 0, terrain = route === water ? 0 : -1, v = 60) {
     ctx.currentTime += 0.7
     w.tick += 42
     Object.assign(p, {
-      v: 60,
+      v,
       d,
       route,
       altitude,
@@ -80,6 +83,106 @@ test('the waterline silences spray and a rising kart unloads the pumps before a 
     })
     return mixer.drive(w, [0], true)
   }
+  return { w, p, pose, signals, ctx, mixer, voices, bursts, hits, score, listeners, dive, flight }
+}
+
+function tyreVoice({ terrain, v, d = 120, ...motion } = {}) {
+  const { p, pose, signals } = roadProbe()
+  Object.assign(p, motion)
+  const scene = pose(0, d, 0, 0, terrain, v)
+  assert.equal(signals.length, 3)
+  assert.ok(signals.every(layer => layer.every(Number.isFinite)))
+  assert.equal(scene.scrub, tyreSlip(p))
+  const [tone, q, level, pan, rate] = signals[2]
+  return { tone, q, level, pan, rate }
+}
+
+test('dry tread narrows and grows with slip, speed and strut compression on the same voice', () => {
+  const coast = tyreVoice()
+  const turn = tyreVoice({ steer: 0.6, tire: 43 })
+  const skid = { steer: 1, tire: 64 }
+  const lock = tyreVoice(skid)
+  assert.ok(lock.level > turn.level && turn.level > coast.level)
+  assert.ok(lock.q > turn.q && turn.q > coast.q)
+  assert.ok(lock.tone < coast.tone)
+  const slow = tyreVoice({ ...skid, v: 8 })
+  assert.ok(slow.level < turn.level && slow.rate < turn.rate)
+  const light = tyreVoice({ ...skid, heave: 0.09 })
+  const heavy = tyreVoice({ ...skid, heave: -0.09 })
+  assert.ok(light.level < lock.level && heavy.level > lock.level)
+  assert.ok(tyreVoice({ ...skid, roll: 0.09 }).pan < 0)
+  assert.ok(tyreVoice({ ...skid, roll: -0.09 }).pan > 0)
+  assert.equal(tyreVoice({ ...skid, jump: 24, air: 24 }).level, 0)
+  assert.equal(tyreVoice({ ...skid, rescue: 24 }).level, 0)
+  assert.equal(tyreVoice({ ...skid, v: 0 }).level, 0)
+})
+
+test('water, sand and ice soften the narrow dry slide and keep their own resonances', () => {
+  const skid = { steer: 1, tire: 64 }
+  const dry = tyreVoice(skid)
+  const wet = tyreVoice({ ...skid, terrain: 0 })
+  const sand = tyreVoice({ ...skid, terrain: 1 })
+  const ice = tyreVoice({ ...skid, terrain: 2 })
+  for (const voice of [wet, sand, ice]) assert.ok(voice.q < dry.q)
+  assert.ok(sand.tone < wet.tone && wet.tone < ice.tone)
+  assert.ok(ice.tone < 3200)
+  // Isolate the tread oscillation from the wind that also changes with distance.
+  const first = dry.tone - tyreVoice().tone
+  const next = tyreVoice({ ...skid, d: 123 }).tone - tyreVoice({ d: 123 }).tone
+  assert.ok(Math.abs(first - next) > 20)
+})
+
+test('an uneven kerb loads the outside tyre and keeps the mixer bounded through a race', () => {
+  const { w, p, pose, signals } = roadProbe()
+  for (const side of [-1, 1]) {
+    const edge = { x: side * 0.97 }
+    const inward = tyreVoice({ ...edge, roll: 0.16 * side })
+    const outward = tyreVoice({ ...edge, roll: -0.16 * side })
+    assert.ok(outward.level > inward.level)
+  }
+  const random = fromSeed(84721)
+  for (let i = 0; i < 512; i++) {
+    p.steer = 2 * random() - 1
+    p.slide = random()
+    p.tire = 128 * p.steer
+    p.heave = 0.25 * random() - 0.125
+    p.pitch = 0.24 * random() - 0.12
+    p.roll = 0.34 * random() - 0.17
+    p.rollRate = 2 * random() - 1
+    p.x = Math.sign(p.roll) * 0.97
+    pose(0, random() * w.end, 0, 0, i % 4 - 1, random() * 115)
+    for (const [pitch, q, level, pan, rate] of signals) {
+      assert.ok(pitch > 0 && pitch < 8000 && q > 0 && q < 10)
+      assert.ok(level >= 0 && level <= 1.5 && Math.abs(pan) <= 1 && rate > 0)
+    }
+  }
+})
+
+test('regaining grip briefly loads the low road voice without firing another impact', () => {
+  function change(slide) {
+    const { w, p, pose, signals, mixer, ctx, hits, bursts } = roadProbe()
+    if (slide) Object.assign(p, { steer: 1, tire: 64 })
+    pose(0, 120)
+    Object.assign(p, { steer: 0, tire: 0 })
+    const levels = []
+    for (const elapsed of [3, 4, hz]) {
+      w.tick += elapsed
+      ctx.currentTime += elapsed / hz
+      mixer.drive(w, [0], true)
+      levels.push({ body: signals[0][2], road: signals[2] })
+    }
+    assert.equal(hits.length + bursts.length, 0)
+    return levels
+  }
+  const dry = change(false), coast = change(true)
+  assert.deepEqual(coast[0].road, dry[0].road)
+  assert.ok(coast[0].body > dry[0].body)
+  assert.ok(coast[1].body - dry[1].body < coast[0].body - dry[0].body)
+  assert.deepEqual(coast[2], dry[2])
+})
+
+test('the waterline silences spray and a rising kart unloads the pumps before a single exit', () => {
+  const { w, p, pose, ctx, mixer, voices, bursts, hits, score, listeners, dive, flight } = roadProbe()
   pose(water, dive.start)
   const surface = pose(water, dive.start + 4)
   assert.ok(surface.spray && bursts.length)
@@ -137,6 +240,13 @@ test('the waterline silences spray and a rising kart unloads the pumps before a 
   pose(water, dive.start + 104)
   assert.ok(score.value < -3)
   const second = w.players[1]
+  // A spectator cut from a submerged kart to dry tarmac is not a surfacing.
+  const exits = hits.filter(id => id === 9).length
+  w.tick += 3
+  ctx.currentTime += 0.05
+  mixer.drive(w, [1], true)
+  assert.equal(hits.filter(id => id === 9).length, exits)
+  assert.equal(voices.length, 3)
   const together = () => {
     w.tick += 3
     ctx.currentTime += 0.05

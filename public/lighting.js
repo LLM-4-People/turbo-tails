@@ -23,10 +23,11 @@ export const coordinates = shadowCoordinates + `
 // @glsl
 uniform vec3 plane;
 float reflectPoint(inout vec3 p,bool falling){
-  float road=dot(plane,vec3(1.,p.x,p.z));
-  float y=p.y;
-  p.y=2.*road-y;
-  return falling?y-road:0.;
+  // Reflect about the inclined surface normal so tyre contact is fixed.
+  vec3 n=vec3(-plane.y,1.,-plane.z);
+  float h=dot(n,p)-plane.x;
+  p-=n*(2.*h/dot(n,n));
+  return falling?h:0.;
 }
 // @endglsl
 `
@@ -61,18 +62,30 @@ float sunlight(vec3 p){
   vec2 edge=abs(s.xy-.5);
   float fade=1.-smoothstep(.35,.497,max(edge.x,edge.y));
   if(fade<=0.)return 1.;
-  s.z-=.00115;
-  vec3 d=vec3(.0011,.00039,0.);
-  float light=texture(shade,s+d.xyz)+texture(shade,s-d.xyz)+texture(shade,s+d.yxz*vec3(1.,-1.,0.))+texture(shade,s-d.yxz*vec3(1.,-1.,0.));
-  return mix(1.,light*.25,fade);
+  // Linear depth comparisons fold a separable tent into four taps.
+  // Keeping the weights continuous at cell edges avoids crawling shadows.
+  vec2 size=vec2(textureSize(shade,0));
+  vec2 f=fract(s.xy*size-.5);
+  vec2 w=1.+2.*f;
+  vec2 lo=s.xy+((f-1.)/(4.-w)-f)/size;
+  vec2 hi=s.xy+(1.+f/w-f)/size;
+  float z=s.z-.00028;
+  vec2 row=mix(vec2(texture(shade,vec3(lo,z)),texture(shade,vec3(lo.x,hi.y,z))),
+               vec2(texture(shade,vec3(hi.x,lo.y,z)),texture(shade,vec3(hi,z))),w.x*.25);
+  return mix(1.,mix(row.x,row.y,w.y*.25),fade);
 }
 vec3 reflected(float ripple,vec3 sky){
   if(!reflection)return sky;
   vec2 p=vec2(view.x-lens.w*view.y,view.y+lens.w*view.x);
   vec2 uv=.5+.5*(p*lens.xy/view.z+vec2(0.,lens.z));
-  uv+=vec2(.28,1.)*ripple;
-  vec4 sampleColor=texture(bounce,uv);
-  return mix(sky,sampleColor.rgb,sampleColor.a);
+  uv+=vec2(.28,1.)*(ripple/(1.+.014*view.z));
+  vec4 c=texture(bounce,uv);
+  // The filtered mirror already contains premultiplied edge coverage.
+  // Fade clamped borders into sky and retain the local colour of the light.
+  vec2 edge=abs(uv-.5);
+  float weight=1.-smoothstep(.46,.5,max(edge.x,edge.y));
+  vec3 tint=vec3(.77,.8,.85)+.14*sky+.14*sun*lightDir.y;
+  return sky+weight*(c.rgb*tint-sky*c.a);
 }
 // @endglsl
 `
@@ -231,7 +244,9 @@ void main(){
   vec3 halo=bloom(unit*3.,.52)*.56+bloom(unit*13.,2.25)*.44;
   bool dusk=circuit==1 || circuit==7;
   bool city=circuit==2 || circuit==8;
-  c+=halo*(city?.65:.32)*(1.-c*.58);
+  // Scatter into the available headroom of each channel. A broad
+  // sunlit surface can then keep its hue and its fine tonal detail.
+  c+=halo*(city?.65:.29)*(1.-c);
   if(exposure.x<1.){
     float shafts=textureLod(glow,uv,1.42).a;
     vec3 tint=city?vec3(.11,.08,.24):circuit==3?vec3(.12,.26,.34):
@@ -241,20 +256,19 @@ void main(){
     if(circuit==9)tint=vec3(.07,.24,.25);
     if(circuit==10)tint=vec3(.47,.12,.02);
     if(circuit==11)tint=vec3(.16,.07,.29);
-    c+=tint*shafts*(1.-.86*c)*(1.-exposure.x);
+    c+=tint*shafts*(1.-c)*(1.-exposure.x);
   }
   // The shaft mask lets a bridge, ridge or canopy block the entire flare.
   if (veil>0.) {
     vec2 delta=(uv-sunPosition.xy)*vec2(weather.w,1.);
     float r=length(delta);
-    float peak=.98*exp(-68.*r*r)+.55*exp(-3.9*r);
-    float flare=.081*exp(-80.*abs(delta.y)-1.4*abs(delta.x));
-    float arc=length(delta*.84);
-    float ring=exp(-1950.*pow(abs(arc-.24),2.));
-    vec3 spectrum=vec3(0.);
-    if(ring>0.)spectrum=.5+.5*cos(vec3(2.,4.,6.)+arc*84.);
-    vec3 colour=(circuit==11?vec3(.59,.71,1.):vec3(1.,.76,.38))*(peak+flare)+spectrum*.13*ring;
-    c+=veil*(colour+.125)*(1.-.62*c);
+    float peak=1.08*exp(-142.*r*r)+.54*exp(-5.8*r);
+    float flare=.13*exp(-122.*abs(delta.y)-2.1*abs(delta.x));
+    float arc=r*.84;
+    float ring=exp(-1950.*(arc-.24)*(arc-.24));
+    vec3 colour=(circuit==11?vec3(.59,.71,1.):vec3(1.,.76,.38))*(peak+flare);
+    if(ring>.001)colour+=.065*ring*(1.+cos(vec3(2.,4.,6.)+arc*84.));
+    c+=veil*(colour+.025)*(1.-.89*c);
   }
   // The free surface crosses the camera. Refract the rendered scene
   // through the curls of the draining film, leaving the line legible.
@@ -276,15 +290,17 @@ void main(){
   if(amount>.01){
     float mask=smoothstep(.25,.54,max(abs(d.x),abs(d.y)));
     if(weather.x==1. && mask>.01) {
-      vec2 q=uv*vec2(weather.w,1.)*1.69;
-      vec4 bead=texture(field,q+vec2(.0,weather.z*.00047));
+      vec2 q=uv*vec2(weather.w*1.91,1.48)+vec2(.0,weather.z*.00047);
+      q+=.032*sin(q.yx*15.);
+      vec4 bead=texture(field,q);
+      bead.b*=.36+.76*bead.a+.67*bead.g;
       float cycle=fract(bead.a+weather.z*.0063);
       float lens=smoothstep(.0,.21,cycle)*smoothstep(.0,.29,1.-cycle);
       float a=mask*amount*lens*(1.-smoothstep(.22,.32,bead.b));
       if(a>.002){
         vec2 center=fract(q*8.)-.5;
         vec3 bent=fetchColor(uv+vec2(.015,-.022)-center*.18);
-        c=mix(c,bent*.75+.53*smoothstep(.16,.3,bead.b),a*.79);
+        c=mix(c,bent*.83+(.25+center.y)*smoothstep(.16,.3,bead.b),a*.79);
       }
     }else if((weather.x==4.||weather.x==5.)&&mask>.07) {
       float frost=texture(field,uv*vec2(weather.w,1.)*1.7).r;
@@ -387,6 +403,9 @@ export function pipeline(gl, [shadow, bright, output], elements) {
   scene(64,64)
   radiance(16,16)
   gl.bindFramebuffer(fb, null)
+  // Use the actual projected depth slope of each caster, including
+  // split views whose texels have twice the footprint.
+  gl.polygonOffset(1.35, 2)
   shadow.use()
   gl.uniform1i(shadow('grid2'), 9)
   gl.uniform1i(shadow('wilds'), 10)
@@ -406,8 +425,10 @@ export function pipeline(gl, [shadow, bright, output], elements) {
     shadow.use()
     gl.uniform3fv(shadow('lightDir'), light)
     gl.uniform1i(shadow('mirrorView'), 0)
+    gl.enable(gl.POLYGON_OFFSET_FILL)
     if (castStart < count) elements(castStart, count)
     racers?.(1)
+    gl.disable(gl.POLYGON_OFFSET_FILL)
     // Scale the mirror with the seat so compact views keep reflecting
     // the same karts and scenery when the frame budget changes.
     if (reflects) {

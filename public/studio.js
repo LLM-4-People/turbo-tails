@@ -10,6 +10,7 @@ import {createSchedule,link,matchesBuffer,releaseContext,resizeCanvas} from './p
 import {createRaster} from './raster.js'
 import {clamp,smooth} from './math.js'
 import {temperaments} from './persona.js'
+import { createLandmarkFrame } from './world-preview.js'
 
 const light = [-.49, .76, -.47], neutral = [.988, .976, 1]
 const badgeSize = 192
@@ -49,7 +50,7 @@ export function createStudio({ window = globalThis, signal, idleMs, size = 768 }
   const { garageFrame, raceShell, ground } = createGarage({ window, cast, raster })
   const stages = new WeakMap()
   const heads = [], sheets = []
-  let painter, lastThumbnail, prepared, context, palette
+  let painter, lastThumbnail, prepared, context, palette, landmarkFrame
 
   function panel(n) {
     const c = document.createElement('canvas')
@@ -324,7 +325,12 @@ export function createStudio({ window = globalThis, signal, idleMs, size = 768 }
 
   function stageActors(now,pads=[]){
     if (signal?.aborted) return
-    for(const canvas of document.querySelectorAll('canvas[data-driver],canvas[data-kart]')){
+    for(const canvas of document.querySelectorAll('canvas[data-driver],canvas[data-kart],canvas[data-landmark]')){
+      if (canvas.hasAttribute('data-landmark')) {
+        landmarkFrame ??= createLandmarkFrame(window, size, light, raster, rasterTile)
+        landmarkFrame(canvas, now, painter)
+        continue
+      }
       if (canvas.hasAttribute('data-kart')) {
         garageFrame(canvas,now,pads,painter,size,light)
         continue
@@ -335,6 +341,7 @@ export function createStudio({ window = globalThis, signal, idleMs, size = 768 }
   }
 
   function dispose() {
+    landmarkFrame = undefined
     cast.dispose()
     closeStudio()
     heads.length = 0

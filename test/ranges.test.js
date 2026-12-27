@@ -1,19 +1,29 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { makeTrack, nearby, shoreline, terrainAt, terrainLine } from '../public/track.js'
+import { makeTrack, nearby, shoreline, terrainAt, terrainLine, visibleObjects } from '../public/track.js'
 
 test('nearby includes complete rows at the far edge and revisits a crossed row after a correction', () => {
   const objects = [80, 100, 103, 117, 130].flatMap((d) =>
     [-0.63, 0, 0.63].map((x) => ({ d, type: 'box', x }))
   )
-  const world = { track: { objects, rings: [] }, traps: [], event: -1, tick: 0 }
+  const rings = [80, 120, 130].map((d, index) => ({ d, index, type: 'ring' }))
+  const world = { track: { objects, rings }, traps: [], event: -1, tick: 0, end: 200 }
+  const rows = [...objects, ...rings]
   for (const cursor of [undefined, {}]) {
     for (const visual of [false, true]) {
       for (const d of [20, 100, 101, 103, 106, 118, 133, 100, 95, 102, 103, 12]) {
         const seen = []
         nearby(world, d, 17, (o) => seen.push(o), visual, cursor)
         const start = visual ? d - 3 : d
-        assert.deepEqual(seen, objects.filter((o) => start < o.d && o.d <= d + 17))
+        assert.deepEqual(seen, rows.filter((o) => start < o.d && o.d <= d + 17))
+        // Planning shares the collision cursor but sees three metres
+        // behind and skips boxes the driver has already collected.
+        const driver = { d, boxD: 100, boxX: 0 }
+        seen.length = 0
+        visibleObjects(world, driver, (o) => seen.push(o), 17, undefined, cursor)
+        assert.deepEqual(seen, rows.filter((o) =>
+          d - 3 < o.d && o.d <= d + 17 && !(o.d === driver.boxD && o.x === driver.boxX)
+        ))
       }
     }
   }

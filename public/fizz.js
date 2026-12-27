@@ -42,15 +42,21 @@ export function incomingBottle(w, p) {
   return 0
 }
 
+// The race and a driver's estimate of friendly fire use the same reach.
+export const shockRange = (p,r) => r !== p && samePath(r,p) && r.d - p.d < 80 && r.d - p.d > -18
+export const stormRange = (p,r) => r !== p && samePath(r,p) && Math.abs(r.d - p.d) < 48
+export function bottleRange(p,r,range) {
+  const d = r.d - p.d
+  return r !== p && samePath(r,p) && d >= -32 && d <= 55 && Math.abs(d) <= range
+}
+
 // One draw from all reachable rivals, in stable grid order. Never send two
 // bottles at a single kart. A shield or a well-timed jump can still save it.
 export function bottleTarget(w, p, range = conditions(w.track, p.d, w.tick, p.x, p.dazzle).range) {
   const rand = fromSeed(w.seed ^ Math.imul(w.tick, 796405) ^ Math.imul(7919, p.id + 1))
   let target, count = 0
   for (const r of w.players) {
-    const d = r.d - p.d
-    if (r === p || r.finish || r.immune || r.dizzy || !samePath(r, p) ||
-      d < -32 || d > 55 || Math.abs(d) > range || incomingBottle(w, r)) continue
+    if (r.finish || r.immune || r.dizzy || !bottleRange(p,r,range) || incomingBottle(w,r)) continue
     if (rand() * ++count < 1) target = r
   }
   return target

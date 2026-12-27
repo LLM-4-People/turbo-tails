@@ -1,3 +1,4 @@
+import { daylight } from './vista.js'
 import { sceneryModel } from './scenery-model.js'
 import { rampHeight, rampLength } from './gaps.js'
 import { bankLevel, bankLip, outerShore, shorelinePoint } from './environment.js'
@@ -135,7 +136,7 @@ function ramp(draw, world, z, t, gap) {
   }
 }
 
-function landing(draw, world, id, t, gap) {
+function landing(draw, world, id, t, gap, theme) {
   const { quad, billboard } = draw
   const { at, compact } = world
   const d = gap.end
@@ -181,7 +182,7 @@ function landing(draw, world, id, t, gap) {
         sheer(x, Math.min(h - 2, -5 + r * 1.5), 1 + r),
         sheer(x, Math.min(h - 3, -25), 2.5 + r),
       ]
-      const m = x > lip && (id === 0 || id === 4 || id === 5) ? (id === 4 ? -43 : -46) : rock[id]
+      const m = theme ? -34 : x > lip && (id === 0 || id === 4 || id === 5) ? (id === 4 ? -43 : -46) : rock[id]
       if (prev)
         for (let i = 1; i < 4; i++) {
           const [a, b, c, e] = [prev[i - 1], row[i - 1], row[i], prev[i]]
@@ -190,7 +191,7 @@ function landing(draw, world, id, t, gap) {
             b[0],
             c[0],
             e[0],
-            cliff[id],
+            theme ? theme.road : cliff[id],
             m,
             [a[1][0], a[1][1], c[1][0], c[1][1]],
             1,
@@ -356,10 +357,11 @@ export function ravine(draw, world, track, z, t, gap) {
   if (z < gap.start) return ramp(draw, world, z, t, gap)
   const { quad, billboard } = draw
   const { at, compact } = world
-  const lava = id === 4,
+  const theme = track.world && daylight[track.circuit]
+  const lava = !theme && id === 4,
     city = id === 2
   const r = z - gap.start
-  if (z === gap.end - 3) landing(draw, world, id, t, gap)
+  if (z === gap.end - 3) landing(draw, world, id, t, gap, theme)
   const bottom = (x, d) => at(d, x, -18 + 0.4 * Math.sin(x + t * 0.051 + d * 0.16))
   quad(
     bottom(-85, z),
@@ -367,23 +369,23 @@ export function ravine(draw, world, track, z, t, gap) {
     bottom(85, z + 3),
     bottom(-85, z + 3),
     lava || id === 0 ? 0xffffff : 0x7287b7,
-    lava ? 11 : city ? 5 : id === 1 ? 4 : 3,
+    theme ? 6 : lava ? 11 : city ? 5 : id === 1 ? 4 : 3,
     [-85, z, 85, z + 3]
   )
   for (const s of sides) {
     const seed = s * 9 + z * 0.017
-    if (r % 9 === 3) {
+    if (!theme && r % 9 === 3) {
       const x = 17 + 2.31 * Math.sin(seed)
       const h = [-0.8, 7, 6, 6, 1.9, 4][id] + Math.sin(seed * 4.41) * 3.3
       peak(draw, world, id, z, s * x, h, 3.6, seed, t)
       if (!compact) peak(draw, world, id, z, s * (x + 11), h + 5, 6, seed + 9, t)
     }
-    if (z === gap.end - 6 && (id === 4 || id === 5 || id === 0)) {
+    if (!theme && z === gap.end - 6 && (id === 4 || id === 5 || id === 0)) {
       const x = 13.3 + 0.73 * Math.sin(seed)
       const y = world.layout.height(gap.end, s, x) + 0.19
       waterfall(draw, world, id, gap.end, s, x, y, 2.06 + 0.33 * Math.sin(seed * 1.95), t)
     }
-    if (r === 6) {
+    if (!theme && r === 6) {
       const centre = gap.start + (gap.end - gap.start) * 0.54
       if (city) {
         // Traffic dashes across the canyon on two express routes below.
@@ -434,7 +436,7 @@ export function ravine(draw, world, track, z, t, gap) {
     }
     const x = (10.54 + Math.sin(seed * 8 + t * 0.037) * 1.83) * s
     const y = -3.48 + 2 * Math.sin(r + t * 0.045)
-    billboard(at(z, x, y), 7.92, 7.93, undefined, air[id], 0.68, -17)
+    billboard(at(z, x, y), 7.92, 7.93, undefined, theme ? theme.verge : air[id], 0.68, -17)
     // Broken gusts trace the ballistic envelope outside the driving width.
     const wake = (k, h) =>
       at(
@@ -463,7 +465,7 @@ export function ravine(draw, world, track, z, t, gap) {
         0.56,
         1.9,
         undefined,
-        lava ? gold : ice,
+        theme ? theme.trim : lava ? gold : ice,
         0.72 * Math.sin(phase * Math.PI),
         -9,
         s * 0.25

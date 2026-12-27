@@ -13,6 +13,18 @@ const liveries = [
   [0x0ca5ac, 0xffefd7], [0xb44243, 0xffcf6b], [0x4235ba, 0xec4c84],
   [0x2866ac, 0x9bfff6], [0x733057, 0xffb545], [0x7538ac, 0xf995ff],
 ]
+// Enamel and trim on the shared timing beam continue onto the deck.
+export const grandstand = {
+  tiny: [0xda3637, 0xffeaab], orbit: [0x414497, 0xd9faff],
+  atlas: [0x0a857f, 0xffdb91], paint: [0x9a3ab6, 0x24e3d3],
+  vinyl: [0x2a143b, 0xff3788], time: [0x733b68, 0xffbf4c],
+  magnetic: [0xe63753, 0x3f8eff], park: [0xb3284d, 0xffdf91],
+  clock: [0x40273b, 0xe08438], garden: [0x0e864e, 0xffd947],
+  nested: [0x722d82, 0xff758e],
+}
+const extension = 2.35, radius = 2.05
+export const archShoulder = z => archFloor + radius + .45 + (z ? extension : 0)
+
 const graphite = 0x151a39, steel = 0x617499, chrome = 0xd8ebff, pearl = 0xfff8ea
 const tiers = [Symbol('distant gate'), Symbol('gate'), Symbol('grid gate')]
 
@@ -39,21 +51,21 @@ const badges = [
 
 // Cross sections run from the right foot up and over the road. The rolled
 // lips are part of the continuous shell, including around both shoulders.
-function model({ id, circuit = id }, level) {
-  const [paint, inset, light = daylight[circuit].trim] = liveries[circuit]
+function model({ id, circuit = id, world }, level) {
+  const palette = daylight[circuit]
+  const [paint, inset, light = palette.trim] = grandstand[world] ?? liveries[circuit] ?? [palette.road, palette.sun]
   const fine = level === 2
   const vertices = [], faces = []
   // Only the starting grid has a clear approach. Give every later gate,
   // including the finish, room for a jumping or gliding chase camera.
   // Keep the plinth fixed, the instrument strip centered and the crown rigid.
-  const extension = 2.35
   const vertex = (x, y, d) => {
     const raised = y + extension * (y < 2 ? 0 : y < 6 ? .5 : 1)
     return vertices.push({ x, y, d, raised }) - 1
   }
   const face = (a, b, c, d, color, material = -34) => faces.push({ a, b, c, d, color, material })
   const stem = guardRail + 1.05
-  const radius = 2.05, beam = archFloor + radius, elbow = stem - radius
+  const beam = archFloor + radius, elbow = stem - radius
   const path = [[stem, -.48, 1, 0]]
   const steps = fine ? 6 : level ? 4 : 2
   for (let j = 0; j <= steps; j++) {

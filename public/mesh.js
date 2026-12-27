@@ -3,7 +3,7 @@ import { tau } from './math.js'
 
 // Cross sections are fixed model data. A repeated end point closes
 // each strip and keeps the texture seam on the same two triangles.
-const rings = Object.fromEntries([3, 4, 5, 6, 7, 8, 10, 11, 12, 14, 16, 18, 20, 24, 36].map(steps => [
+const rings = Object.fromEntries([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 36].map(steps => [
   steps, Object.freeze(Array.from({ length: steps + 1 }, (_, i) => {
     const angle = (i * tau) / steps
     return Object.freeze([Math.cos(angle), Math.sin(angle)])
@@ -63,7 +63,7 @@ export function faceAxis(a, b, u, v, apply, extra) {
 
 // A closed tapered spar. Project its rim into the plane perpendicular to
 // the shaft, so banking, hull roll and camera yaw also rotate the facets.
-export function spar(quad, vectors = [], base, tip, rim, radius, color, sleeve, steps = 4) {
+export function spar(quad, vectors = [], base, tip, rim, radius, color, sleeve, steps = 4, tipRadius = .83 * radius, material = -16) {
   const up = vectorAt(vectors, 0), down = vectorAt(vectors, 1)
   const right = vectorAt(vectors, 2), front = vectorAt(vectors, 3)
   for (let j = 0; j < 3; j++) {
@@ -71,6 +71,7 @@ export function spar(quad, vectors = [], base, tip, rim, radius, color, sleeve, 
     right[j] = rim[j] - base[j]
   }
   const length = Math.sqrt(up[0] ** 2 + up[1] ** 2 + up[2] ** 2)
+  if (length < 1e-8) return
   const skew = (up[0] * right[0] + up[1] * right[1] + up[2] * right[2]) / length
   for (let j = 0; j < 3; j++) {
     up[j] /= length
@@ -78,13 +79,14 @@ export function spar(quad, vectors = [], base, tip, rim, radius, color, sleeve, 
     right[j] -= up[j] * skew
   }
   const width = Math.sqrt(right[0] ** 2 + right[1] ** 2 + right[2] ** 2)
+  if (width < 1e-8) return
   for (let j = 0; j < 3; j++) right[j] /= width
   for (let j = 0; j < 3; j++) {
     const a = (j + 1) % 3, b = (j + 2) % 3
     front[j] = right[a] * up[b] - right[b] * up[a]
   }
   const ring = unitRing(steps)
-  const taper = radius * .17 / length, scale = 1 / Math.sqrt(1 + taper * taper)
+  const taper = (radius - tipRadius) / length, scale = 1 / Math.sqrt(1 + taper * taper)
   for (let i = 0; i < steps; i++) {
     const k = 4 * (1 + i), [x, z] = ring[i]
     const a = vectorAt(vectors, k), b = vectorAt(vectors, k + 1)
@@ -92,7 +94,7 @@ export function spar(quad, vectors = [], base, tip, rim, radius, color, sleeve, 
     for (let j = 0; j < 3; j++) {
       const r = x * right[j] + z * front[j]
       a[j] = base[j] + radius * r
-      b[j] = tip[j] + .83 * radius * r
+      b[j] = tip[j] + tipRadius * r
       n[j] = (r + up[j] * taper) * scale
       if (trim) trim[j] = a[j] + .67 * (b[j] - a[j])
     }
@@ -100,12 +102,13 @@ export function spar(quad, vectors = [], base, tip, rim, radius, color, sleeve, 
   for (let i = 0; i < steps; i++) {
     const k = 4 * (1 + i), j = i + 1 < steps ? k + 4 : 4
     const a = vectors[k + 2], b = vectors[j + 2], end = sleeve ? 3 : 1
-    quad(vectors[k], vectors[k + end], vectors[j + end], vectors[j], color, -16, undefined, 1, a, a, b, b)
+    quad(vectors[k], vectors[k + end], vectors[j + end], vectors[j], color, material, undefined, 1, a, a, b, b)
     if (sleeve) quad(vectors[k + 3], vectors[k + 1], vectors[j + 1], vectors[j + 3],
-      sleeve, -16, undefined, 1, a, a, b, b)
+      sleeve, material, undefined, 1, a, a, b, b)
   }
   for (let k = 8; k < 4 * steps; k += 8) {
-    quad(vectors[4], vectors[k], vectors[k + 4], vectors[k + 8], color, -16, undefined, 1, down)
-    quad(vectors[5], vectors[k + 9], vectors[k + 5], vectors[k + 1], sleeve || color, -16, undefined, 1, up)
+    const last = Math.min(k + 8, 4 * steps)
+    quad(vectors[4], vectors[k], vectors[k + 4], vectors[last], color, material, undefined, 1, down)
+    if (tipRadius) quad(vectors[5], vectors[last + 1], vectors[k + 5], vectors[k + 1], sleeve || color, material, undefined, 1, up)
   }
 }

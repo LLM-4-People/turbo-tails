@@ -464,6 +464,7 @@
 .report-latest b {
   font: var(--bold);
   font-size: 1.85em;
+  white-space: nowrap;
   margin-right: .6em;
 }
 .report-latest progress {

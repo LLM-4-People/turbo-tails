@@ -1,13 +1,27 @@
 .course-actions {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto auto;
   width: 100%;
   gap: 0.28em;
 }
 .course-actions .soft {
   padding-inline: 0.22em;
-  flex: auto;
   width: auto;
   gap: 0.3em;
+}
+.course-actions [data-go='format'] {
+  grid-column: 1/-1;
+  flex-wrap: wrap;
+  align-content: center;
+  gap: 0.08em 0.52em;
+  padding-block: 0.24em;
+}
+[data-go='format'] span {
+  font-size: 0.87em;
+  font-weight: 620;
+}
+[data-go='format'].on strong {
+  color: inherit;
 }
 @media (max-width: 1040px) {
   .course-actions .icon { display: none; }
@@ -106,6 +120,191 @@
 }
 @media (hover: hover) {
   .race-tuning button:enabled:hover { background: #21578f; }
+}
+
+/* The featured mode and its direct choices share the same draft.
+   The flanking arrows stay at a fixed height as descriptions change. */
+#modal[data-screen='race-rules']:has(.format-picker) {
+  width: min(95vw, 49em);
+}
+.format-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr);
+  gap: var(--gap);
+}
+.format-picker .carousel {
+  --seal: clamp(3em, 14vmin, 6.4em);
+  --offset: clamp(0em, 4vw - 1.6em, 1.3em);
+  position: relative;
+  grid-template-columns: minmax(0, 1fr);
+  border-radius: 1.25em;
+  background: linear-gradient(158deg, #154175, #061a3b);
+  padding: calc(0.65em + var(--offset)) 0.65em 0.65em;
+}
+.format-picker .step {
+  position: absolute;
+  top: calc(1.45em + var(--offset) + var(--seal) / 2);
+  translate: 0 -50%;
+  z-index: 1;
+}
+.format-picker .step:first-child {
+  left: 0.8em;
+}
+.format-picker .step:last-child {
+  right: 0.8em;
+}
+.format-picker .browse {
+  display: flex;
+  flex-direction: column;
+  justify-content: start;
+  height: 100%;
+  gap: 0.55em;
+  text-align: center;
+  text-wrap: balance;
+  padding: 0.8em 0.35em;
+}
+.format-picker .browse i {
+  display: grid;
+  place-items: center;
+  width: var(--seal);
+  aspect-ratio: 1;
+  color: var(--ink);
+  background: linear-gradient(155deg, #fff7, transparent 64%), var(--marker, var(--ice));
+  border-radius: 50%;
+  box-shadow: inset 0 0.24em 0 #fff6, inset 0 -0.28em 0 #081e4340, 0 0.36em 0.72em #00163685;
+}
+.format-picker i .icon {
+  font-size: calc(var(--seal) * 0.44);
+  animation: line-up 0.28s var(--curve) both;
+}
+.format-picker b {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.85em;
+  color: #c6dfff;
+}
+.format-picker .carousel strong {
+  font: var(--bold);
+  font-size: clamp(1.6em, 4vw, 2.1em);
+  line-height: 1;
+  color: var(--marker, var(--ice));
+}
+.format-picker .browse small {
+  font-size: 1em;
+  line-height: 1.3;
+}
+.format-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.34em;
+}
+.format-option {
+  border-radius: 0.9em;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  justify-content: start;
+  padding: 0.48em 0.83em;
+  min-height: max(34px, 2.7em);
+  background: #24518880;
+}
+.format-option .icon {
+  color: var(--marker, var(--ice));
+}
+.format-list .format-option[aria-pressed='true'] {
+  background: var(--marker, var(--ice));
+  color: var(--ink);
+}
+.format-option[aria-pressed='true'] .icon {
+  color: inherit;
+}
+.format-option[aria-pressed='true']::after {
+  content: '';
+  width: 0.4em;
+  height: 0.7em;
+  margin: -0.18em 0.2em 0 auto;
+  border: solid currentColor;
+  border-width: 0 0.15em 0.15em 0;
+  rotate: 45deg;
+}
+@media (max-width: 519px) {
+  .format-picker {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .format-picker .carousel {
+    --seal: min(13vw, 7.5dvh);
+    min-height: 15.3em;
+  }
+}
+@media (max-width: 519px) and (max-height: 680px) {
+  .format-picker .carousel {
+    min-height: 14.8em;
+  }
+  .format-picker .browse {
+    gap: 0.42em;
+  }
+  .format-picker .browse small {
+    font-size: 0.94em;
+  }
+}
+@media (max-height: 510px), (max-width: 519px) and (max-height: 680px) {
+  .format-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .format-option {
+    padding: 0.32em 0.55em;
+    font-size: max(12px, 0.87em);
+  }
+  .format-option:last-child:nth-child(odd) {
+    grid-column: 1/-1;
+    justify-content: center;
+  }
+  .format-option[aria-pressed='true']::after {
+    display: none;
+  }
+}
+@media (max-height: 510px) and (min-aspect-ratio: 1/1) {
+  .format-picker {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 519px) and (min-aspect-ratio: 1/1) {
+  .format-option .icon {
+    display: none;
+  }
+  .format-option {
+    justify-content: center;
+    text-align: center;
+    padding-inline: 0.15em;
+  }
+}
+@media (max-height: 510px) {
+  #modal[data-screen='race-rules']:has(.format-picker) {
+    --pad: 9px;
+    --gap: 5px;
+    max-height: 98dvh;
+  }
+  .format-picker .carousel {
+    --seal: clamp(24px, 10vmin, 42px);
+    min-height: min(10.95em, 49dvh);
+    padding: 0.36em;
+  }
+  .format-picker .browse {
+    padding: 0.18em;
+    gap: 0.2em;
+  }
+  .format-picker .step {
+    top: calc(0.55em + var(--seal) / 2);
+  }
+  .format-picker .carousel strong {
+    font-size: 1.46em;
+  }
+  .format-picker .browse small {
+    font-size: 12px;
+    line-height: 1.16;
+  }
+  .format-option {
+    padding-block: 0.18em;
+  }
 }
 
 .race-summary {

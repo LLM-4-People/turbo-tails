@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { frenchPage, observeSession } from './page-session.js'
+import { checkLighting } from './lighting-browser.js'
+import { checkPavement } from './world-material.js'
 import { browserSession } from '../scripts/browser-session.js'
 
 // Replace just the ground program's reflected radiance. Changing the colour
@@ -15,7 +17,7 @@ try {
     window.probe = { passes: 0 }
     gl.getUniformLocation = function (program, name) {
       const loc = locate.call(this, program, name)
-      if (loc && name === 'bounce') probe.program = program
+      if (loc && name === 'bounce' && this.canvas.id === 'world') probe.program = program
       if (loc && name === 'joints[0]' && !this.canvas.id) probe.studio = this
       if (loc && name === 'mirrorView') mirror.add(loc)
       return loc
@@ -76,10 +78,13 @@ void main(){
   })
   assert.equal(mismatch, -1, 'Surface vertex mismatch at sample ' + mismatch / 4)
 
+  await checkLighting(p)
+  await checkPavement(p)
   const samples = await p.evaluate(async () => {
     const { render, loadScene } = game().graphics
     const { createGame } = await import('/game.js')
     const { circuits, biomeFor } = await import('/track.js')
+    const { edgeProfile } = await import('/environment.js')
     const { glacier, rescueTicks, reformTick } = await import('/branches.js')
     const { frozenLane, glacierTerrain } = await import('/glacier.js')
     const { rain, sandstorm, fog, blizzard, frost, fire } = await import('/weather.js')
@@ -160,7 +165,7 @@ void main(){
     }
     for (const circuit of circuits.keys()) {
       const biome = biomeFor(circuit)
-      const sea = [0, 3, 5].includes(biome)
+      const sea = edgeProfile(circuit).floor === 3
       const liquid = ![1, 4].includes(biome)
       check(circuit, 'dry', false, sea)
       check(circuit, 'terrain patch', liquid, liquid, 0, { patch: true })

@@ -1,11 +1,12 @@
-import { circuitNames, courseFacts, courseTools, cupEditor, lineup as itinerary } from './playlist.js'
+import { circuitNames, courseFacts, courseTools, cupEditor, lineup as itinerary, mapClass } from './playlist.js'
 import { raceEditor, hasRaceRules } from './race-editor.js'
+import { formatName, formatTip, minimumLaps } from './race-rules.js'
 import { routeMap, prepareMap } from './map-preview.js'
 import { itemArt, itemTip, paintBottle } from './bonus.js'
 import { celebrate, podium } from './ceremony.js'
 import { bindTransitions, animateDialog, revealStage, revealHome, holdsPreview, revealGrid } from './transitions.js'
 import { createStudio } from './studio.js'
-import { showroom, present, artwork, gallery, specs } from './showroom.js'
+import { showroom, present, artwork, gallery, specs, stageFit } from './showroom.js'
 import {
   pilots,
   items,
@@ -22,8 +23,11 @@ import {
   hz,
   newSeed,
 } from './track.js'
-import { createGame, step, standings, cleanName, cleanPlayer, driverLabel, idle } from './game.js'
-import { countback, createCup, cupActive, cupRules, cupStandings, prepareCup, scoreCup, stageGrid } from './cup.js'
+import { createGame, step, racePlace, standings, cleanName, cleanPlayer, driverLabel, idle } from './game.js'
+import { countback, createCup, cupActive, cupRules, prepareCup, scoreCup, stageGrid } from './cup.js'
+import { crossing, resultBoard } from './contest-results.js'
+import { spectatorPace, tracksWholeField as byScore } from './contest.js'
+import { spectatorMix, watching } from './spectate.js'
 import { frameSteps } from './math.js'
 import { greet, previewKart } from './exhibit.js'
 import { destination, padKey, showHints, proceedButton } from './navigation.js'
@@ -52,7 +56,8 @@ import {
   stalledInputMs,
 } from './network.js'
 import { roomScreens, roomError, reactionText, pointsLabel, field } from './rooms.js'
-import { cameraRoll, replayAt, showLength } from './replay.js'
+import { cameraRoll, lastPass, motionLength, replayAt, showLength } from './replay.js'
+import { downloadFile } from './download.js'
 import { cameraNames } from './camera.js'
 import { enableSound, loadPreferences, preferenceMenu } from './preferences.js'
 import { reportMenu } from './report-menu.js'
@@ -116,22 +121,28 @@ const symbols = {
   results: 'trophy',
   connecting: 'users',
 }
-const reserve = (config) =>
-  '<p class="reserve">' +
-  icon('lightning') +
-  (config.boxes === 'off' ? tr(words.menuNoItemsTip)
-    : (config.boxes === 'double' ? tr(words.menuDoubleBoxTip) + ' ' : '') + tr(words.menuItemReserveTip)) + '</p>' +
-  '<p class="reserve">' + icon('rocket-launch') + tr(words.menuAltitudeTip) + '</p>'
+const objective = config => config.format
+  ? `<p class="reserve">${icon('flag-checkered')}${formatTip(config)}</p>` : ''
+const reserve = (config) => {
+  const drift = tr(words.driftAction)
+  return '<p class="reserve">' +
+    icon('lightning') +
+    (config.boxes === 'off' ? tr(words.menuNoItemsTip)
+      : (config.boxes === 'double' ? tr(words.menuDoubleBoxTip) + ' ' : '') + tr(words.menuItemReserveTip)) + '</p>' +
+    '<p class="reserve">' + icon('steering-wheel') + tr(words.menuVaultTip, drift) + '</p>' +
+    '<p class="reserve">' + icon('rocket-launch') + tr(words.menuAltitudeTip) + '</p>'
+}
 const cameraTip = () =>
   '<p class="reserve camera-tip">' + icon('camera-rotate') +
   tr(words.menuCameraTip) + '</p>'
 const lapCount = (n) => n === 1 ? tr(words.menuOneLap) : tr(words.menuLapCount, n)
 function details(config) {
   return [
+    config.format && formatName(config),
     choices.level[1][config.level],
     tr(words.menuEngineName, choices.power[1][config.power]),
     lapCount(config.laps),
-  ].join(' · ')
+  ].filter(Boolean).join(' · ')
 }
 function course(config) {
   return choices.circuit[1][mod(config.circuit, choices.circuit[1].length)]
@@ -504,11 +515,12 @@ export function createSession(window, locale, seedSource = newSeed) {
     dialog(
       'guide',
       tr(words.controls),
-      `<div class="race-line map${map}">
+      `<div class="race-line ${mapClass(map)}">
         <div><b>${round}${circuitNames[map]}</b><span>${details(options)}</span>
         <span class="field-summary">${fieldSummary(split ? 2 : 1)}</span></div>${lineup}
       </div>` +
         itinerary(courses, stage) +
+        objective(options) +
         commands(split) +
         cameraTip() +
         reserve(options) +
@@ -528,6 +540,7 @@ export function createSession(window, locale, seedSource = newSeed) {
       stack(
         commands(session.world && session.local.length === 2, online) +
           cameraTip() +
+          objective(session.world ?? options) +
           reserve(session.world ?? options) +
           advice(tr(words.drift), tr(words.menuDriftTip)) +
           advice(tr(words.menuForks), tr(words.menuForksTip)) +
@@ -748,7 +761,8 @@ export function createSession(window, locale, seedSource = newSeed) {
           : name + (key === 'power' && i ? `<small>${tr(words.menuPowerIncrease, Math.round((powerScale[i] - 1) * 100))}</small>` : ''),
         '',
         'choice ' + (i === current ? 'picked' : ''),
-        `aria-pressed="${i === current}"` + (key === 'laps' ? ` aria-label="${lapCount(name)}"` : '')
+        `aria-pressed="${i === current}"` + (key === 'laps'
+          ? ` aria-label="${lapCount(name)}"` + (name < minimumLaps(options) ? ' disabled' : '') : '')
       )
     )
     return `<section class="group ${key}" aria-labelledby="${key}">
@@ -841,10 +855,11 @@ export function createSession(window, locale, seedSource = newSeed) {
   let editor
   const chart = (id) => routeMap(id, setupSeed, options)
   function leaveRules(draft) {
+    const origin = editor.origin
     editor = null
     if (draft) options = cupRules(draft)
     setup(draft ? 'rules' : 'return')
-    if (focusByPad) highlight($('[data-go="rules"]'))
+    if (focusByPad) highlight($(`[data-go="${origin}"]`))
   }
   function leavePlaylist(courses) {
     editor = null
@@ -989,8 +1004,10 @@ export function createSession(window, locale, seedSource = newSeed) {
     if (key === 'skin' || key === 'car') {
       p[key] = mod(p[key] + stepBy, n)
       if (!named[setupSeat()]) p.name = pilots[p.skin]
-    } else if (key === 'laps') options.laps = 1 + mod(options.laps - 1 + stepBy, n)
-    else if (key === 'circuit') {
+    } else if (key === 'laps') {
+      const first = minimumLaps(options)
+      options.laps = first + mod(options.laps - first + stepBy, n - first + 1)
+    } else if (key === 'circuit') {
       const i = mod(options[key] + stepBy, n)
       options[key] = i === n - 1 ? -1 : i
       if (options.playlist) options.playlist = [options[key], ...options.playlist.slice(1)]
@@ -1036,7 +1053,7 @@ export function createSession(window, locale, seedSource = newSeed) {
         remove,
         links,
         share: !!navigator.share,
-        controls: commands(false, true) + reserve(session.room.options),
+        controls: objective(session.room.options) + commands(false, true) + reserve(session.room.options),
         confirmRules: acceptedRules !== session.room.revision,
       }),
       true
@@ -1195,7 +1212,8 @@ export function createSession(window, locale, seedSource = newSeed) {
         }
         // Preserve the rules each guest saw through an editor, replay or podium.
         const host = !m.recovering && m.members[0].id === myId
-        if (!host && session.room?.revision !== m.revision && (session.room || hasRaceRules(m.options))) panel = 'rules'
+        if (!host && session.room?.revision !== m.revision &&
+          (session.room || m.options.format || hasRaceRules(m.options))) panel = 'rules'
         if (!session.room || host || m.members.some((p) => p.id === myId && p.ready))
           acceptedRules = m.revision
         session.room = m
@@ -1323,6 +1341,7 @@ export function createSession(window, locale, seedSource = newSeed) {
   }
   function endRace() {
     diagnostics.end('left')
+    playback?.bar?.remove()
     film = playback = null
     clips = []
     skip.hidden = true
@@ -1390,7 +1409,8 @@ export function createSession(window, locale, seedSource = newSeed) {
     session.paused = true
     touch.show(false)
     if(!settings.autoReplay || !clips.length || document.hidden) return results()
-    showReplay(clips.reduce((a,b)=>a.finish < b.finish ? a : b),true)
+    const key = byScore(session.world) ? 'place' : 'finish'
+    showReplay(clips.reduce((a,b)=>a[key] < b[key] ? a : b),true)
   }
   function showReplay(clip,auto=false) {
     if(!clip)return
@@ -1401,20 +1421,75 @@ export function createSession(window, locale, seedSource = newSeed) {
     playback = { clip, auto, local: [clip.id], start: performance.now() }
     skip.hidden=false
     $('[data-go=pause]').hidden=true
+    if (!auto) direct(playback)
+  }
+  function direct(tape) {
+    const pass = lastPass(tape.clip)
+    const bar = tape.bar = document.createElement('div')
+    bar.id = 'director'
+    const tool = (key, symbol, label) => button('clip-' + key,
+      key === 'photo' ? padKey('square') : '', symbol, '', `aria-label="${label}" title="${label}"`)
+    bar.innerHTML = tool('ok', 'pause', tr(words.pause)) +
+      `<input type="range" aria-label="${tr(words.replayDirector)}" value="0" step="any" max="${motionLength}">` +
+      (pass === undefined ? '' : tool('pass', 'lightning', tr(words.replayPass))) +
+      tool('line', 'flag-checkered', tr(words.replayLine)) +
+      tool('up', 'camera-rotate', tr(words.switchCamera)) +
+      tool('photo', 'arrow-left', tr(words.replayPhoto))
+    skip.before(bar)
+    const slider = tape.slider = bar.querySelector('input')
+    tape.angle = 0
+    tape.command = key => {
+      tape.painted = false
+      if (key === 'up') {
+        tape.angle = (tape.angle + 1) % 3
+        return
+      }
+      const t = slider.valueAsNumber
+      const paused = tape.freeze !== undefined
+      if (key === 'ok' && paused) {
+        tape.start = performance.now() - (t < motionLength ? t * 1000 : 0)
+        tape.freeze = undefined
+        bar.firstElementChild.outerHTML = tool('ok', 'pause', tr(words.pause))
+        return
+      }
+      if (!paused) {
+        silence()
+        bar.firstElementChild.outerHTML = tool('ok', 'play', tr(words.menuReplay))
+      }
+      if (key === 'photo') tape.save = true
+      if (key === 'down') key = Math.abs(t - pass) > 0.001 ? 'pass' : 'line'
+      slider.value = key === 'line' ? motionLength : key === 'pass' ? pass
+        : key === 'left' ? t - 0.08 : key === 'right' ? t + 0.08 : t
+      tape.freeze = slider.valueAsNumber >= motionLength ? showLength : slider.valueAsNumber
+    }
+    slider.oninput = () => tape.command('seek')
+  }
+  // Read both layers inside the drawing frame, before WebGL discards it.
+  // The chrome lives outside the scene so it never covers the photo.
+  function photo() {
+    const error = () => notice(tr(words.replayPhotoError))
+    try {
+      const frame = document.createElement('canvas')
+      frame.width = canvas.width
+      frame.height = canvas.height
+      const c = frame.getContext('2d'), world = $('#world:not([hidden])')
+      if (world) c.drawImage(world, 0, 0, frame.width, frame.height)
+      c.drawImage(canvas, 0, 0)
+      frame.toBlob(blob => {
+        if (!downloadFile(window, '.jpg', blob)) error()
+      }, 'image/jpeg', 0.95)
+    } catch { error() }
   }
   function results() {
     if (session.screen === 'results') return
     const repeat = playback && !playback.auto
+    playback?.bar?.remove()
     playback = null
     skip.hidden = true
-    const finale = !!cup && !cupActive(cup)
-    const overall = cup && cupStandings(cup, session.world)
-    const race = cup ? cup.results.at(-1).map((id) => session.world.players[id]) : standings(session.world)
-    const rank = finale ? overall : race
-    const mine = (p) => !p.bot && session.local.includes(p.id)
-    const winner = rank[0],
-      won = mine(winner) && (finale || winner.finish)
-    if (finale) session.world.cupWinner = winner.id
+    const { world } = session
+    const podiumResult = resultBoard(world, session.local, cup)
+    const { finale, overall, race, mine, winner, won, decided, team, runnerUp, tiebreak } = podiumResult
+    const scored = byScore(world)
     const fresh = session.screen !== 'guide' && !repeat
     if (fresh) cue(won ? 'finish' : 'place')
     silence()
@@ -1428,18 +1503,21 @@ export function createSession(window, locale, seedSource = newSeed) {
       const text = driverLabel(p, session.local)
       return `<em class="driverTag ${kind}" aria-label="${label} · ${text}">${text}</em>`
     }
-    const place = won
+    const place = team && decided ? tr(words.resultTeamWin, team) : won
       ? split
         ? tr(words.menuPlayerVictory, seat(winner.id))
         : tr(words.menuVictory)
-      : winner.finish
+      : decided
         ? tr(words.menuStandings)
         : tr(words.menuTimeUp)
     const outcome = won ? tr(words.menuCupWon) : tr(words.menuFinalStandings)
+    const format = world.format && formatName(world)
+    const track = circuits[world.track.circuit]
     const title = cup
-      ? `<span>${finale ? outcome : tr(words.menuCupRound, cup.played, cup.courses.length)}</span><small>${finale ? tr(words.menuRaceCount, cup.played) : circuits[session.world.track.circuit]}</small>`
-      : `<span>${place}</span><small>${circuits[session.world.track.circuit]} · ${lapCount(session.world.laps)}<i> · ${choices.power[1][session.world.power]}</i></small>`
-    const progress = (p) => Math.floor((100 * Math.max(0, p.d)) / session.world.end)
+      ? `<span>${finale ? outcome : tr(words.menuCupRound, cup.played, cup.courses.length)}</span><small>${finale ? tr(words.menuRaceCount, cup.played) : track}${format ? ' · ' + format : ''}</small>`
+      : `<span>${place}</span><small>${track} · ${format || lapCount(world.laps)}<i> · ${choices.power[1][world.power]}</i></small>`
+    const progress = (p) => Math.min(99, Math.floor((100 * Math.max(0, p.d)) / world.end))
+    const mark = (p) => crossing(world, p) ? formatTime(p.finish) : tr(words.percent, progress(p))
     const leader = race[0]
     const gapText = (p, ahead = leader, sign = '') => {
       const seconds = (p.finish - ahead.finish) / hz
@@ -1450,7 +1528,7 @@ export function createSession(window, locale, seedSource = newSeed) {
     }
     // A split-screen duel may be decided by milliseconds even if the two
     // seats finish behind the leaders. Compare their unrounded clock times.
-    const [first, other] = split ? race.filter((p) => mine(p) && p.finish) : []
+    const [first, other] = split && !scored ? race.filter((p) => mine(p) && crossing(world, p)) : []
     let drivers = `<span>${tr(words.driver)}</span>`
     if (other && !cup) {
       const duel =
@@ -1459,14 +1537,15 @@ export function createSession(window, locale, seedSource = newSeed) {
           : tr(words.menuSplitGap, seat(first.id), gapText(other, first), seat(other.id))
       drivers = '<span class="duel">' + duel + '</span>'
     }
-    const flag = leader.finish ? icon('flag-checkered') : '—'
+    const flag = crossing(world, leader) ? icon('flag-checkered') : '—'
     // Split a large field into two balanced groups only on compact screens.
     // Both groups stay in order, so rotating a phone never loses a result.
     const sheet = race.length > 6 ? Math.ceil(race.length / 2) : 0
     const pager = sheet
       ? button(
           'ranks',
-          `<span>${sheet + 1}–${race.length}${icon('caret-right')}</span><span>${icon('caret-left')}1–${sheet}</span>`,
+          `<span>${team ? '2/2' : sheet + 1 + '–' + race.length}${icon('caret-right')}</span>` +
+          `<span>${icon('caret-left')}${team ? '1/2' : '1–' + sheet}</span>`,
           '',
           'rankSwitch',
           `title="${tr(words.menuOtherPositions)}"`
@@ -1481,16 +1560,17 @@ export function createSession(window, locale, seedSource = newSeed) {
           tab(1, tr(words.menuRace), !general) +
           '</span>'
         : drivers
-      const columns = general
-        ? `<span>${tr(words.menuRound)}</span><span>${tr(words.menuPoints)}</span>`
-        : `<span>${tr(words.menuResult)}</span><span>${tr(words.menuGap)}</span>`
+      const resultColumn = general ? tr(words.menuRound) : tr(words.menuResult)
+      const scoreColumn = general || scored ? tr(words.menuPoints) : tr(words.menuGap)
+      const columns = `<span>${resultColumn}</span><span>${scoreColumn}</span>`
       const rows = (general ? overall : race)
         .map((p, i) => {
           const name = cleanPlayer(p).name
           const row = mine(p) ? (p.id === session.local[1] ? ' mine second' : ' mine') : ''
           const group = sheet && i >= sheet ? ' backfield' : ''
-          // The simulation stops when the last human finishes. Show actual
-          // course progress for racers still on the track.
+          const number = team ? general ? p.place : racePlace(world, p.id) : i + 1
+          const detail = team ? tr(words.hudTeam, world.contest.team[p.id] + 1) : cars[p.car]
+          // Show actual course progress for racers still on the track.
           const result = general
             ? '<strong class="award">' +
               p.last +
@@ -1498,17 +1578,16 @@ export function createSession(window, locale, seedSource = newSeed) {
               ' · +' +
               p.award +
               '</strong>'
-            : '<time>' + (p.finish ? formatTime(p.finish) : tr(words.percent, progress(p))) + '</time>'
+            : '<time>' + mark(p) + '</time>'
           const gap = general
             ? pointsLabel(p.points)
-            : i === 0
-              ? flag
-              : p.finish
-                ? gapText(p, leader, '+')
-                : tr(words.meters, Math.ceil(leader.d - p.d))
-          return `<div class="standing${row}${group}" style="--place:${i}">
-        <b>${i + 1}</b>${avatar(p)}
-        <span title="${name}">${name}<small>${cars[p.car]}</small></span>${badge(p)}
+            : scored ? pointsLabel(world.contest.score[p.id])
+            : world.contest?.out[p.id] ? tr(words.resultOut)
+            : i === 0 ? flag
+            : crossing(world, p) ? gapText(p, leader, '+') : tr(words.meters, Math.ceil(leader.d - p.d))
+          return `<div class="standing${row}${group}" data-rank="${number}" style="--place:${i}">
+        <b>${number}</b>${avatar(p)}
+        <span title="${name}">${name}<small>${detail}</small></span>${badge(p)}
         ${result}<output>${gap}</output>
       </div>`
         })
@@ -1530,8 +1609,8 @@ export function createSession(window, locale, seedSource = newSeed) {
     if (finale) {
       let record = winner.wins === 0 ? tr(words.menuNoWins)
         : winner.wins === 1 ? tr(words.menuOneWin) : tr(words.menuWinCount, winner.wins)
-      if (winner.points === rank[1].points) {
-        const best = countback(winner, rank[1])
+      if (winner.points === runnerUp.points) {
+        const best = countback(winner, runnerUp)
         record =
           best < 0
             ? tr(words.menuFinalRaceTiebreak)
@@ -1540,16 +1619,21 @@ export function createSession(window, locale, seedSource = newSeed) {
               : tr(words.menuMoreWins)
       }
       margin = pointsLabel(winner.points) + ' · ' + record
-    } else if (winner.finish) {
-      const second = rank[1]
+    } else if (tiebreak) {
+      margin = tr(words.resultScoreTiebreak, mark(tiebreak))
+    } else if (scored) {
+      const score = pointsLabel(world.contest.score[winner.id])
+      margin = team ? score : tr(words.resultHeist, score)
+    } else if (crossing(world, winner)) {
+      const secondFinish = crossing(world, runnerUp)
       const start = clips.find((c) => c.id === winner.id)?.frames?.[0]
       const gain = start ? standings(start).findIndex((p) => p.id === winner.id) : 0
-      if (second.finish === winner.finish) margin = tr(words.menuSameTime)
+      if (secondFinish === winner.finish) margin = tr(words.menuSameTime)
       else if (gain > 0) margin = gain === 1 ? tr(words.menuLastMomentLead) : tr(words.menuPlacesGained, gain)
-      else if (second.finish && second !== other) margin = tr(words.menuWinningMargin, gapText(second))
+      else if (secondFinish && runnerUp !== other) margin = tr(words.menuWinningMargin, gapText(runnerUp))
       else margin = tr(words.menuFinishSpeed, Math.round(winner.v * 3.6))
-    }
-    const card = podium(rank, margin, replayButtons, finale, badge(winner))
+    } else if (world.contest?.out[runnerUp.id]) margin = tr(words.resultSurvivor)
+    const card = podium(podiumResult, margin, replayButtons, badge(winner))
     let actions
     if (cupActive(cup)) {
       const next = circuits[cup.courses[cup.played]]
@@ -1567,7 +1651,7 @@ export function createSession(window, locale, seedSource = newSeed) {
     dialog(
       'results',
       title,
-      `<div class="summary map${session.world.track.circuit}${fresh ? ' debut' : ''}">${card}<div class="board${sheet ? ' largeField' : ''}" style="--field:${race.length}">${board(!!cup)}</div></div>` +
+      `<div class="summary map${session.world.track.circuit}${fresh ? ' debut' : ''}">${card}<div class="board${team ? ' teamRanks' : ''}${sheet ? ' largeField' : ''}" style="--field:${race.length}">${board(!!cup)}</div></div>` +
         footer(button('quit', tr(words.menu)) + actions),
       true
     )
@@ -1589,7 +1673,7 @@ export function createSession(window, locale, seedSource = newSeed) {
         }
       }
     }
-    if (fresh && (winner.finish || finale)) celebrate($('.podium'),session.world.seed ^ Math.floor(session.world.tick))
+    if (fresh && decided) celebrate($('.podium'),session.world.seed ^ Math.floor(session.world.tick))
   }
   function back() {
     if (loading.cancel()) {
@@ -1657,9 +1741,9 @@ export function createSession(window, locale, seedSource = newSeed) {
     const [act, key, dir] = go.split('-')
     if (localPlay && ['rooms', 'host', 'join'].includes(act)) return
     if (!['sound', 'listen', 'preview'].includes(act)) cue((act==='pick'||act==='cycle') && catalogs[key] ? key : 'tap')
-    if (act === 'rules') {
+    if (act === 'rules' || act === 'format') {
       if (key) return editor.press(key, dir)
-      editor = raceEditor(options, { modal, dialog, button, action, leave: leaveRules }, editingRules)
+      editor = raceEditor(options, { modal, dialog, button, action, leave: leaveRules }, editingRules, act)
       if (focusByPad) highlight($('[data-primary]'))
       return
     }
@@ -1833,7 +1917,8 @@ export function createSession(window, locale, seedSource = newSeed) {
       send({ type: 'react', index: Number(key) })
     } else if (act === 'skip') {
       if(playback) results()
-    } else if (act === 'replay') showReplay(clips.find(c=>c.id===Number(key)))
+    } else if (act === 'clip') playback?.command(key)
+    else if (act === 'replay') showReplay(clips.find(c=>c.id===Number(key)))
     else if (act === 'return') {
       endRace()
       if (!session.room) return multiplayer()
@@ -1875,7 +1960,7 @@ export function createSession(window, locale, seedSource = newSeed) {
     const b = e.target.closest('button[data-go]')
     if (!b || b.getAttribute('aria-disabled') === 'true') return
     // Pointer arrows should not hijack the first keyboard action.
-    if (e.detail && b.matches('.carousel .round')) b.blur()
+    if (e.detail && b.matches('.carousel .round, #director button')) b.blur()
     dispatch(b.dataset.go)
   })
   listen(modal, 'cancel', (e) => {
@@ -2037,7 +2122,8 @@ export function createSession(window, locale, seedSource = newSeed) {
       return
     }
     if (playback) {
-      if (direction === 'ok' || direction === 'back') results()
+      if (direction === 'back' || (playback.auto && direction === 'ok')) results()
+      else playback.command?.(direction)
       return
     }
     focusByPad = true
@@ -2176,7 +2262,7 @@ export function createSession(window, locale, seedSource = newSeed) {
   const interpolate = createInterpolation()
   const inputs = []
   const previewSeat = [0], previewPads = []
-  let exhibit
+  let exhibit, framing
   let lastDrift = false
   function frame(now) {
     const entry = diagnostics.mark()
@@ -2184,13 +2270,14 @@ export function createSession(window, locale, seedSource = newSeed) {
     if (session.screen === 'test') showPads(pads)
     if (session.screen === 'pair') showPairing(pads)
     if (session.screen === 'setup' && !modal.hasAttribute('data-boarding') && (exhibit || sceneReady(options.circuit)) && !document.hidden) {
+      if (needsResize || exhibit?.opened !== dialogSeq) framing = stageFit(modal, sharedSetup())
       if (canvas.hidden || needsResize) {
         resize()
         canvas.hidden = false
       }
       // Keep driving the current road until the selected scenery is decoded.
       const preview = sceneReady(options.circuit) ? options : { ...options, circuit: exhibit.circuit }
-      exhibit = previewKart(exhibit, setupDriver(), preview, now, displayAspect, sharedSetup() ? profiles[1] : undefined)
+      exhibit = previewKart(exhibit, setupDriver(), preview, now, displayAspect, sharedSetup() ? profiles[1] : undefined, framing)
       render(exhibit, previewSeat, settings, false)
       if (exhibit.opened!==dialogSeq) {
         revealStage($('.stage.warming'))
@@ -2203,10 +2290,13 @@ export function createSession(window, locale, seedSource = newSeed) {
         exhibit=null
       }
     }
-    if (needsResize && (playback || (session.world && !session.paused))) resize()
+    if (needsResize && (playback || (session.world && !session.paused))) {
+      resize()
+      if (playback) playback.painted = false
+    }
     // The live preview can replace the warming portrait on this very frame.
     if (modal.open && !document.hidden && (session.screen === 'setup' || session.screen === 'browse' ||
-      session.screen === 'results' || modal.hasAttribute('data-boarding'))) {
+      session.screen === 'playlist' || session.screen === 'results' || modal.hasAttribute('data-boarding'))) {
       const owner = menuOwner()
       if (owner !== undefined) {
         const active = connected(owner, pads)
@@ -2216,24 +2306,37 @@ export function createSession(window, locale, seedSource = newSeed) {
       studio.stageActors(now, owner === undefined ? pads : previewPads)
     }
     if (playback) {
-      const elapsed=Math.max(0,(now-playback.start)/1000)
-      if (elapsed>=showLength || document.hidden) results()
-      else {
-        const reel=replayAt(session.world,playback.clip,elapsed,canvas.width/canvas.height)
+      const elapsed = playback.freeze ?? Math.max(0, (now - playback.start) / 1000)
+      if (document.hidden || (elapsed >= showLength && playback.auto)) results()
+      else if (!playback.painted) {
+        if (elapsed >= showLength) playback.command('line')
+        const reel = replayAt(session.world, playback.clip, elapsed, canvas.width / canvas.height, playback.angle)
+        if (playback.slider) playback.slider.value = elapsed
+        reel.still = playback.painted = playback.freeze !== undefined
         render(reel.world, playback.local, settings, false, online, reel)
-        mixReplay(reel)
+        if (playback.save) {
+          playback.save = false
+          photo()
+        }
+        if (!reel.still) mixReplay(reel)
       }
     } else if (session.world && !session.paused) {
       const split = session.local.length === 2
-      const showTouch = touch.visible(split)
-      touch.show(showTouch && !modal.open)
+      const mobile = touch.visible(split)
+      const spectating = watching(session.world, session.local[0])
+      const showTouch = mobile && !spectating
+      touch.show(mobile && !modal.open, spectating)
       const focused = !modal.open && !document.hidden && document.hasFocus()
       let stepped, steps
       if (!document.hidden || online) {
-        const elapsed = Math.min(catchUpSeconds, Math.max(0, now - last) / 1000)
+        // An online host owns its clock. Locally, run the same fixed steps
+        // faster once every driver is out, within the normal frame budget.
+        const pace = online ? 1 : spectatorPace(session.world)
+        const elapsed = Math.min(catchUpSeconds, Math.max(0, now - last) * pace / 1000)
         acc += elapsed
-        steps = frameSteps(elapsed * hz, acc * hz)
-        let count = steps
+        let count = frameSteps(elapsed * hz, acc * hz)
+        // Deliberate fast-forward is not a backlog of missed frames.
+        steps = pace === 1 ? count : Math.round(count / pace)
         if (online) prediction.flush()
         const active = (online || count > 0) && focused && !prediction?.stalled()
         const auto = active && touch.automatic
@@ -2241,6 +2344,12 @@ export function createSession(window, locale, seedSource = newSeed) {
         for (let i = 0; i < session.local.length; i++) {
           const id = session.local[i]
           const input = modal.open ? { ...idle } : read(i, split, pads, count === 0)
+          if (i ? watching(session.world, id) : spectating) {
+            // Drain taps for this seat without queuing a use or enabling
+            // assists. Camera and pause controls continue to be polled.
+            inputs[id] = Object.assign(input, idle)
+            continue
+          }
           const seat = controls.connection(i, pads, split)
           if (tilting && !input.steer) input.steer = touch.steer
           assists[i](session.world, session.world.players[id], input, settings.aids?.[i], seat, active, auto)
@@ -2259,6 +2368,7 @@ export function createSession(window, locale, seedSource = newSeed) {
           for (const id of session.local) inputs[id].use = false
           if (!online) controls.consumeItems()
           acc -= 1 / hz
+          if (!online && session.world.done) break
         }
         stepped = diagnostics.mark()
         if (!modal.open && !document.hidden) {
@@ -2279,19 +2389,19 @@ export function createSession(window, locale, seedSource = newSeed) {
         }
       }
       const scene = online ? prediction.display() : session.world
-      if (!session.paused && !modal.open && !document.hidden) mix(scene, session.local)
+      if (!session.paused && !modal.open && !document.hidden) mix(scene, spectatorMix(scene, session.local))
       if (!document.hidden) {
         if (showTouch) touch.bonus(scene.players[session.local[0]])
         const stalled = online && prediction.stalled()
         const rendering = diagnostics.mark()
-        const surface = render(interpolate(scene, acc * hz, stalled), session.local, settings, showTouch, online, null, pads)
+        const surface = render(interpolate(scene, acc * hz, stalled), session.local, settings, mobile, online, null, pads)
         if (!session.paused) diagnostics.draw(inputs[session.local[0]], controls.padDriving, stalled, focused,
           entry, stepped, rendering, steps, surface)
         if (!modal.open && !session.paused) cadence.draw(now)
       }
     }
     if ((!session.world || session.screen === 'guide') && !document.hidden) menuMix()
-    if (session.screen==='results' && session.world && !document.hidden) mixPodium(session.world,session.local)
+    if (session.screen==='results' && session.world && !document.hidden) mixPodium(session.world,session.local,cup)
     last = now
     if (!signal.aborted) animation = window.requestAnimationFrame(frame)
   }

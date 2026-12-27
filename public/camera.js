@@ -14,6 +14,7 @@ import { conditions } from './weather.js'
 import { visualDefaults } from './visual-options.js'
 import { instance } from './instance.js'
 import { vectorAt } from './mesh.js'
+import { coilView, coilLens, magneticRoad, orbitPoint, orbitRow } from './gravity.js'
 
 const lateral = (p, line) => p.x * roadHalfWidth * (line?.scale ?? 1) * recoveryPan(p)
 // Grade each corner by its location. A wider split needs a longer radius
@@ -22,9 +23,10 @@ const lateral = (p, line) => p.x * roadHalfWidth * (line?.scale ?? 1) * recovery
 const deckSpread = (fork, d) => fork ? smooth(depth(fork, d) / 36) : 0
 export const projectedBend = (bend, spread) => bend * (bendRadians * 2 / 3) * (1 - .65 * spread)
 const angles = Symbol('camera angles')
+const turnScale = 1.93
 function turnAngles({ bend }) {
   const angle = new Float64Array(bend.length + 1)
-  for (let i = 0; i < bend.length; i++) angle[i + 1] = angle[i] + bend[i] * 1.93
+  for (let i = 0; i < bend.length; i++) angle[i + 1] = angle[i] + bend[i] * turnScale
   return angle
 }
 export const cameraMotion = options => (options?.cameraMotion ?? visualDefaults.cameraMotion) / 100
@@ -36,18 +38,29 @@ export function cameraFor(track, p, settings = visualDefaults, seat) {
   const { length } = bend
   const angle = instance(track, angles, turnAngles)
   const heightAt = u => elevation(track, u)
-  const pitch = (heightAt(d + 16) - heightAt(d - 10)) / 26 + (line?.slope ?? 0) * .86
+  // A long grid can reach back into the previous lap's last hill. Land
+  // the crane level, then ease in the surveyed slope after the beam.
+  const grade = (heightAt(d + 16) - heightAt(d - 10)) / 26 + (line?.slope ?? 0) * .86
+  const pitch = d < 16 ? grade * smooth(d / 16) : grade
   // Add the arm's local heading to the panorama. Its tangent vanishes
   // at either mouth, so the skyline rejoins the main road in phase.
-  const turn = angle[mod(Math.floor(d), length)] + Math.floor(d / length) * angle[length] +
-    (d - Math.floor(d)) * curve(track, d) * 1.93 +
-    (line?.extra ? Math.atan(line.yaw) * 140 : 0)
+  const heading = u => {
+    const i = Math.floor(u), j = mod(i, length)
+    return mix(angle[j], angle[j + 1], u - i) + Math.floor(u / length) * angle[length]
+  }
+  const here = heading(d)
+  const turn = here + (line?.extra ? Math.atan(line.yaw) * 140 : 0)
+  // Two midpoint samples integrate the tangent towards the next apex.
+  // Survey distance smooths the aim without delaying steering input.
+  const arc = (heading(d + 15) + heading(d + 45) - 2 * here) / (2 * turnScale)
+  const look = .12 * Math.tanh(projectedBend(arc, 0) * 5.6)
+  const bank = (heading(d + 9) - heading(d - 9)) / (18 * turnScale)
   return {
     // Follow the pack over the timing beam. The blend travels with this
     // driver, so a late launch or a split screen needs no shared clock.
     opening: seat != null && d < openingDistance
       ? smooth(1 - d / openingDistance) * cameraMotion(settings.view?.[seat]) : 0,
-    heightAt, pitch, turn, line, deck: deckLift(track, d), steer: p.steer, lateral: lateral(p, line),
+    heightAt, pitch, turn, line, look, bank, deck: deckLift(track, d), steer: p.steer, lateral: lateral(p, line),
     // Descent can shorten both flight timers. Their difference still
     // gives the time since the launch ring, even across a missed gate.
     glide: p.glide >= 0 ? smooth(Math.min(p.air - p.jump, p.jump) / glideLanding) : 0,
@@ -98,8 +111,13 @@ export function raceView(w, p, camera, viewport, ascent, history, pool) {
   const rig = chaseFrame(chase, viewport, focal, trailing(focal, view.pace), skyline, 294 + 30 * view.pace, camera)
   const world = projector(w, p, camera, rig?.lens ?? focal, viewport, rise, view, rig, pool)
   world.skyline = skyline
-  world.horizon = rig?.horizon ?? skyline
-  world.bank = world.bend * view.roll * world.cos + swayRoll * (camera.sway ?? 0)
+  world.horizon = (rig?.horizon ?? skyline) - world.braking * world.lens / world.radius
+  const bank = exhibit || replay || flyover ? world.bend : camera.bank ?? world.bend
+  world.bank = bank * view.roll * (rig?.cos ?? 1) + swayRoll * (camera.sway ?? 0)
+  if (world.coil) {
+    world.horizon = mix(world.horizon, 316, world.coil.tilt)
+    world.lens = coilLens(world, p, viewport)
+  }
   world.zoom = speed.zoom
   return world
 }
@@ -246,15 +264,15 @@ export function chaseFrame(view, width, focal, boom, skyline, ground, camera) {
 export function projector(w, p, camera, lens, viewport, rise, view, rig, pool) {
   view ??= stabilizeChase(chaseMotion(p), camera.chase?.movement)
   const { track } = w
+  const sphere = track.world === 'orbit'
+  const magnetic = track.world === 'magnetic'
   const { heightAt, pitch, line } = camera
-  const { yaw = 0, sin = 0, cos = 1, orbit = false, weight = 0 } = rig ?? {}
+  const { orbit = false, weight = 0 } = rig ?? {}
+  const gain = camera.exhibit || camera.flyover || camera.replay ? 0 :
+    (1 - weight) * (camera.chase?.movement ?? 1) * recoveryPan(p) * (1 - (line?.k || 0))
+  const lead = camera.exhibit?.aim ?? (camera.look || 0) * gain * smooth((view.zoom || 0) * 25)
   const base = heightAt(p.d) + (line?.y ?? 0) + (camera.deck ?? deckLift(track, p.d))
   const radius = camera.exhibit?.rear ?? camera.replay?.rear ?? rig?.rear ?? trailing(lens, view.pace)
-  const rear = radius * cos
-  const bounds = viewBounds(p.d, rig, rear)
-  const metre = Math.floor(p.d)
-  const first = orbit ? bounds.start - 25 : metre - 14
-  const count = orbit ? bounds.end + 27 - first : sight + 40
   const points = pool?.points ?? []
   const vectors = pool?.vectors
   let cursor = 0
@@ -264,14 +282,43 @@ export function projector(w, p, camera, lens, viewport, rise, view, rig, pool) {
   // stays visible. Ease in below neutral and leave upward trim free.
   const sink = line?.wing && p.altitude < 0 ? p.altitude * smooth(-2 * p.altitude) : 0
   const follow = .79 + .21 * weight
-  const chase = height + (hoverHeight(p) + (line?.lift ?? 0)) * follow + sink * (1 - follow) +
+  // Let the suspension take the impact. The camera reaches pavement
+  // with zero vertical velocity while the kart traces its full arc.
+  const h = hoverHeight(p)
+  const lift = (h - (h > 0 ? gain * .19 * h / (h + .19) : 0) + (line?.lift ?? 0)) * follow
+  const chase = height + lift + sink * (1 - follow) +
     radius / lens * 100 * rise * (1 - weight)
-  const eye = camera.flyover ? camera.flyover.eye + (chase - camera.flyover.eye) * (camera.flyover.land ?? 0) : chase
-  const center = cameraCenter(p, line, camera.exhibit, camera.replay, lens, viewport,
+  let eye = camera.flyover ? camera.flyover.eye + (chase - camera.flyover.eye) * (camera.flyover.land ?? 0) : chase
+  let center = cameraCenter(p, line, camera.exhibit, camera.replay, lens, viewport,
     camera.flyover && !camera.flyover.grid ? undefined : radius)
   // Keep the kart on the same depth plane throughout the transition.
   // Follow its original lateral framing until the orbit takes over.
-  const anchor = orbit ? (line?.center ?? 0) + (camera.lateral ?? lateral(p, line)) : center
+  let anchor = orbit || lead ? (line?.center ?? 0) + (camera.lateral ?? lateral(p, line)) : center
+  const coil = magnetic && !camera.flyover && !camera.exhibit && coilView(track, p, eye, lift, center, anchor)
+  if (coil) {
+    anchor = coil.anchor
+    center = coil.center
+    eye = coil.eye
+    lens *= 1 - .17 * coil.tilt
+  }
+  // Look into a bend as a rigid rotation about the axle. A small lead
+  // keeps the forward view range and releases to manual camera input.
+  const upright = 1 - (coil?.k ?? 0)
+  const aim = lead * upright
+  const orbitYaw = rig?.yaw || 0
+  const yaw = orbitYaw + aim
+  const sin = aim ? Math.sin(yaw) : rig?.sin ?? 0, cos = aim ? Math.cos(yaw) : rig?.cos ?? 1
+  const rotate = orbit || aim
+  const rear = radius * cos
+  const bounds = viewBounds(p.d, rig, rear)
+  const metre = Math.floor(p.d)
+  const first = orbit ? bounds.start - 25 : metre - 14
+  const count = orbit ? bounds.end + 27 - first : sight + 40
+  // Damp the nose dive with the sprung body. Pitch the sight line down
+  // by the matching amount in raceView so the rear axle stays planted.
+  const braking = p.brake && p.pitch < 0
+    ? gain * .18 * p.brake * smooth(-p.pitch / .12) * upright : 0
+  eye += braking
   const bias = (anchor - center) * (1 - weight)
   const bankLimit = 10
   const banking = .094
@@ -301,18 +348,19 @@ export function projector(w, p, camera, lens, viewport, rise, view, rig, pool) {
       const arc = clamp(gap, 0, 1)
       const k = arc * projectedBend(curvature, spread) * (backwards ? -weight : 1)
       const a = angle + .5 * k * arc
-      const u = x - anchor - pan * delta - direction * linePan(line, gap, weight)
+      const u = x - anchor - pan * delta - (line ? direction * linePan(line, gap, weight) : 0)
       const v = z + origin - p.d
       const extra = line?.extra?.(d) ?? 0
       const depthAt = v + extra
       const q = points[i] ??= {}
-      q.x = orbit ? u * cos - depthAt * sin + bias : u
+      q.x = rotate ? u * cos - depthAt * sin + bias : u
       q.y = heightAt(d) - base - pitchOffset(pitch * direction, gap) - eye + shift
-      q.z = orbit ? u * sin + depthAt * cos + radius : v + rear + extra
+      q.z = rotate ? u * sin + depthAt * cos + radius : v + rear + extra
       q.spread = spread
       q.s = Math.sin(angle - yaw)
       q.c = Math.cos(angle - yaw)
       q.slope = curvature * banking
+      if (sphere) orbitRow(q, x, v, sin, cos)
       x += direction * Math.sin(a)
       z += direction * Math.cos(a)
       angle = clamp(angle + k, -1.29, 1.29)
@@ -333,6 +381,11 @@ export function projector(w, p, camera, lens, viewport, rise, view, rig, pool) {
     out.s = a.s + (b.s - a.s) * k
     out.c = a.c + (b.c - a.c) * k
     out.slope = a.slope + (b.slope - a.slope) * k
+    if (sphere) {
+      out.nx = mix(a.nx, b.nx, k)
+      out.ny = mix(a.ny, b.ny, k)
+      out.nz = mix(a.nz, b.nz, k)
+    }
     return out
   }
   // Wide mountains and the outer deck can exceed a bend's turning
@@ -355,9 +408,14 @@ export function projector(w, p, camera, lens, viewport, rise, view, rig, pool) {
     return current
   }
   function point(q, x, y, out, banked) {
-    const arm = x + (banked - x) * q.spread
     out[1] = q.y + y - banked * q.slope
-    return offset(q, x, arm, out)
+    if (q.spread) offset(q, x, x + (banked - x) * q.spread, out)
+    else {
+      out[0] = q.x + x * q.c
+      out[2] = q.z - x * q.s
+    }
+    if (sphere) orbitPoint(q, out)
+    return out
   }
   function at(d, x, y = 0, out = vectorAt(vectors, cursor++)) {
     return point(sample(d), x, y, out, clamp(x, -bankLimit, bankLimit))
@@ -375,11 +433,13 @@ export function projector(w, p, camera, lens, viewport, rise, view, rig, pool) {
   // The reflection pass evaluates the local pavement height as a
   // function of camera-space x and z. Rotate its gradient as well.
   const grade = pitch * .24
-  const across = orbit ? -bank * cos - grade * sin : -bank
-  const along = orbit ? grade * cos - bank * sin : grade
+  const across = -bank * cos - grade * sin
+  const along = grade * cos - bank * sin
+  const coilRoad = magnetic ? magneticRoad(w, at) : undefined
   return {
-    ...bounds, at, vergeAt, frame, offset, bend, bankLimit, extra: line?.extra,
-    lens, rear, radius, eye, yaw, sin, cos, orbit,
+    ...bounds, at: coilRoad?.at ?? at, vergeAt, frame, offset, bend, bankLimit, extra: line?.extra,
+    sphere, coilRoad, coil,
+    lens, rear, radius, eye, yaw, aim, orbitYaw, sin, cos, orbit, braking,
     plane: [-eye - along * radius - (bank + across) * bias, across, along],
     sea: -base - eye + shift - 1.56,
   }

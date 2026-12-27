@@ -135,6 +135,8 @@ export function reserved(track,d,a=0,b=a){
 }
 export function elevation(track,d){
   const { height } = track
+  // Projected rows already fall on the surveyed metre grid.
+  if (Number.isInteger(d) && d >= 0 && d < height.length) return height[d]
   const j = Math.floor(d), i = mod(j, height.length)
   return mix(height[i], height[(i + 1) % height.length], d - j)
 }

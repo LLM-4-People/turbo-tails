@@ -1,10 +1,14 @@
 import { tau as turn } from './math.js'
 import { instance } from './instance.js'
+import { routes } from './catalog.js'
+import { panoramaPanels } from './gpu.js'
+import { skyLights } from './vista.js'
+import { horizonAspect, paintHorizon } from './world-sky.js'
 import * as words from './dictionary.js'
 import { tr } from './i18n.js'
 import { clamp, cruiseSpeed, fromSeed, mod, newSeed, traits } from './track.js'
-import { courseFacts } from './playlist.js'
-import { bindCourseMap, courseMapDetails } from './map-preview.js'
+import { courseFacts, mapClass } from './playlist.js'
+import { bindCourseMap, courseMapDetails, landmarkCanvas } from './map-preview.js'
 import { kartAt } from './exhibit.js'
 import { lineup, portrait, respond } from './persona.js'
 import { driverColor, driverCount } from './sculpt.js'
@@ -64,21 +68,54 @@ export function specs(key, config, driver, partner) {
 }
 
 export function artwork(key, index) {
-  const tile = key === 'circuit' ? 'map' : 'pos'
+  const tile = key === 'circuit' ? mapClass(index) : 'pos' + index
   const tone = key === 'circuit' ? '' : `;--tone:${colorsFor[key][index]}`
   const lights = key === 'car' ? `;--left:${lamps[index][0]};--right:${lamps[index][1]}` : ''
-  return `<span class="miniature ${tile}${index}" aria-hidden="true" style="--index:${index}${tone}${lights}"><i>${key === 'skin' ? portrait(index) : ''}</i></span>`
+  const subject = key === 'skin' ? portrait(index) : key === 'circuit' ? landmarkCanvas(index) : ''
+  return `<span class="miniature ${tile}" aria-hidden="true" style="--index:${index}${tone}${lights}"><i>${subject}</i></span>`
 }
 
 export function showroom(p, carousel, circuit, shared) {
   return `<div class="showroom">
     <div class="stage warming" aria-hidden="true">${lineup(p)}</div>
-    <div class="backstretch map${circuit ?? 0}" aria-hidden="true"></div>
+    <div class="backstretch ${mapClass(circuit ?? 0)}" aria-hidden="true"></div>
     <div class="rail">
       ${shared ? '' : carousel('skin', p.skin) + carousel('car', p.car)}
       ${circuit === null ? '' : carousel('circuit', circuit, 'map')}
     </div>
   </div>`
+}
+
+// Read the occupied edges once on entry or rotation. Share the resulting
+// camera mark with the hit test while keeping the whole stage swipeable.
+export function stageFit(modal, paired) {
+  const tools = modal.querySelector('.course-actions')?.getBoundingClientRect()
+  if (!tools) return
+  const stage = modal.querySelector('.stage')
+  const box = key => modal.querySelector(key).getBoundingClientRect()
+  const { width, height } = modal.getBoundingClientRect()
+  const portrait = width < height
+  const top = box('[data-go=back]').bottom
+  const left = portrait ? 0 : box('.rail').right
+  let right = tools.right, bottom = tools.top
+  if (!paired) {
+    // The smallest landscape layout tucks the map against the right
+    // edge. Use the larger opening beside it or immediately above it.
+    const map = box('.course-chart')
+    if (map.left <= tools.left + 1) {
+      right = tools.left
+      bottom = Math.min(tools.bottom, box('.racers').top)
+    } else if (map.top - top > map.left - left) bottom = map.top
+    else right = map.left
+  }
+  const x = (left + right) / 2, y = (top + bottom) / 2
+  const unit = 720 / height
+  const size = Math.min((right - left) / (paired ? 11.5 : 5.25), (bottom - top) / 5.25,
+    (paired ? portrait ? 37 : 76 : portrait ? 41 : 85) / unit)
+  if (size <= 0) return
+  const span = 5 * size
+  stage.targets = { left, top: y - span / 2, width: right - left, height: span }
+  return { size: size * unit, shift: (x - width / 2) * unit, horizon: (y - 1.38 * size) * unit }
 }
 
 // Keep the entire live preview swipeable. Drivers and karts also respond
@@ -93,11 +130,12 @@ function gestures(room, greet) {
   room.onpointerdown = (event) => {
     swiped = false
     if (!event.isPrimary || event.button || event.target.closest('.round')) return
-    const bounds = room.querySelector('.stage').getBoundingClientRect()
+    const stage = room.querySelector('.stage')
+    const bounds = stage.getBoundingClientRect()
     const lane =
       event.target.closest('.carousel') ||
       lanes[lanes.length === 1 || event.clientX < bounds.left + bounds.width / 2 ? 0 : 1]
-    const seat = kartAt(bounds, event.clientX, event.clientY, lanes.length === 1)
+    const seat = kartAt(stage.targets ?? bounds, event.clientX, event.clientY, lanes.length === 1)
     const tap = seat >= 0 && event.target.closest('.stage')
     drag = { id: event.pointerId, x: event.clientX, y: event.clientY, lane, seat, tap }
     const owner = event.target.closest('button') || room
@@ -188,7 +226,7 @@ export function present(room, change, dir, driver, map, { requestKart, greet }) 
         canvas.dataset.lineup = driver.car
       }
     }
-    room.querySelector('.backstretch').className = 'backstretch map' + map
+    room.querySelector('.backstretch').className = 'backstretch ' + mapClass(map)
   }
   const dialog = room.closest('dialog')
   const side = dir === 'prev' ? -1 : 1
@@ -244,7 +282,7 @@ export function present(room, change, dir, driver, map, { requestKart, greet }) 
     enter(
       rule.querySelector('p'),
       [
-        { opacity: 0.68, transform: 'translateY(.25em)' },
+        { opacity: 0.68, transform: 'translateY(.15em)' },
         { opacity: 1, transform: 'none' },
       ],
       195
@@ -369,9 +407,10 @@ export function gallery(exhibit, key, current, names, circuit, options, seed, pr
   const models = exhibit.querySelectorAll('.model')
   const scene = document.createElement('div')
   scene.className = 'gallery-view'
+  scene.setAttribute('aria-hidden', 'true')
   exhibit.prepend(scene)
   const charts = []
-  let turn, drag, panorama, canvas, item, legend, accent
+  let turn, drag, panorama, canvas, item, legend, accent, spareSky
   let active = -1,
     last = 0
 
@@ -388,7 +427,23 @@ export function gallery(exhibit, key, current, names, circuit, options, seed, pr
       return
     }
     const next = document.createElement('div')
-    next.className = 'cyclorama map' + index
+    next.className = 'cyclorama ' + mapClass(index)
+    const world = routes[index]?.world
+    if (world) {
+      // Expose the whole sky once at selection, then reuse its backing
+      // surface after the fade. Only the foreground model needs a clock.
+      if (!spareSky) {
+        spareSky = document.createElement('canvas')
+        spareSky.width = 768
+        spareSky.height = 432
+      }
+      const { width, height } = spareSky
+      const view = { top: 0, bottom: height, v0: 0, v1: 1,
+        span: height * horizonAspect, edge: width / 2, offset: 0 }
+      paintHorizon(spareSky.getContext('2d'), world, skyLights[index], view, width, 0, 0, panoramaPanels)
+      next.append(spareSky)
+      spareSky = null
+    }
     scene.append(next)
     panorama = enter(
       next,
@@ -404,6 +459,7 @@ export function gallery(exhibit, key, current, names, circuit, options, seed, pr
       settle
     )
     panorama.onfinish = () => {
+      spareSky ??= old?.firstElementChild
       old?.remove()
       panorama = null
       if (key === 'circuit' && index !== active && scene.isConnected) backdrop(active, sign, true)
@@ -427,7 +483,7 @@ export function gallery(exhibit, key, current, names, circuit, options, seed, pr
     const map = key === 'circuit' ? index : circuit
     const facts = key === 'circuit' && courseFacts(index, options.laps)
     const stat = key === 'car' ? speed(index, options.power) : facts?.distances
-    if (key === 'circuit') stage.className = 'display map' + index
+    if (key === 'circuit') stage.className = 'display ' + mapClass(index)
     else stage.style.setProperty('--tone', colorsFor[key][index])
     backdrop(map, sign, rapid)
     // Keep one turntable for the entire gallery. Holding a stick, dragging
@@ -464,6 +520,15 @@ export function gallery(exhibit, key, current, names, circuit, options, seed, pr
         stage.firstElementChild.outerHTML = courseMapDetails(index, seed, options)
         charts[index] = stage.firstElementChild
         bindCourseMap(stage, index, seed, options)
+      }
+      // The lap diagrams remember their selected forecasts. Move a
+      // single canvas between them instead of retaining a frame per map.
+      const world = routes[index]?.world
+      if (world) {
+        canvas ??= document.createElement('canvas')
+        canvas.setAttribute('aria-hidden', 'true')
+        canvas.dataset.landmark = world
+        stage.firstElementChild.prepend(canvas)
       }
     } else {
       item.className = 'miniature pos' + index

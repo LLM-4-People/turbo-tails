@@ -18,7 +18,6 @@ import {
   trapTicks,
   activeTraps,
   roadHalfWidth,
-  curbHeight,
   forwardSpeed,
   hoverHeight,
   glideLanding,
@@ -36,12 +35,18 @@ import {
   zoneAt,
   terrainDepth,
   tournis,
+  friendlyItem,
   bonusReady,
 } from './track.js'
-import { heading, contactHeight, frontAxle, rearAxle, frontTrack, rearTrack, suspension, touchdown } from './chassis.js'
-import { bottleTarget, dizzyTicks, wobbleSteer, tossTicks } from './fizz.js'
+import { heading, frontAxle, rearAxle, rearTrack, suspension, touchdown } from './chassis.js'
+import { bottleTarget, dizzyTicks, wobbleSteer, tossTicks, shockRange, stormRange } from './fizz.js'
 import { mix, mixSeed, smooth, shuffle } from './math.js'
-import { raceOverrides } from './race-rules.js'
+import { minimumLaps, raceOverrides } from './race-rules.js'
+import { startContest, raceOrder, advanceContest, teamPlace, tracksWholeField, lastAtRisk, pulse } from './contest.js'
+import { startWorld, worldGrip, integrateWorld, crossWorld, tickWorld } from './worlds.js'
+import { lateralLimit } from './world-state.js'
+import { damageKart, repairKart, driveImpact } from './impact.js'
+import { enterShortcut, guideShortcut } from './shortcut.js'
 import { createKart } from './kart.js'
 import { adapt, botInput, hazard } from './pilot.js'
 import { contacts, rebound } from './contact.js'
@@ -55,6 +60,8 @@ import {gapAt,rampLength,flightTime,rampSlope,retrieve} from './gaps.js'
 import { scatter, nextDrop } from './challenges.js'
 import { afterglow } from './exposure.js'
 import { roadConditions, fire, frost, sandstorm } from './weather.js'
+import { vault } from './vault.js'
+import { axleKerb, traction } from './traction.js'
 
 export { heading }
 export const idle = { steer: 0, gas: 0, brake: false, drift: false, use: false }
@@ -75,9 +82,10 @@ function choice(index, entries, fallback = 0) {
 }
 export function rules(o) {
   const oneOf = (value, fallback, ...allowed) => (allowed.includes(value) ? value : fallback)
+  const laps = Number.isInteger(o?.laps) && o.laps >= 1 && o.laps <= maxLaps ? o.laps : 3
   return {
     circuit: choice(o?.circuit, circuits, -1),
-    laps: Number.isInteger(o?.laps) && o.laps >= 1 && o.laps <= maxLaps ? o.laps : 3,
+    laps: Math.max(minimumLaps(o), laps),
     level: oneOf(o?.level, 1, 0, 2),
     power: choice(o?.power, powerScale),
     racers: racersFor(o),
@@ -143,7 +151,7 @@ export function createGame(seed, options, drivers, preview = false) {
     const d = -10 - (rows - 1 - row) * 7
     return createKart(profiles[id], id, bot, rand() * 2 - 1, x, d)
   })
-  return {
+  const world = {
     ...config,
     seed,
     track,
@@ -158,23 +166,25 @@ export function createGame(seed, options, drivers, preview = false) {
     deadline: 0,
     done: false,
   }
-}
-
-function raceOrder(a, b) {
-  return a.finish && b.finish ? a.finish - b.finish : a.finish ? -1 : b.finish ? 1 : b.d - a.d
+  startWorld(world)
+  if (world.format) startContest(world)
+  return world
 }
 
 export function standings(w) {
-  return [...w.players].sort(raceOrder)
+  if (w.done && w.order) return w.order.map(id => w.players[id])
+  return [...w.players].sort((a, b) => raceOrder(w, a, b))
 }
 
 // A single online seat needs its confirmed place on each accepted update.
 // Preserve the stable grid tie-break without copying and sorting the field.
 export function racePlace(w, slot) {
   const p = w.players[slot]
+  if (w.format === 'leapfrog') return teamPlace(w, p)
+  if (w.done && w.order) return w.order.indexOf(slot) + 1
   let place = 1
   for (let i = 0; i < w.players.length; i++) {
-    const delta = raceOrder(w.players[i], p)
+    const delta = raceOrder(w, w.players[i], p)
     if (delta < 0 || (delta === 0 && i < slot)) place++
   }
   return place
@@ -187,9 +197,8 @@ function signal(w, p, fx) {
 }
 const chaseDeck = [1, 1, 1, 2, 3, 3, 5, 5, 7, 8, 8, 9, 10, 11, 11, 12, tournis]
 const leadDeck = [1, 2, 2, 3, 4, 4, 5, 7, 8, 9, 10, 10, 11, 12, tournis]
-const friendly = (item) => ![3, 4, 8, 10, tournis].includes(item)
-const friendlyChase = chaseDeck.filter(friendly)
-const friendlyLead = leadDeck.filter(friendly)
+const friendlyChase = chaseDeck.filter(friendlyItem)
+const friendlyLead = leadDeck.filter(friendlyItem)
 function give(w, p, lead, box) {
   if (w.boxes === 'off') return
   // A row can reward each driver once. Free gifts leave its identity
@@ -197,6 +206,7 @@ function give(w, p, lead, box) {
   if (box) {
     p.boxD = box.d
     p.boxX = box.x
+    repairKart(w, p)
   }
   p.pickup = w.tick
   // Position influences the odds. The leader gets more defensive items.
@@ -244,6 +254,7 @@ function hit(w, p, type) {
     signal(w, p, 'ice')
     return
   }
+  damageKart(w, p)
   p.v *= kartSpecs[p.car].impactSpeed
   p.stun = pilotSpecs[p.skin].stunTicks
   p.immune = 92
@@ -387,6 +398,7 @@ function prepare(w, p, input, attacks) {
   if (p.finish) return
   if(p.rescue){
     rescue(p,w.tick)
+    if (!p.rescue) repairKart(w, p)
     retrieve(w.track,p)
     rescueLane(w.track,p)
     return
@@ -511,6 +523,7 @@ function drive(w, move) {
   // other shore, resistance fades as the tyres take the weight.
   const blend = surfacing ? wetting(fork, p.d) : deploy
   const riding=soar && streamActive(fork,p.d) && Math.abs(jet(fork,p.d,w.tick)-p.x)<jetRadius && Math.abs(jetLift(fork,p.d,w.tick)-p.altitude)<jetHeight
+  const planted = vault(w, p, input, signal)
   const drift = !voyage && !p.stun && !p.jump && input.drift && p.v > 25
   const air = move.air ?? roadConditions(w.track, p.d, w.tick, p.x)
   // A corrected seat may already overlap a fork before choosing its
@@ -546,19 +559,21 @@ function drive(w, move) {
   if (drift && Math.abs(p.x) < 0.95) {
     const turn = input.steer * bend > 0.08 ? 0.47 + Math.abs(bend) * 0.45 : 0
     const carve = lane ? 1.32 * patch * smooth(-input.steer * p.lateral) : 0
-    const gain = (turn + carve) * pilot.chargeRate
+    const gain = (turn + carve) * pilot.chargeRate * (w.contest?.rule === 'overcharge' ? 2 : 1)
     p.charge = Math.min(1, p.charge + gain / hz)
   } else if (!drift) {
     if (!input.drift && p.charge >= driftThreshold && !p.stun) {
       p.boost = Math.max(p.boost, Math.round(21 + 62 * p.charge))
       signal(w, p, 'drift')
+      if (w.contest?.rule === 'spring' && !p.jump && !gap && !voyage) jump(w, p)
     }
     p.charge = 0
   }
   const steer = p.stun ? 0 : input.steer
   // Érable unwinds the wheel faster when reversing lock in a slide.
   // Actual cornering force still comes from the loaded tyres below.
-  const unwind = pilot.countersteer && drift && steer * p.steer < 0 ? 1 + p.slide : 1
+  const returning = drift && steer * p.steer < 0
+  const unwind = returning ? 1 + p.slide * (pilot.countersteer ? 1 : .46 * (1 - slick)) : 1
   p.steer += (steer - p.steer) * (0.34 - (0.002 * p.v) / power) * unwind
   p.slide = mix(p.slide, drift ? 1 : 0, 0.16)
   const brake = voyage ? 0 : Number(input.brake)
@@ -571,18 +586,10 @@ function drive(w, move) {
   // unload the springs while climbing ramps compress them.
   const curvature = (ahead + behind - 2 * height[i]) / 4 + (path?.curvature ?? 0)
   const vertical = clamp(curvature * (p.v / (path?.stretch ?? 1)) ** 2, -12, 12)
-  // Only the outer pair can reach the kerb. In a slide the front
-  // and rear tyres can run on different heights even on a straight.
-  let rearKerb = 0, frontKerb = 0
-  const center = p.x * roadHalfWidth
-  if (!p.jump && !path && curbHeight(Math.abs(center) + 2)) {
-    const angle = heading(p)
-    const along = Math.cos(angle), across = Math.sin(angle), side = Math.sign(center)
-    rearKerb = contactHeight(center, side * rearTrack, rearAxle, along, across)
-    frontKerb = contactHeight(center, side * frontTrack, frontAxle(p.car), along, across)
-  }
-  const curb = Math.max(frontKerb, rearKerb)
-  const pull = pathPull(fork,p.d,w.tick,p.route,bendPull(bend,p.v),air.wind,p.v)
+  const frontKerb = axleKerb(p, true), rearKerb = axleKerb(p, false)
+  // A planted kart resists sliding out of the bend, but remains exposed to wind.
+  const curvePull = bendPull(bend, p.v) * (1 - .78 * planted)
+  const pull = pathPull(fork, p.d, w.tick, p.route, curvePull, air.wind, p.v)
   if (p.jump) {
     // Drag grows with airspeed squared. The wing banks into a turn
     // and has a much bigger air brake and crosswind area than a bare kart.
@@ -649,45 +656,35 @@ function drive(w, move) {
     const iceLoss = (kart.iceTyres ? 0.15 : 0.54) * (lane ? 1.08 - 0.8 * p.brake : 1)
     const patchLoss = kind === 2 ? iceLoss * patch : Math.max(wash, 0.28 * sand)
     const gripLoss = Math.max(patchLoss, iceLoss * ice)
-    const tyres = (0.18 - 0.06 * p.slide) * (1 - gripLoss * 1.16) * air.grip
+    const surfaceGrip = w.living && !voyage && !gap ? air.grip * worldGrip(w, p) : air.grip
+    const tyres = (0.18 - 0.06 * p.slide) * (1 - gripLoss * 1.10) * surfaceGrip
     const response = mix(tyres, soar ? 0.118 : 0.094, blend)
     // In a sustained slide, excess lock scrubs the tires. A held key can
     // tighten the line gradually while countersteering keeps its full range.
-    // Unequal braking tugs the nose towards the side with more grip.
-    // Both wheels regain equal authority clear of a boundary or at rest.
-    let bias = 0
-    if (p.brake && !p.frost && (patch || freeze)) {
-      const road = patchLoss * (1 - footprint) * (lane ? Math.sign(lane.center - p.x) : zone?.side ?? 0)
-      const frost = iceLoss * freeze * (1 - freeze) * air.side
-      bias = clamp(0.72 * (road * (1 - freeze) + frost * (1 - patch)), -0.1, 0.1)
-    }
     const berm = powder * Math.sign(p.x) * 0.72
-    const turn = sideways - pull - (bias * p.brake + berm) * Math.min(1, p.v / 12)
+    const turn = sideways - pull - berm * Math.min(1, p.v / 12)
     const excess = Math.max(0, turn * Math.sign(bend))
     const scrub = p.slide * clamp(Math.abs(bend) * 6, 0, 1) * (excess / (0.15 + excess))
     // Apply only the tyre forces to the combined grip budget. Gravity
     // still acts on an icy hill even when both tyres are saturated.
     // Dune's extra droop keeps the tread on a crest or a raised kerb.
     // It cannot exceed the normal load of the road underneath it.
-    const relief = vertical / 90 - curb * 0.85
+    const relief = vertical / 90 * (1 - planted)
     const contact = relief < 0 ? kart.loadLoss * relief : relief
-    const grip = (1 - gripLoss) * air.grip * (normal + contact - 0.1 * p.slide)
-    const requested = (turn * (1 - scrub) - p.lateral) * roadHalfWidth * hz * response
+    const pressure = surfaceGrip * (normal + contact - 0.1 * p.slide)
     const relaxation = (0.53 + 0.14 * Math.min(1, speed / 48) + 0.14 * p.brake) * (1 - 0.4 * slick)
-    p.tire = mix(p.tire, clamp(requested, -132 * grip, 132 * grip), relaxation)
-    const longitudinal = driveForce / (56 * power)
-    const lateral = p.tire / 64
-    // Test squared demand first. A one percent margin keeps the exact
-    // norm for every force on or close to the traction circle.
-    const scale = grip > 0 && longitudinal * longitudinal + lateral * lateral < 0.99 * grip * grip
-      ? 1 : 1 / Math.max(1, Math.hypot(longitudinal, lateral) / grip)
-    // Keep the delivered effort in the contact patch. Retaining an
-    // impossible demand would throw the kart sideways on regaining grip.
-    p.tire *= scale
-    const ax = clamp(driveForce * scale - gravity, -p.v * hz, (speedLimit * power - p.v) * hz)
+    const frozen = iceLoss * freeze
+    const freezing = frozen > patchLoss
+    const covered = freezing ? freeze : footprint
+    const edge = !p.frost && covered > 0 && covered < 1 ? gripLoss / covered : 0
+    const side = freezing ? air.side : lane ? Math.sign(lane.center - p.x) : zone?.side
+    const applied = traction(p, driveForce, power, sideways, turn * (1 - scrub), response, relaxation,
+      pressure, gripLoss, edge, side, freezing ? air.depth : depth, Math.min(frozen, patchLoss),
+      frontKerb, rearKerb)
+    const ax = clamp(applied - gravity, -p.v * hz, (speedLimit * power - p.v) * hz)
     p.v = Math.max(0, p.v + ax / hz)
     p.lateral += p.tire / (roadHalfWidth * hz)
-    let loadY = vertical
+    let loadY = vertical + planted * 20
     if (gap && !overGap) {
       // The curved takeoff deck loads the springs before the jump.
       const front = frontAxle(p.car)
@@ -702,7 +699,7 @@ function drive(w, move) {
       loadY += (runner - patch) * Math.sin((p.d - fork.start) * 0.79 + p.x * 4) * Math.min(4, p.v * p.v * 0.002)
     } else if (ground === 1) {
       // Ruts stay at the same position for every racer.
-      loadY += Math.sin(p.d * 0.47 + p.x * 3) * Math.min(6, p.v * p.v * 0.003)
+      loadY += Math.sin(p.d * 0.47 + p.x * zone.side * 3) * Math.min(6, p.v * p.v * 0.003)
     }
     const bank = soar ? p.steer * 73 * deploy : 0
     // A folded axle no longer pins the splitter to a virtual road.
@@ -711,7 +708,7 @@ function drive(w, move) {
     suspension(p, ax + gravity, p.tire + pull * 22 + bank, loadY, rearKerb, frontKerb,
       soar ? wingPitch(p, fork) : 0, deploy * clearance)
   }
-  const limit = (p.v * 0.68) / roadHalfWidth
+  const limit = lateralLimit(p)
   p.lateral = clamp(p.lateral, -limit, limit)
   // Sweep the pack together before testing any pickups or gate crossings.
   const x = p.x + p.lateral / hz
@@ -723,6 +720,7 @@ function drive(w, move) {
   move.overGap = overGap
   move.fork = fork
   move.path = path
+  move.surfaceScale = 1
   move.soar = soar
   move.riding = riding
   move.x = x
@@ -741,7 +739,7 @@ function collect(w, move, o) {
     const to = distance > 0 ? clamp((ahead + reach) / distance, 0, 1) : 1
     const x0 = mix(previousX, p.x, from)
     const x1 = mix(previousX, p.x, to)
-    const gap = Math.abs(o.x - clamp(o.x, Math.min(x0, x1), Math.max(x0, x1)))
+    const gap = Math.abs(o.x - clamp(o.x, Math.min(x0, x1), Math.max(x0, x1))) * move.surfaceScale
     if (gap <= move.nearest) {
       move.box = o
       move.nearest = gap
@@ -757,7 +755,7 @@ const crossingOrder = (a, b) => a.d - b.d || (a.type === 'frost') - (b.type === 
 function crossObject(w, move, o) {
   const { p, input, distance, previousX } = move
   const x = mix(previousX, p.x, (o.d - p.d) / distance)
-  const gap = Math.abs(x - o.x)
+  const gap = Math.abs(x - o.x) * move.surfaceScale
   if (o.type === 'ring') return skyGate(w, p, o, gap)
   const danger = hazard(o.type)
   if (gap > (danger ? 0.215 : 0.24)) return
@@ -772,6 +770,7 @@ function crossObject(w, move, o) {
       p.boost = Math.max(p.boost, 115)
       signal(w, p, 'star')
     } else {
+      if (o.type === 'boost') repairKart(w, p)
       p.boost = Math.max(p.boost, o.type === 'portal' ? 111 : pilotSpecs[p.skin].padTicks)
       signal(w, p, 'turbo')
     }
@@ -781,6 +780,7 @@ function crossObject(w, move, o) {
 function advance(w, move, lead) {
   const { p, input, gap, overGap, fork, path, soar, riding } = move
   const previousX = p.x
+  if (!p.route && w.track.world) guideShortcut(w, move)
   const edge = Math.abs(move.x)
   if ((overGap || (path && path.scale < 0.67)) && edge > 0.95) {
     move.x = clamp(move.x, -0.948, 0.948)
@@ -810,6 +810,7 @@ function advance(w, move, lead) {
         signal(w, p, impact)
       }
     } else if (impact) {
+      damageKart(w, p, side < 0 ? 'left' : 'right')
       p.immune = -32
       p.boost = 0
       p.charge = 0
@@ -851,6 +852,7 @@ function advance(w, move, lead) {
   if (move.box) give(w, p, lead, move.box)
   const from = p.d
   p.d = destination
+  if (w.living) crossWorld(w, move, from, signal, jump, hit)
   afterglow(w.track,p,from)
   if(touchPeril(w,p,previousX,distance))return
   if (takeoff) {
@@ -873,7 +875,8 @@ function advance(w, move, lead) {
     const next=junction(w.track,p.d)
     if(next){
       const x=distance ? p.x+(previousX-p.x)*(p.d-next.start)/distance:p.x
-      join(p,next,x)
+      if (w.track.world && !next.kind) enterShortcut(w, p, next, x)
+      else join(p, next, x)
       if (p.route === glacier) signal(w, p, 'glacier')
       else if (next.kind) {
         if(p.jump){
@@ -903,7 +906,7 @@ function createFrame(w) {
   const seats = w.players.map((p) => {
     const move = {
       p, input: { ...idle }, sample: {}, air: null, power: 0, gap: null, overGap: null,
-      fork: null, path: null, soar: null, riding: null, x: 0, stride: 0, distance: 0,
+      fork: null, path: null, surfaceScale: 1, soar: null, riding: null, x: 0, stride: 0, distance: 0,
       previousX: 0, reach: 0, nearest: 0, box: null, row: 0, visit: null, crossings: [],
     }
     move.visit = (o) => collect(w, move, o)
@@ -951,11 +954,11 @@ export function step(w, inputs) {
   }
   for (let i = 0; i < attacks.waves.length; i++) {
     const p = attacks.waves[i]
-    for (const r of w.players) if (r !== p && samePath(r,p) && r.d - p.d < 80 && r.d - p.d > -18) hit(w, r)
+    for (const r of w.players) if (shockRange(p, r)) hit(w, r)
   }
   for (let i = 0; i < attacks.storms.length; i++) {
     const p = attacks.storms[i]
-    for (const r of w.players) if (r !== p && samePath(r,p) && Math.abs(r.d - p.d) < 48) hit(w, r, 'storm')
+    for (const r of w.players) if (stormRange(p, r)) hit(w, r, 'storm')
   }
   let airborne = attacks.throws.length > 0, impact = false
   for (let i = 0; i < seats.length; i++) {
@@ -976,29 +979,51 @@ export function step(w, inputs) {
   for (let i = 0; i < seats.length; i++) {
     const seat = seats[i]
     if (seat.p.finish || seat.p.rescue) continue
+    driveImpact(w, seat)
     drive(w, seat)
+    if (w.living) integrateWorld(w, seat, signal)
     moves[active++] = seat
   }
   if (moves.length !== active) moves.length = active
-  contacts(moves, w.tick, speedLimit * powerScale[w.power], w.end)
+  contacts(moves, w.tick, speedLimit * powerScale[w.power], w.end, w)
+  if (w.contest?.rule === 'pulse') pulse(w, hit, signal)
   for (let i = 0; i < active; i++) advance(w, moves[i], lead)
+  if (w.living) tickWorld(w)
   if (airborne) for (const p of w.players) if (p.target) {
     const r = w.players[p.target - 1]
     if (!r || r.finish || !samePath(p, r)) p.lob = p.target = 0
   }
   if (w.prize !== 'off') scatter(w)
+  if (w.contest && advanceContest(w, moves, signal)) {
+    w.done = true
+    return
+  }
   if (humans.length < w.players.length) adapt(w, humans)
-  let finished = 0
-  for (let i = 0; i < count; i++) if (humans[i].finish) finished++
-  // A longer race spreads the pack out. Scale the first human's grace
+  // In team and cargo races the computer drivers can still score.
+  // Eliminated drivers retire without starting a finish countdown.
+  const field = tracksWholeField(w) ? w.players : humans
+  let finished = 0, crossed = false
+  for (let i = 0; i < field.length; i++) if (field[i].finish) {
+    finished++
+    if (field[i].d >= w.end) crossed = true
+  }
+  // A lone survivor can no longer be knocked out. If a rival won on
+  // distance, start the usual grace period instead of waiting for timeout.
+  const retired = finished === field.length
+  if (w.format === 'elimination' && !crossed && (retired || !lastAtRisk(w)))
+    crossed = w.players.some(p => p.finish && p.d >= w.end)
+  // A longer race spreads the pack out. Scale the first finisher's grace
   // period with elapsed time, keeping the same short final warning if
   // nobody finishes. Neither countdown can move the course limit.
   if (!w.lesson && !w.deadline) {
     if (w.tick + minFinishGrace >= w.track.limit) w.deadline = w.track.limit
-    else if (finished) {
+    else if (crossed) {
       const grace = clamp(Math.ceil(w.tick * graceFraction), minFinishGrace, maxFinishGrace)
       w.deadline = Math.min(w.track.limit, w.tick + grace)
     }
   }
-  w.done = finished === count || (w.deadline > 0 && w.tick >= w.deadline)
+  // After the last human retires, let the next actual crossing decide
+  // the winner unless an earlier knockout leaves a sole survivor.
+  const decided = retired && (w.format !== 'elimination' || crossed)
+  w.done = decided || (w.deadline > 0 && w.tick >= w.deadline)
 }

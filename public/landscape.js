@@ -9,11 +9,38 @@ import { reserved } from './exposure.js'
 import { landmarks } from './wildways.js'
 import { instance } from './instance.js'
 import { spectators } from './spectators.js'
-import { footprints, gateSpacing, standLength } from './environment.js'
+import { bankPoint, footprints, gateSpacing, standLength, vergeStart } from './environment.js'
 
 // Draw these soft contact patches before the foliage. Otherwise the faint
 // toe of each plant occludes shadows under it and leaves a bright seam.
 export const footprint = [0, 0, 1, 1]
+
+// Clip each end separately as the shoreline turns. Sample the rendered
+// bank, including its banking limit, just like the object standing on it.
+export function bankShade(quad, world, d, x, radius, depth, color, alpha, pin) {
+  const { layout, vergeAt = world.at } = world
+  const side = Math.sign(x)
+  const a = d + depth, b = d - depth, lift = .061
+  const front = layout.width(a, side), back = layout.width(b, side)
+  const point = (z, u, width) => {
+    const r = clamp(Math.abs(u), vergeStart + .3, width)
+    return vergeAt(z, side*r, layout.height(z, side, r) + lift, undefined, width)
+  }
+  const A = point(a,x-radius,front), B = point(a,x+radius,front)
+  const C = point(b,x+radius,back), D = point(b,x-radius,back)
+  // On a crest the chord through four corners can sit entirely under
+  // the pavement. Seat both diagonals on the actual landmark root.
+  if (pin && !world.sphere) {
+    const h = pin[1] + lift
+    const ac = h - (A[1]+C[1])*.5, bd = h - (B[1]+D[1])*.5
+    A[1] += ac
+    B[1] += bd
+    C[1] += ac
+    D[1] += bd
+  }
+  quad(A,B,C,D,color,-4,footprint,alpha)
+}
+
 const plantingKey = Symbol('planting')
 const leaves = [
   [0x62a225, 0xa7bb32, 0x38742b, 0x648932],
@@ -133,7 +160,7 @@ function plant(layout, { track, seed }) {
 
 // Lift pollen at each approaching kart. The slipstream bends stems for a
 // few more metres behind the bumper. Both seats see the same disturbance.
-function gust(w, z) {
+export function gust(w, z) {
   let left = 0,
     right = 0
   for (const r of w.players) {
@@ -341,7 +368,11 @@ export function landscape({ quad, billboard, atlas, distance }, world, w, p, sta
         0.33 * Math.sin(0.071 * t + d + b) +
         1.58 * air.wind +
         s * lift
-      const pos = (u, v, h = 0) => at(z + v, s * u, layout.height(z + v, s, u) + h)
+      const pos = (u, v, h = 0) => {
+        const p = bankPoint(world, z + v, s * u)
+        p[1] += h
+        return p
+      }
       const seen = ([u, , v], radius) => v > -radius && Math.abs(u) < sideLimit * v + radius * 1.6
       const flower = (u, v, h, i, scale = 1, base = 0) => {
         // Mix species within a patch without changing the silhouette of a
@@ -373,28 +404,15 @@ export function landscape({ quad, billboard, atlas, distance }, world, w, p, sta
         const px = Math.max(9.83 + Math.abs(width) * 0.47, Math.min(u, layout.width(z + v, s) - 0.47))
         rooted(quad, at, layout, z + v, px * s, width, h, sprite, pivot, sway, base, world)
       }
-      const shadow = (u, r, v = 0) => {
-        const depth = r * 0.69
-        const l = Math.max(9.72, u - r),
-          h = Math.min(u + r, layout.width(z + v, s))
-        quad(
-          pos(l, v + depth, 0.074),
-          pos(h, v + depth, 0.074),
-          pos(h, v - depth, 0.074),
-          pos(l, v - depth, 0.074),
-          0x171032,
-          -4,
-          footprint,
-          frost ? 0.28 : city ? 0.49 : 0.43
-        )
-      }
+      const shadow = (u, r, v = 0) =>
+        bankShade(quad, world, z+v, s*u, r, r*.69, 0x171032, frost ? .28 : city ? .49 : .43)
       if (!distance(gap, range)) continue
       if (outer && seen(pos(edge, 0), r + 4)) {
         const anchor = d % 10 === (s > 0 ? 0 : 5)
         if (anchor) {
           const h = city ? 1.25 : r * (desert || lava ? 0.48 + 0.99 * a : 0.38 + 0.45 * a)
           shadow(edge, r * 1.23)
-          mound(quad, at, id, z, s * edge, layout.height(z, s, edge), r, h, a, compact)
+          mound(quad, world, id, z, s * edge, layout.height(z, s, edge), r, h, a, compact)
           if (city) {
             const tree = c > 0.39
             flower(edge, 0, tree ? 6.5 + 4 * a : 4, tree ? 0 : 2, 1, h)
@@ -449,7 +467,7 @@ export function landscape({ quad, billboard, atlas, distance }, world, w, p, sta
         if (frost)
           mound(
             quad,
-            at,
+            world,
             id,
             z - 1,
             s * cluster,
@@ -468,7 +486,7 @@ export function landscape({ quad, billboard, atlas, distance }, world, w, p, sta
           shadow(u, 0.93, v)
           mound(
             quad,
-            at,
+            world,
             id,
             z + v,
             u * s,
@@ -584,7 +602,7 @@ export function landscape({ quad, billboard, atlas, distance }, world, w, p, sta
 
 // Three rings share their vertices. In town the same sweep forms the
 // turned pedestal and luminous lip of each raised cherry garden.
-function mound(quad, at, id, z, x, y, r, h, phase, compact) {
+function mound(quad, world, id, z, x, y, r, h, phase, compact) {
   const city = id === 2,
     desert = id === 1
   const stone = desert ? 0xf3844d : phase > 0.4 ? 0x8d8076 : 0x786e69
@@ -620,19 +638,32 @@ function mound(quad, at, id, z, x, y, r, h, phase, compact) {
     if (lava) color = j === 1 ? 0xff762c : j === 3 ? 0x664058 : 0x48314e
     if (id === 5) color = j === 1 ? 0x344d43 : j === 3 ? 0x8fb53b : 0x51802e
     for (let i = 0; i <= n; i++) {
-      const a = (i / n) * tau + phase * 6
-      const dx = Math.cos(a),
-        dz = Math.sin(a)
-      const q = city ? r : r * (1 + 0.13 * Math.sin(a * 2 + j))
-      const v = [
-        q * dx * radius + level * lean,
-        h * (level + (city ? 0 : 0.18 * dx * radius)),
-        q * dz * radius,
-      ]
-      row.push({
-        p: at(z + v[2], x + v[0], y + v[1]),
-        normal: small ? v.map((x) => x * 6) : material <= -32 ? v : [dx * radius, level, dz * radius],
-      })
+      // Share the closing vertex and the summit. Sampling a curved shore
+      // twice at a seam can also select different sides of a metre boundary.
+      if (i===n || (!radius && i)) row.push(row[0])
+      else {
+        const a = (i / n) * tau + phase * 6
+        const dx = Math.cos(a),
+          dz = Math.sin(a)
+        const q = city ? r : r * (1 + 0.13 * Math.sin(a * 2 + j))
+        const v = [
+          q * dx * radius + level * lean,
+          h * (level + (city ? 0 : 0.18 * dx * radius)),
+          q * dz * radius,
+        ]
+        // Seat the bottom ring below the actual shore, including a falling
+        // shelf. The raised beds also need their rims to meet the roots.
+        const d = z + v[2], u = x + v[0]
+        let p
+        if (city || !j) {
+          p = bankPoint(world, d, u)
+          p[1] += v[1]
+        } else p = world.at(d, u, y + v[1])
+        row.push({
+          p,
+          normal: small ? v.map((x) => x * 6) : material <= -32 ? v : [dx * radius, level, dz * radius],
+        })
+      }
       if (!i || !j) continue
       const A = previous[i - 1],
         B = previous[i],

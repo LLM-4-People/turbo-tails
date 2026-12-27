@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { cars, circuits, pilots } from '../public/track.js'
-import { circuitNames, courseFacts } from '../public/playlist.js'
+import { circuitNames, courseFacts, mapClass } from '../public/playlist.js'
 
 // Exercise real UI events and the actual render loop, including a course
 // sprite sheet that arrives after the player has moved to a later choice.
@@ -96,6 +96,10 @@ export async function selectionBrowser({ page, go, wait }) {
     }
     await go(p, 'browse-circuit')
     assert.deepEqual(await p.locator('.model b').allTextContents(), circuitNames)
+    assert.deepEqual(await p.locator('.model .miniature').evaluateAll(cards =>
+      cards.map(card => [...card.classList].find(name => name.startsWith('map')))),
+      circuitNames.map((_, index) => mapClass(index)))
+    assert.equal(mapClass(-1), 'map-random')
     await go(p, 'forecast-4')
     const { peak, previews } = await p.evaluate(() => {
       const cards = document.querySelectorAll('.model')
@@ -122,13 +126,14 @@ export async function selectionBrowser({ page, go, wait }) {
     const lastCourse = 'pick-circuit-' + (circuits.length - 1)
     await p.locator(`[data-go="${lastCourse}"]`).focus()
     const landscape = p.viewportSize()
-    for (const viewport of [landscape, { width: 320, height: 568 }]) {
+    for (const viewport of [landscape, { width: 568, height: 320 }, { width: 320, height: 568 }]) {
       if (viewport !== landscape) await p.setViewportSize(viewport)
       const hidden = await p.locator('.exhibit button').evaluateAll(buttons => buttons
         .filter(button => {
           const { x, y, width, height } = button.getBoundingClientRect()
           const target = document.elementFromPoint(x + width / 2, y + height / 2)
-          return target?.closest('button') !== button
+          return target?.closest('button') !== button ||
+            (button.matches('.model') && (width < 32 || height < 30))
         })
         .map(button => button.dataset.go))
       assert.deepEqual(hidden, [], 'Reachable course and forecast buttons at ' + viewport.width)
@@ -148,6 +153,38 @@ export async function selectionBrowser({ page, go, wait }) {
     assert.equal(await p.locator('.laps p').textContent(), 'Distance surprise')
     await go(p, 'cycle-circuit-next')
     assert.equal(await p.locator('.circuit .lane-name b').textContent(), circuits[0])
+    // Verify the widest name label and a full custom name across rotation.
+    for (const lang of ['fr', 'es', 'en']) {
+      if (lang !== 'fr') {
+        await go(p, 'back')
+        await go(p, 'language')
+        await go(p, 'language-' + lang)
+        await go(p, 'quick')
+      }
+      await p.waitForSelector('.stage:not(.warming)')
+      const name = p.locator('#name')
+      await name.fill('WideMatchX12')
+      await go(p, 'pick-level-0')
+      for (const [width, height] of [[836, 830], [1024, 768], [428, 360], [480, 320], [320, 480]]) {
+        await p.setViewportSize({ width, height })
+        const result = await p.evaluate(async () => {
+          await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+          const rect = key => document.querySelector(key).getBoundingClientRect()
+          const input = document.querySelector('#name')
+          const stage = document.querySelector('.stage')
+          const { left, top, width, height } = stage.targets
+          const x = left + width / 2, y = top + height / 2
+          return {
+            lang: document.documentElement.lang,
+            name: input.value,
+            clear: rect('.identity span').right <= rect('#name').left + parseFloat(getComputedStyle(input).paddingLeft),
+            hint: innerWidth >= 540 || innerHeight > innerWidth || rect('.level p').bottom <= rect('.racers').top,
+            tap: document.elementFromPoint(x, y)?.closest('.stage') === stage,
+          }
+        })
+        assert.deepEqual(result, { lang, name: 'WideMatchX12', clear: true, hint: true, tap: true }, lang + ' at ' + width)
+      }
+    }
     console.log(
       'Persistent setup, cold scenery switch, 3D orbit and five-lap forecast continuity passed'
     )

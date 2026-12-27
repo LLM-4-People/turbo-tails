@@ -9,7 +9,8 @@ export const hz = 60
 // x spans -1 to +1 across the road. Forward distance is in metres.
 export { roadHalfWidth }
 export const curbHeight = (x) => 0.14 * clamp((Math.abs(x) - 8) / 0.2, 0, 1)
-export const forwardSpeed = (p) => Math.sqrt(Math.max(0, p.v ** 2 - (p.lateral * roadHalfWidth) ** 2))
+export const forwardComponent = (v, lateral) => Math.sqrt(Math.max(0, v ** 2 - (lateral * roadHalfWidth) ** 2))
+export const forwardSpeed = p => forwardComponent(p.v, p.lateral)
 export const glideLanding = 34
 const glideRise = 22
 export const rampTicks = 47

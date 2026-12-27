@@ -36,25 +36,24 @@ const pulse = (t, start, duration) => {
   return beat > 0 && beat < 1 ? Math.sin(Math.PI * beat) ** 2 : 0
 }
 
+// Optional course fields such as world must belong to this road alone.
+// Keep the geometry, without live race sites or equipment in the garage.
+function previewRoad({ id, circuit, length, bend, height, direction, world }) {
+  return {
+    id, circuit, length, bend, height, direction, world,
+    objects: [], schedule: [], weather: [], rings: [], gaps: [],
+    forks: [], voyages: [], perils: [], tunnels: [], zones: [],
+  }
+}
+
 // Film the actual race model on its chosen circuit. No live opponents,
 // collisions, pickups or weather can interrupt the driver's introduction.
-export function previewKart(w, driver, config, now, aspect, partner) {
+export function previewKart(w, driver, config, now, aspect, partner, framing) {
   if (!w) {
-    w = createGame(145, { ...config, laps: 1 }, [driver])
+    w = createGame(145, { ...config, laps: 1, format: undefined }, [driver])
     w.players.length = 1
-    for (const key of [
-      'objects',
-      'schedule',
-      'weather',
-      'rings',
-      'gaps',
-      'forks',
-      'voyages',
-      'perils',
-      'tunnels',
-      'zones',
-    ])
-      w.track[key] = []
+    w.living = undefined
+    w.track = previewRoad(w.track)
     w.last = now
     w.elapsed = 0
     w.phase = 0
@@ -66,7 +65,7 @@ export function previewKart(w, driver, config, now, aspect, partner) {
     w.circuit = config.circuit
     w.route = config.route
     w.direction = config.direction
-    w.track = { ...w.track, ...roadProfile(w.seed, w.circuit, 1, config) }
+    w.track = previewRoad(roadProfile(w.seed, w.circuit, 1, config))
     w.end = w.track.length
   }
   const p = w.players[0]
@@ -116,16 +115,20 @@ export function previewKart(w, driver, config, now, aspect, partner) {
     lens = size * 11.6
     horizon = (portrait ? 158 : 286) - size * 1.3
   } else {
-    size = portrait ? 49 : Math.min(width * 0.09, 92)
+    size = portrait ? 40 : Math.min(width * 0.083, 84)
     lens = clamp(width * 0.73, 330, 634)
-    horizon = portrait ? 86 : 161
+    horizon = portrait ? 90 : 145
   }
-  const scale = size * (1 - 0.15 * arrival ** 3)
+  const scale = (framing?.size ?? size) * (1 - 0.15 * arrival ** 3)
+  if (framing) lens = Math.min(lens, framing.size * (partner ? 11.6 : 9))
   w.exhibit = {
     lens,
     rear: lens / scale,
-    bias: (portrait ? 0 : (width * (partner ? 0.193 : 0.169)) / scale) - spacing,
-    horizon,
+    // Track beside the driver's waving hand. Keep both axles at the
+    // same depth when the second player pulls alongside.
+    aim: partner ? 0 : 0.62,
+    bias: (framing?.shift ?? (portrait ? 0 : width * (partner ? 0.193 : 0.15))) / scale - spacing,
+    horizon: framing?.horizon ?? horizon,
     eye: portrait ? 2.85 : 2.98,
   }
   return w

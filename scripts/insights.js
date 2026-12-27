@@ -4,6 +4,7 @@ import { languages } from '../public/locale.js'
 import {
   frameGroups, frameStages, frameTimeLabel, reportBytes, reportSchema, slowMs, stallMs, validBuild, validReport,
 } from '../public/race-report.js'
+import { raceFormats } from '../public/race-rules.js'
 import { cars, circuits, pilots } from '../public/track.js'
 import { isEntry } from './runtime.js'
 
@@ -23,9 +24,11 @@ const outcomes = {
   finish: 'Finished', left: 'Left', close: 'Closed', restart: 'Restarted', timeout: 'Timed out',
   disconnect: 'Disconnected', error: 'Error',
 }
+const en = Object.keys(languages).indexOf('en')
 const groups = {
   circuit: ['Circuit', circuits],
   mode: ['Mode', { solo: 'Solo', split: 'Split screen', online: 'Online', tutorial: 'Tutorial' }],
+  format: ['Race format', Object.fromEntries(Object.entries(raceFormats).map(([id, [name]]) => [id, name[en]]))],
   input: ['Input', { keys: 'Keyboard', pad: 'Controller', touch: 'Touch', tilt: 'Tilt' }],
   hidden: ['Page visibility', ['No hide events', 'Hidden at least once']],
   renderer: ['Renderer', { webgl: 'WebGL', canvas: 'Canvas' }],
@@ -209,6 +212,7 @@ function summary() {
     }
     for (const { key, rows } of dimensions) {
       let value = key === 'build' ? build : key === 'hidden' ? Number(r.hidden > 0) : r[key]
+      if (value == null) continue
       if (key === 'build' && rows.size >= buildLimit && !rows.has(value)) value = 'Other builds'
       if (!rows.has(value)) rows.set(value, bucket())
       record(rows.get(value), r, trouble)
@@ -216,7 +220,9 @@ function summary() {
   }
   return {
     consume,
-    render: () => dashboard({ total, results, events, dimensions, skipped, contexts, network }),
+    render: () => dashboard({
+      total, results, events, dimensions: dimensions.filter(({ rows }) => rows.size), skipped, contexts, network,
+    }),
   }
 }
 
@@ -445,7 +451,7 @@ function dashboard(stats) {
       These intervals include browser scheduling and exclude interruptions. Network latency alone is unknown.</p>` : ''}
   </section>
   <section id="groups"><h2>Compare attempts</h2>
-    <p>Logs show the server build at upload. Downloads show the client build. Input shows the last active control type. The Renderer table uses the final renderer. Each row uses its own attempt count. Frame stall and rescue rates count attempts with at least one such event. Compare samples of similar size and check for differences in mode or visibility.</p>
+    <p>Logs show the server build at upload. Downloads show the client build. Mode shows how players joined. Race format compares the rules used in races. It excludes tutorials and earlier reports without a format. Input shows the last active control type. The Renderer table uses the final renderer. Each row uses its own attempt count. Frame stall and rescue rates count attempts with at least one such event. Compare samples of similar size and check for differences in mode or visibility.</p>
     <nav aria-label="Comparison tables">${links.join('')}</nav>
     ${dimensions.map(breakdown).join('')}
   </section>

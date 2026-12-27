@@ -63,7 +63,11 @@ test('playing any one circuit stays below 1.5 MB with all drivers, karts, effect
   const bundles = [...client.keys()].filter((key) => key === worker || key.startsWith('shared-'))
   const links = new Set()
   for (const file of ['main.js', 'index.html', ...bundles])
-    for (const [name] of client.get(file).toString().matchAll(/(?:sculptor|shared)-[\w-]+\.js/g)) links.add(name)
+    for (const [name] of client.get(file).toString().matchAll(/(?:sculptor|shared)-[\w-]+\.js/g)) {
+      links.add(name)
+      if (file === worker)
+        assert.ok(html.includes('rel="modulepreload" href="' + name + '"'), 'Avoid a second fetch for the first kart: ' + name)
+    }
   assert.deepEqual(links, new Set(bundles), 'All static and dynamic module URLs must resolve')
   for (const part of bundles) {
     const reply = await fetch('http://' + host + '/' + part)
@@ -173,17 +177,19 @@ test('a configured public site overrides direct URLs without exposing LAN invita
 })
 test('an outdated simulation is asked to reload before it can join a room', async (t) => {
   const host = await listen(t)
-  const retired = ['turbo-tails.v1', 'turbo-tails.v2', 'turbo-tails.v3'].flatMap(id => [id, id + '.json'])
+  const retired = ['turbo-tails.v1', 'turbo-tails.v2', 'turbo-tails.v3', 'turbo-tails.v4', 'turbo-tails.v5']
+    .flatMap(id => [id, id + '.json'])
   for (const protocol of [[], ...retired, 'turbo-tails.retired']) {
     const ws = new WebSocket(raceUrl(host), protocol)
     t.after(() => ws.close())
     await once(ws, 'open')
-    for (const type of ['host', 'join', 'resume']) {
+    for (const type of ['watch', 'host', 'join', 'resume']) {
       const reply = once(ws, 'message')
       ws.send(JSON.stringify({ type, code: 'ABCD' }))
       const [event] = await reply
       const message = JSON.parse(event.data)
       assert.equal(message.type, 'error')
+      assert.equal(message.code, 'version')
       assert.match(message.error, /Recharge la page/)
     }
   }
