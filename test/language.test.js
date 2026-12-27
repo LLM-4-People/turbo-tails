@@ -170,6 +170,12 @@ test('format descriptions and circuit guidance follow a live language switch and
       if (format in params) assert.ok(tip.includes(String(params[format])))
       return tip
     })
+    const action = tr(words.driftAction)
+    const touch = tr(words.inputTouchDrift)
+    const hint = tr(words.menuVaultTip, action)
+    const hold = tr(words.hudVaultHold, touch)
+    assert.ok(hint.includes(action) && hold.includes(touch))
+    tips.push(hint, hold)
     for (const route of circuits) {
       assert.equal(new Set(Object.values(route.passages)).size, 3)
       assert.ok(route.signature.card[0])

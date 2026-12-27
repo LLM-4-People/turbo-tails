@@ -626,6 +626,43 @@ body:not(.playing) #tools [data-go='pause'] {
   gap: 6px;
 }
 #skip svg {width:1em;height:1em}
+#director {
+  position: absolute;
+  top: max(10%, calc(var(--inset-top) + 34px));
+  left: 50%;
+  translate: -50%;
+  width: min(446px, 94%);
+  display: flex;
+  align-items: center;
+  border-radius: 3em;
+  border: var(--line);
+  background: #051632e8;
+}
+#director button {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+#director button:first-child {
+  color: var(--ink);
+  background: var(--gold);
+}
+#director button:last-child svg {
+  rotate: -90deg;
+  border-left: 2px solid;
+}
+#director .pad-key {
+  position: absolute;
+  bottom: -1em;
+}
+#director input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  margin-inline: 12px 0;
+  accent-color: var(--ice);
+  touch-action: none;
+}
 body.playing #tools {
   top: max(2.8vmin, var(--inset-top));
   right: max(2vmin, var(--inset-right));

@@ -6,7 +6,7 @@ import { touchKeys } from './controls.js'
 import { createChaseView } from './orbit.js'
 import { cameraFor, cameraNames, createRaceView } from './camera.js'
 import { createSoftware } from './software.js'
-import { createHudLayout, cueWidth, eventWidth, inventoryHeight, inventoryScale, inventoryWidth } from './hud-layout.js'
+import { createHudLayout, cueWidth, eventWidth, inventoryHeight, inventoryScale, inventoryWidth, nameRoom } from './hud-layout.js'
 import { visualDefaults } from './visual-options.js'
 import { itemTile } from './bonus.js'
 import { bottleIcon } from './bottle.js'
@@ -17,8 +17,10 @@ import { spectatorFeeds, spectatorViews } from './spectate.js'
 import { damage, mutationCue } from './impact.js'
 import { impactTokens, mutationNotice, repairNotice } from './impact-hud.js'
 import { worldCue } from './world-hints.js'
-import { routeCard } from './signs.js'
+import { planRoute, routeCard } from './signs.js'
 import { trickCue } from './tricks.js'
+import { vaultCue } from './vault.js'
+import { vaultGauge, vaultVisible } from './vault-hud.js'
 import { createVehicle } from './vehicle.js'
 import { lightAt } from './exposure.js'
 import { conditions, weatherTypes, frontAt } from './weather.js'
@@ -31,7 +33,8 @@ import { skyView } from './stratosphere.js'
 import { junction, glacier } from './branches.js'
 import { overlay } from './replay.js'
 import { flyover, shot } from './flyover.js'
-import { createRenderer, panoramaPanels, skyFrame } from './gpu.js'
+import { createRenderer, panoramaPanels, skyFrame, skyTurn } from './gpu.js'
+import { canyonCuts, canyonSample } from './illumination.js'
 import { panoramaOverlap } from './shaders.js'
 import { paintHorizon } from './world-sky.js'
 import {
@@ -438,8 +441,18 @@ export function createGraphics({
         ctx.globalCompositeOperation = 'destination-in'
         rect(ctx, edge, 0, 0, panorama.width, imgHeight)
       }) : panorama
-      c.drawImage(panel, u * panel.width, blend ? 0 : top, (v-u) * panel.width,
-        crop, width / 2 + a, -bleed, b - a, height + bleed)
+      // Split only the visible part of the sunset at its scale changes.
+      const cuts = !row && track.circuit === 1 ? canyonCuts : null
+      for (let i = 0, start = u, x = a; start < v; i++) {
+        const end = Math.min(v, cuts?.[i] ?? v)
+        if (end <= start) continue
+        const lo = cuts ? canyonSample(start) : start, hi = cuts ? canyonSample(end) : end
+        const right = end === v ? b : a + (end-u) * painting.span
+        c.drawImage(panel, lo * panel.width, blend ? 0 : top, (hi-lo) * panel.width,
+          crop, width / 2 + x, -bleed, right - x, height + bleed)
+        start = end
+        x = right
+      }
     })
     // Even at a low horizon, finish the fade before the painting ends.
     // Leave two units for filtering along the tilted edge.
@@ -584,25 +597,26 @@ export function createGraphics({
 
   // Both renderers submit labels back to front. Give the nearest racer
   // priority and keep the identity badge when a full name won't fit.
-  function nameplates(c, names, width, badgesOnly, game, mode) {
+  function nameplates(c, names, width, badgesOnly, game, mode, card) {
     if (!names.length) return
     const height = Math.min(window.innerHeight, (720 * window.innerWidth) / width)
     const minScale = clamp(400 / height, 0.76, 1.28)
     c.save()
     for (let i = names.length - 1; i >= 0; i--) {
       const plate = names[i]
-      const { driver, x, y, k, alpha = 1 } = plate
-      if (game?.out[driver.id] || alpha <= 0 || x < 12 || x > width - 12 || y < 40 || y > 642 || k <= 0) continue
+      const { driver, y, k, alpha = 1 } = plate
+      if (game?.out[driver.id] || alpha <= 0 || plate.x < 12 || plate.x > width - 12 || y < 40 || y > 642 || k <= 0) continue
       const scale = Math.max(minScale, Math.min(k / 30, 1.04))
       const r = (plate.r = plateHeight * scale / 2)
-      let room = Math.min(x, width - x) - 2
+      const key = driverLabel(driver)
+      const compact = (key.length > 2 ? 22 : 18) * scale
+      let room = nameRoom(plate, width, compact, card)
+      const x = plate.x
       for (let j = i + 1; j < names.length; j++) {
         const other = names[j]
         if (other.half && Math.abs(y - r - other.y + other.r) < r + other.r + 2)
           room = Math.min(room, Math.abs(x - other.x) - other.half - 3)
       }
-      const key = driverLabel(driver)
-      const compact = (key.length > 2 ? 22 : 18) * scale
       if (room <= compact) continue
       const hue = driver.bot ? silver : ice
       const tag = badgesOnly ? null : racerPlate(driver, key)
@@ -651,7 +665,8 @@ export function createGraphics({
     const air = skyView(route, depth)
     const cold = glacierSky(track, route, depth)
     const world = (raceView ??= createRaceView())(w, p, camera, width, air)
-    const { horizon, yaw, bank } = world
+    const { horizon, yaw, orbitYaw, bank } = world
+    const skyHeading = skyTurn(world, turn)
     const wet = diveState(track, depth, world.rear, 0, world.eye)[0]
     world.immersion = camera.immersion = wet
     const reach = sight - wet * (sight - 105) - cold[0] * (sight - 127)
@@ -667,7 +682,7 @@ export function createGraphics({
         c.save()
         c.transform(1, -bank, bank, 1, -bank * horizon, bank * width / 2)
       }
-      if (cold[0] < 1) backdrop(c, track, width, horizon + air * 280, turn, t, 0, yaw, bank, sky)
+      if (cold[0] < 1) backdrop(c, track, width, horizon + air * 280, skyHeading, t, 0, orbitYaw, bank, sky)
       c.globalAlpha = 1 - air
       if (!track.world && air < 1 && cold[0] < 1) {
         const bottom = sky + Math.abs(bank) * width / 2
@@ -676,7 +691,7 @@ export function createGraphics({
       c.globalAlpha = 1
       if (cold[0]) {
         c.globalAlpha = cold[0]
-        backdrop(c, track, width, horizon, turn, t, cold[1], yaw, bank, sky)
+        backdrop(c, track, width, horizon, skyHeading, t, cold[1], orbitYaw, bank, sky)
         c.globalAlpha = 1
       }
       if (bank) c.restore()
@@ -775,9 +790,11 @@ export function createGraphics({
     for (let i = 1; i < time.length; i++) c.fillText(time[i], clockColumns[offset + i], 0)
     c.restore()
   }
-  function gauge(c, w, p, bottom, mode) {
-    const drift = p.charge || (p.slide > 0.45 && !p.boost)
-    if (!mode && !drift) return
+  function gauge(c, w, p, bottom, mode, seat, pad, touch, split) {
+    const phase = vaultCue(w, p)
+    const crest = vaultVisible(p, phase)
+    const drift = p.charge || (!p.jump && p.slide > 0.45 && !p.boost)
+    if (!mode && !drift && !crest) return
     mark(0, bottom - 182, 212, 204)
     const speed = Math.round(p.v * 3.6)
     const color = p.boost ? ice : yellow
@@ -792,7 +809,10 @@ export function createGraphics({
       label(c, tr(words.hudSpeedUnit), 38, 8, 16, color, 'center', 0, false)
       if (energy) stripe(c, -80, 25, 146 * Math.min(1, energy), 6, ice)
     }
-    if (drift) {
+    if (crest) {
+      const key = touch ? touchKeys.drift : raceLabel(seat, 'drift', pad, split)
+      vaultGauge(c, p, phase, key, pens)
+    } else if (drift) {
       const primed = p.charge > driftThreshold
       const hue = primed ? ice : yellow
       plate(c, -74, 47, 139, 36, '#7490b1')
@@ -964,17 +984,17 @@ export function createGraphics({
   const hudLayout = createHudLayout(window, signal)
   const changes = new WeakMap()
   const pens = {
-    ink, silver, yellow, ice, label, plate, gradient, stripe, oval, glint, raceLabel,
+    ink, silver, yellow, ice, label, plate, gradient, stripe, poly, oval, glint, raceLabel,
     portrait, driverBadge, mark, finishSeconds,
   }
-  function hud(c, w, p, width, slot, touch, settings, pad, local, camera, order, mode) {
+  const sign = {}
+  function hud(c, w, p, layout, slot, touch, settings, pad, local, camera, order, mode, header, card) {
     const { speedometer = visualDefaults.speedometer } = settings
     const seat = slot === 2 ? 1 : 0
     const { tick, track } = w
     const rank = mode?.rank ?? order.indexOf(p) + 1
     const lap = clamp(1 + Math.floor(p.d / track.length), 1, w.laps)
-    const layout = hudLayout(width, slot, touch, settings, w.lesson)
-    const { x, y, scale, W, H, edge, bottom, narrow, overhead, mapX, mapTop, mapWidth, belt } = layout
+    const { x, y, scale, W, H, edge, bottom, narrow, mapX, mapTop, mapWidth, belt } = layout
     c.save()
     if (x || y) {
       c.translate(x, y)
@@ -1007,7 +1027,6 @@ export function createGraphics({
     const pulse = pulseAt(tick - prev.pass, 20)
     const since = Math.max(0, tick - prev.line)
     const lapPulse = pulseAt(since, 30)
-    const header = overhead && tick > 42 ? mapTop + mapWidth / 2 + 42 : narrow ? 150 : 49
     const view = tick < prev.viewUntil && cameraNames[camera]
     if (!w.lesson) {
       // Split-screen names share a row with the clock and event hints.
@@ -1017,7 +1036,7 @@ export function createGraphics({
     }
     let itemScale = 0
     if (!p.finish) {
-      gauge(c, w, p, bottom, speedometer)
+      gauge(c, w, p, bottom, speedometer, seat, pad, touch, !!slot)
       if (p.item) {
         const key = touch ? tr(words.item).toUpperCase() : controls.itemLabel(seat, pad)
         itemScale = inventoryScale(W, belt, header, narrow)
@@ -1095,7 +1114,7 @@ export function createGraphics({
       const next = nextEvent(track, tick)
       const event = next && next.start - tick < 120
       let offset = 0
-      const route = routeCard(c, w, p, header, H, W, touch, pens, slot, pad)
+      const route = routeCard(c, w, p, header, H, W, touch, pens, slot, pad, card)
       if(route!==null)offset=route
       else if (event) offset = eventCard(c, next, tick, header)
       else if (since < 90) {
@@ -1378,7 +1397,13 @@ export function createGraphics({
         continue
       }
       const mode = order && !w.lesson && contestCue(w, p, order)
-      if (!reel && w.tick > 42) nameplates(c, names, viewport, camera.nameplates === 1, w.contest, mode)
+      const slot = split ? i + 1 : 0
+      const layout = !reel && hudLayout(viewport, slot, touch, settings, w.lesson)
+      const header = layout && (layout.overhead && w.tick > 42
+        ? layout.mapTop + layout.mapWidth / 2 + 42 : layout.narrow ? 150 : 49)
+      const card = !reel && !w.lesson && w.tick > 42 && !p.finish && id === local[i]
+        ? planRoute(w, p, header, layout, sign) : null
+      if (!reel && w.tick > 42) nameplates(c, names, viewport, camera.nameplates === 1, w.contest, mode, card)
       if (waterVisor(c,w,p,viewport,camera)) painted = -1
       if (airVisor(c,w,p,viewport,camera)) painted = -1
       if (roadVisor(c,w,p,viewport,camera)) painted = -1
@@ -1386,7 +1411,7 @@ export function createGraphics({
       else {
         if (p.finish) painted = -1
         if (effects(c, viewport, w.tick, p, camera)) painted = -1
-        hud(c, w, p, viewport, split ? i + 1 : 0, touch, settings, pad, local, camera.chase?.index ?? 0, order, mode)
+        hud(c, w, p, layout, slot, touch, settings, pad, local, camera.chase?.index ?? 0, order, mode, header, card)
       }
       c.restore()
     }

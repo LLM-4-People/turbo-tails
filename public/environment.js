@@ -63,7 +63,9 @@ export const trailingVisibility = gap => smooth(1 + gap / rearSight)
 const nearPlane = 1.1
 export function visibleRacer(r, p, rear, tick, replay, world) {
   if (r === p) return r
-  const near = world?.orbit ? p.d - world.behind : p.d - rear + nearPlane
+  // A forward-looking yaw can bring the opposite rail closer to the
+  // lens. Let the projected contact point decide inside that margin.
+  const near = world?.orbit ? p.d - world.behind : p.d - rear + nearPlane - Math.abs(world?.sin || 0) * 16
   const far = p.d + (world?.orbit ? world.ahead : sight)
   if (r.d > far) return
   if (!r.finish) return r.d > near ? r : undefined

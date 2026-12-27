@@ -4,7 +4,7 @@ import { packetView, floatBytes } from './binary.js'
 
 // Bump both encodings together whenever the same seed and inputs would
 // simulate differently. A stale tab must never predict the wrong road.
-export const raceProtocol = 'turbo-tails.v5'
+export const raceProtocol = 'turbo-tails.v6'
 export const textProtocol = raceProtocol + '.json'
 
 // Frequent effects take one byte. Unknown strings are
@@ -44,6 +44,12 @@ function checkVector(values) {
   if (!Array.isArray(values) || values.length > vectorLimit) throw new RangeError('Invalid vector size')
   for (const value of values)
     if (!Number.isSafeInteger(value)) throw new RangeError('Invalid vector value')
+}
+
+function coasting(row, before) {
+  for (let i = 0; i < row.length; i++)
+    if (i !== dazzle && !Object.is(row[i], before[i])) return false
+  return true
 }
 
 class Writer {
@@ -228,22 +234,37 @@ class Writer {
     if (this.offset === this.data.length) this.grow()
     return this.offset++
   }
-  closeMask(at, bit, mask) {
-    if (mask) this.data[at] = mask
-    else this.offset--
-    return mask ? bit : 0
+  group(row, tick, base, mask) {
+    if (!mask) return 0
+    this.byte(mask)
+    for (let bits = mask; bits; bits &= bits - 1) {
+      const j = base + firstBit(bits)
+      const value = row[optional[j]]
+      const kind = codec[j]
+      if (kind > 0) this.value(value, kind)
+      else if (kind === timer) this.timer(value, tick)
+      else if (kind === counter) this.counter(value)
+      else if (kind === position) this.position(value)
+      else if (kind === effect) this.text(value)
+    }
+    return 1 << (base / maskWidth)
   }
-  car(row, tick, prior, since) {
+  car(row, tick, prior, since, before) {
     if (row.length !== initial.length) throw new RangeError('Unexpected car columns')
     // Always send the first crossing in full. After a confirmed finish
     // only glare keeps decaying while the replay coasts past the line.
-    if (since && row[finish] > 0 && row[finish] < since) {
+    if (since && row[finish] > 0 && row[finish] < since && (!before || coasting(row, before))) {
       this.byte(parked)
       this.value(row[dazzle])
       return
     }
     const header = this.openMask()
-    const flags = writePose(this, row) | writeOptions(this, row, tick, prior, since)
+    const pose = writePose(this, row)
+    // A dense pose predicts optional fields from the same seat. Reset
+    // sparse rows to their starting values to clear any motion at rest.
+    const source = pose === 128 && before
+    const flags = pose | writeOptions(this, row, tick, source || prior,
+      before ? 0 : since, source || initial, source ? tick - since : 0)
     this.data[header] = flags
   }
 }
@@ -354,7 +375,7 @@ class Reader {
     if (age === escape) return this.value()
     return tick - (age < immediate ? age : ((age - immediate) << 8) | this.byte())
   }
-  field(kind, tick) {
+  field(kind, tick, value) {
     if (kind > 0) return this.value(kind)
     if (kind === timer) return this.timer(tick)
     if (kind === counter) {
@@ -365,9 +386,9 @@ class Reader {
       const n = this.byte()
       return n < escape ? (n - 127) / 100 : this.value(1000)
     }
-    return kind === effect ? this.text() : true
+    return kind === effect ? this.text() : !value
   }
-  car(tick, prior, events) {
+  car(tick, prior, events, delta) {
     const flags = this.byte()
     if (flags === parked && events && events[finish] > 0) {
       const row = events.slice()
@@ -375,13 +396,16 @@ class Reader {
       return row
     }
     if (flags >= parked) throw new RangeError('Invalid pose flags')
-    const row = readPose(this, initial, flags, prior, events || prior)
+    const source = delta && (flags & 128) && events
+    const row = readPose(this, source || initial, flags, source || prior,
+      delta && !source ? prior : events || prior, delta)
     for (let groups = flags & 63; groups; groups &= groups - 1) {
       const base = firstBit(groups) * maskWidth
       for (let bits = this.byte(); bits; bits &= bits - 1) {
         const j = base + firstBit(bits)
         if (j >= optional.length) throw new RangeError('Invalid car mask')
-        row[optional[j]] = this.field(codec[j], tick)
+        const slot = optional[j]
+        row[slot] = this.field(codec[j], tick, row[slot])
       }
     }
     return row
@@ -403,11 +427,14 @@ function encodeState(w, state, since, prior) {
   if (cars.length > seatMask || !cars.length) throw new RangeError('Invalid race size')
   w.offset = 0
   // A zero count marks an update tied to the previous delivered tick.
-  // The frame still carries every pose and the complete moving prize.
-  const linked = since > 0 && since < tick
+  // The low bit says the sender also retained the previous seat rows.
+  const elapsed = tick - since
+  const linked = since > 0 && elapsed > 0 && elapsed <= 0x7fffffff && Number.isInteger(elapsed)
+  const base = linked && prior?.tick === since ? prior : null
+  const seats = base?.cars?.length === cars.length && base.cars !== cars ? base.cars : null
   if (linked) {
     w.byte(0)
-    w.uint(tick - since)
+    w.uint(elapsed * 2 + Number(!!seats))
   }
   w.byte(cars.length | (ball ? hasBall : 0) | (ack ? hasAck : 0) |
     (deadline ? hasDeadline : 0) | (done ? finished : 0))
@@ -424,8 +451,9 @@ function encodeState(w, state, since, prior) {
     for (let i = 0; i < ack.length; i++) if (mask & (1 << i)) w.value(ack[i])
   }
   let previous = initial
-  for (const row of cars) {
-    w.car(row, tick, previous, linked ? since : 0)
+  for (let i = 0; i < cars.length; i++) {
+    const row = cars[i]
+    w.car(row, tick, previous, linked ? since : 0, seats?.[i])
     previous = row
   }
   if (ball) w.record(ball)
@@ -440,7 +468,6 @@ function encodeState(w, state, since, prior) {
   w.uint(((traps.length - start) << trapShift) | (living ? hasLiving : 0) | (mode ? hasMode : 0))
   let priorMask
   for (let i = start; i < traps.length; i++) priorMask = w.record(traps[i], traps[i - 1], priorMask)
-  const base = linked && prior?.tick === since ? prior : null
   if (living) w.vector(state.living, base?.living)
   if (mode) w.vector(state.mode, base?.mode)
   return w.data.slice(0, w.offset)
@@ -449,9 +476,11 @@ function encodeState(w, state, since, prior) {
 export function decodeState(data, previous) {
   const r = new Reader(data)
   let flags = r.byte()
-  let elapsed = 0
+  let elapsed = 0, delta = 0
   if (!flags) {
-    elapsed = r.uint()
+    const tag = r.uint()
+    elapsed = tag >>> 1
+    if (tag & 1) delta = elapsed
     if (!elapsed || !previous) throw new RangeError('Missing prior update')
     flags = r.byte()
   }
@@ -471,7 +500,7 @@ export function decodeState(data, previous) {
     for (; mask > 1; mask >>>= 1) ack.push(mask & 1 ? r.value() : 0)
   }
   const cars = []
-  for (let i = 0; i < count; i++) cars.push(r.car(tick, i ? cars[i - 1] : initial, elapsed && previous.cars[i]))
+  for (let i = 0; i < count; i++) cars.push(r.car(tick, i ? cars[i - 1] : initial, elapsed && previous.cars[i], delta))
   const ball = flags & hasBall ? r.record() : null
   const traps = elapsed && previous.traps.length ? activeTraps(previous.traps, tick) : []
   const extra = r.uint()

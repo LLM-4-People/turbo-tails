@@ -153,6 +153,38 @@ export async function selectionBrowser({ page, go, wait }) {
     assert.equal(await p.locator('.laps p').textContent(), 'Distance surprise')
     await go(p, 'cycle-circuit-next')
     assert.equal(await p.locator('.circuit .lane-name b').textContent(), circuits[0])
+    // Verify the widest name label and a full custom name across rotation.
+    for (const lang of ['fr', 'es', 'en']) {
+      if (lang !== 'fr') {
+        await go(p, 'back')
+        await go(p, 'language')
+        await go(p, 'language-' + lang)
+        await go(p, 'quick')
+      }
+      await p.waitForSelector('.stage:not(.warming)')
+      const name = p.locator('#name')
+      await name.fill('WideMatchX12')
+      await go(p, 'pick-level-0')
+      for (const [width, height] of [[836, 830], [1024, 768], [428, 360], [480, 320], [320, 480]]) {
+        await p.setViewportSize({ width, height })
+        const result = await p.evaluate(async () => {
+          await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+          const rect = key => document.querySelector(key).getBoundingClientRect()
+          const input = document.querySelector('#name')
+          const stage = document.querySelector('.stage')
+          const { left, top, width, height } = stage.targets
+          const x = left + width / 2, y = top + height / 2
+          return {
+            lang: document.documentElement.lang,
+            name: input.value,
+            clear: rect('.identity span').right <= rect('#name').left + parseFloat(getComputedStyle(input).paddingLeft),
+            hint: innerWidth >= 540 || innerHeight > innerWidth || rect('.level p').bottom <= rect('.racers').top,
+            tap: document.elementFromPoint(x, y)?.closest('.stage') === stage,
+          }
+        })
+        assert.deepEqual(result, { lang, name: 'WideMatchX12', clear: true, hint: true, tap: true }, lang + ' at ' + width)
+      }
+    }
     console.log(
       'Persistent setup, cold scenery switch, 3D orbit and five-lap forecast continuity passed'
     )

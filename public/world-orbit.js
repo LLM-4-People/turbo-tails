@@ -374,6 +374,27 @@ function launch(m, radius, tint, state) {
 function moon(m, radius) {
   const y = 5.74 + .42*sin(m.t*.031)
   const r = 1.94
+  // A raised chase camera can pass straight through the moon. Keep the
+  // ground target readable, dissolving its overhead parts as one group.
+  const [x,h,z] = m.point(0,0,y,0)
+  const reach = Math.max(4*r,m.world.radius ?? 0)
+  const opacity = z >= reach ? 1 : smooth((Math.hypot(x,h,Math.max(0,z))-2*r)/(reach-2*r))
+  if (opacity <= .004) return
+  if (opacity === 1) return satellite(m,radius,y,r)
+  // The raster path uses batch coverage while looking straight ahead,
+  // even if the camera was raised or zoomed manually.
+  const direct = !m.world.orbit || !m.world.sin
+  if (m.world.orbit) m.world.groupCoverage = opacity
+  if (direct) m.draw.coverage?.(opacity)
+  try {
+    satellite(m,radius,y,r)
+  } finally {
+    if (m.world.orbit) m.world.groupCoverage = undefined
+    if (direct) m.draw.coverage?.(1)
+  }
+}
+
+function satellite(m, radius, y, r) {
   m.ball(0,y,0,r,r,r,silver,m.detail ? 12 : 8)
   halo(m,0,y,0,2.75,.19,plasma,1.22,.35,.96)
   const ring = unitRing(m.near ? 12 : 6)

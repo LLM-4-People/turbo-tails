@@ -134,3 +134,19 @@ export function hudLayout(width, cssHeight, right, controls, settings, lesson = 
   const belt = !mapWidth || overhead ? bottom : mapTop - 12
   return { scale, W, H, edge, nameEnd, bottom, narrow, overhead, mapX, mapTop, mapWidth, belt }
 }
+
+// Keep a badge next to a sign's edge when its full name no longer
+// fits. Don't move a name from behind the sign onto another driver.
+export function nameRoom(plate, width, compact, card) {
+  let gap = Infinity
+  if (card && plate.y > card.top && plate.y - 2 * plate.r - 2 < card.bottom) {
+    const dx = plate.x - card.center
+    gap = Math.abs(dx) - card.half - 4
+    if (gap < -compact) return 0
+    if (gap < compact + 8) {
+      plate.x += Math.sign(dx) * (compact + 8 - gap)
+      gap = compact + 8
+    }
+  }
+  return Math.min(gap, plate.x - 2, width - plate.x - 2)
+}

@@ -1,23 +1,25 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { cameraFor, projector } from '../public/camera.js'
+import { routes } from '../public/catalog.js'
 import { createGame } from '../public/game.js'
+import { lightDirection, skyOffset } from '../public/illumination.js'
 import { createRaster } from '../public/raster.js'
 import { createSoftware } from '../public/software.js'
 import { createVehicle } from '../public/vehicle.js'
 
 const size = 32
 
-function fixture() {
-  const race = createGame(1234, { circuit: 3 }, [{}])
+function fixture(circuit = 3) {
+  const race = createGame(1234, { circuit }, [{}])
   race.players.length = 1
+  race.track.objects = []
   const [p] = race.players
   p.d = 30
   const camera = cameraFor(race.track, p)
-  const world = projector(race, p, camera, 360, 720, 0)
-  world.start = world.end = p.d
-  world.immersion = 0
-
+  // The distant-object test narrows the lens onto the first real switch.
+  // A zero-length road interval leaves it and the actor in isolation.
+  const site = race.track.sites?.[0]
   // The first 16-pixel atlas cell is green on the left and clear on the right.
   const image = (width, height) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) })
   const props = image(48, 32)
@@ -34,12 +36,66 @@ function fixture() {
   const raster = createRaster()
   const render = createSoftware(document, raster)
   // The actor callback draws directly through the real scene buffer.
-  return vehicle => {
+  return (vehicle, yaw = 0, turn = 0, haze) => {
+    camera.turn = turn
+    const rig = yaw ? { yaw, cos: Math.cos(yaw), sin: Math.sin(yaw), orbit: true, rear: 9, weight: 1 } : undefined
+    const world = projector(race, p, camera, site ? 1440 : 360, 720, 0, null, rig)
+    world.start = world.end = site?.d ?? p.d
+    world.immersion = 0
     const art = { document, props, places: props, garden: props, flag() {}, vehicle }
-    const { surface } = render(race, p, 720, 360, world, art, 0, 0, camera, 1, size / 720)
+    if (haze != null) art.daylight = { [circuit]: { haze } }
+    const { surface } = render(race, p, 720, 360, world, art, 0, 0, camera, site ? 300 : 1, size / 720)
     return { pixels, depth: raster.rasterFrame(surface).depth }
   }
 }
+
+test('Canvas panels and two-sided walls follow the current view without carrying light across seats', () => {
+  const render = fixture()
+  const square = [[-1, 1, 2], [1, 1, 2], [1, -1, 2], [-1, -1, 2]]
+  const pixel = 4 * (16 * size + 16)
+  function sample(yaw, turn, material, points = square) {
+    const { pixels } = render(({ quad }) => {
+      quad(...points, 0x646464, material, undefined, 1, [1, 0, 0])
+    }, yaw, turn)
+    assert.equal(pixels[pixel+3], 255)
+    return pixels[pixel]
+  }
+  const colors = []
+  for (const [yaw, turn] of [[0, 0], [-1.2, -328], [2.6, 169], [0, 0]]) {
+    const rig = { sin: Math.sin(yaw), cos: Math.cos(yaw) }
+    const [x,,z] = lightDirection(rig, 3, skyOffset(turn), [])
+    const panel = sample(yaw, turn, -5)
+    const wall = sample(yaw, turn, -31)
+    assert.equal(panel, Math.round(73 + 40 * Math.max(-.28, x)))
+    assert.equal(wall, Math.round(56 + 44 * Math.abs(z)))
+    assert.equal(sample(yaw, turn, -31, square.toReversed()), wall)
+    assert.equal(sample(yaw, turn, -1), 100)
+    colors.push(panel)
+  }
+  assert.equal(colors[0], colors.at(-1))
+  assert.ok(Math.max(...colors) - Math.min(...colors) > 25)
+})
+
+test('Canvas haze tints distant scenery without altering its shape or the foreground kart', () => {
+  const render = fixture(routes.findIndex(route => route.world === 'vinyl'))
+  function sample(haze) {
+    const { pixels } = render(({ quad }) => {
+      quad([.2,.2,2], [.4,.2,2], [.4,.4,2], [.2,.4,2], 0x808080, -5, undefined, 1, [0,1,0])
+    }, 0, 0, haze)
+    return pixels.slice()
+  }
+  const warm = sample(0xff2222), cool = sample(0x2222ff)
+  const foreground = 4 * (6 * size + 25)
+  assert.equal(warm[foreground + 3], 255)
+  assert.deepEqual(warm.slice(foreground, foreground + 4), cool.slice(foreground, foreground + 4))
+  let tinted = 0
+  for (let i = 0; i < warm.length; i += 4) {
+    assert.equal(warm[i+3], cool[i+3])
+    if (!warm[i+3]) continue
+    if (warm[i] > cool[i] && warm[i+2] < cool[i+2]) tinted++
+  }
+  assert.ok(tinted)
+})
 
 test('opaque Canvas scenery retains its painted texels and transparent cutouts', () => {
   const render = fixture()

@@ -40,18 +40,28 @@ test('a distant road marker keeps its screen velocity as either end of a fork pa
 test('a bend ahead stays fixed in world space from the straight through the approach', () => {
   const w = createGame(12345, { circuit: 5, laps: 1 }, [{}])
   const p = Object.assign(w.players[0], { v: 60, x: 0 })
-  const road = d => {
+  const road = (d, movement) => {
     p.d = d
-    return projector(w, p, cameraFor(w.track, p), 600, 1280, 0)
+    const camera = cameraFor(w.track, p)
+    camera.chase = { movement }
+    const view = projector(w, p, camera, 600, 1280, 0)
+    // The chase camera turns towards the bend before the kart reaches
+    // it. Undo that rotation about the axle to compare surveyed metres.
+    const c = Math.cos(view.yaw), s = Math.sin(view.yaw)
+    return (z, x) => {
+      const [u, , v] = view.at(z, x)
+      const depth = v - view.radius
+      return [u * c + depth * s, d + depth * c - u * s]
+    }
   }
-  const base = road(60)
-  assert.ok(Math.abs(base.at(162, 0)[0]) > 10)
-  for (const d of [60.01, 60.9, 61, 64.5, 68]) {
-    const view = road(d)
+  const base = road(60, 0)
+  assert.ok(Math.abs(base(162, 0)[0]) > 10)
+  for (const movement of [0, 1]) for (const d of [60, 60.01, 60.9, 61, 64.5, 68]) {
+    const view = road(d, movement)
     for (let z = 80; z < 270; z += 3) for (const x of [-9, 0, 9]) {
-      const a = base.at(z, x), b = view.at(z, x)
+      const a = base(z, x), b = view(z, x)
       assert.ok(Math.abs(a[0] - b[0]) < 1e-8)
-      assert.ok(Math.abs(a[2] - b[2] - (d - 60)) < 1e-8)
+      assert.ok(Math.abs(a[1] - b[1]) < 1e-8)
     }
   }
 })

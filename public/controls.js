@@ -66,6 +66,7 @@ function menuShortcut(screen, pressed) {
   if (pressed & options)
     return ['home', 'setup', 'browse', 'guide', 'room', 'playlist', 'race-rules'].includes(screen)
       ? 'proceed' : 'pause'
+  if (screen === 'replay' && pressed & (1 << 2)) return 'photo'
   if (screen === 'setup') {
     if (pressed & (1 << 2)) return 'name'
     if (pressed & (1 << 3)) return 'random'
@@ -479,6 +480,10 @@ export function createControls({ window, signal, settings }) {
           return
         }
         if (d === -1 || (d >= 4 && e.target.closest?.('header button'))) return
+        if (d >= 4 && e.target.closest?.('#director button:focus-visible')) {
+          if (e.repeat) e.preventDefault()
+          return
+        }
         e.preventDefault()
         if (!e.repeat || d < 4) nav(['up', 'down', 'left', 'right', 'ok', 'ok'][d])
         return

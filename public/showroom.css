@@ -73,7 +73,7 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
   grid-area: 1 / 3;
   min-width: 0;
 }
-[data-screen='setup'] .identity span,
+.identity span,
 .raceOptions h3,
 .lane-title {
   font-size: clamp(12px, 1.92vmin, 35px);
@@ -95,8 +95,11 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
   border-radius: 999px;
   background: var(--plate);
   box-shadow: var(--relief);
-  padding: 0 1em 0 4em;
+  padding: 0 1em 0 var(--inset, 4.25em);
   font-size: clamp(16px, 2.3vmin, 40px);
+}
+.identity:lang(es) {
+  --inset: 5.5em;
 }
 #modal:is([data-screen='setup'], [data-screen='browse'], [data-screen='playlist']) [data-go='back'] {
   grid-area: 1/4;
@@ -614,7 +617,7 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
   font-size: clamp(12px, min(1.095vw, 2.05vmin), 35px);
   line-height: 1.15;
   margin-left: 0.4em;
-  text-wrap: pretty;
+  text-wrap: balance;
 }
 .raceOptions p strong {
   font-weight: 800;
@@ -715,7 +718,7 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
     font-size: clamp(16px, 1.9vw, 40px);
   }
   .identity span {
-    font-size: 1.5vw;
+    font-size: min(1.5vw, 32px);
   }
   .raceOptions p {
     font-size: clamp(11px, 1.2vw, 32px);

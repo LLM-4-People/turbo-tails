@@ -3,12 +3,28 @@ import { test } from 'node:test'
 import { cameraFor, raceView } from '../public/camera.js'
 import { routes } from '../public/catalog.js'
 import { previewKart } from '../public/exhibit.js'
+import { raceFormats } from '../public/race-rules.js'
 import { createRaster } from '../public/raster.js'
 import { createSoftware } from '../public/software.js'
 import { daylight } from '../public/vista.js'
 
 const select = (w, circuit) =>
   previewKart(w, { skin: 0, car: 0 }, { circuit }, (w?.last ?? 0) + 16, 1, { skin: 1, car: 1 })
+
+test('switching to Classic keeps the driver moving without a bomb or other contest state', () => {
+  const driver = { skin: 0, car: 0 }
+  for (const format of Object.keys(raceFormats)) {
+    const garage = previewKart(null, driver, { format, racers: 5, circuit: 12 }, 0, 1)
+    const [p] = garage.players
+    const start = p.d
+    const classic = previewKart(garage, driver, { racers: 5, circuit: 1 }, 16, 1)
+    assert.equal(classic.players[0], p)
+    assert.ok(p.d > start)
+    assert.equal(classic.format, undefined)
+    assert.equal(classic.contest, undefined)
+    assert.equal(classic.laps, 1)
+  }
+})
 
 test('every paired garage switch keeps both drivers and only the selected road', () => {
   for (const origin of routes.keys()) {

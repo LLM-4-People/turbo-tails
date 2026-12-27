@@ -225,8 +225,9 @@ export function blade(m, x, y, z, dx, dy, dz, lift, width, upper, lower) {
   const mid = [cx,cy+width*.25,cz], keel = [cx,cy-width*.25,cz]
   for (const s of sides) {
     const edge = [cx+px*s,cy,cz+pz*s]
-    m.panel(base,mid,tip,edge,upper)
-    m.panel(base,edge,tip,keel,lower)
+    // Hinge along the width on the stream's 0–2 diagonal.
+    m.panel(mid,tip,edge,base,upper)
+    m.panel(edge,tip,keel,base,lower)
   }
 }
 
@@ -313,42 +314,100 @@ export function tiny(m) {
   else [lounge, tv, blocks][mod(m.i,3)](m)
 }
 
-// A pouncing tabby tracks a kart before the swipe. Only the paw enters
-// the lane. Its contact point stays at the simulation's locked position.
+export const catBaseX = 17.6, catBaseZ = 4
+const socketRings = [[1.57,4.98,ink],[1.46,5.92,porcelain],[1.19,6.21,0x1fceb0],[.88,6.41,0x190e29],[0,6.5]]
+
+// Only the striking paw enters the lane.
 function tabby(m,s) {
-  const k = s.side, reach=catReach(m.w,s)
-  const base=17*k-m.x, x=base-(2+1.2*reach)*k, y=10+sin(m.t*.05)*.21-1.1*reach
-  const fur=0xe37529, stripe=0xb24224
-  m.ball(base,4,4,6.6,8,7,fur,m.detail ? 8 : 5)
-  m.ball(x,y,0,6.4,5.3,5,nectarine,m.detail ? 12 : 6)
-  const blink = smooth((cos(.057*m.t+s.id)-.964)*29)
-  for (const side of sides) {
-    const left=[x+side*1.5,y+3,-.9], right=[x+side*6.1,y+1.7,-1]
-    const tip=[x+side*5.1,y+8+.3*reach,-.25], rear=[x+side*4,y+2.9,3.1]
-    m.panel(left,right,tip,tip,fur)
-    m.panel(left,tip,rear,rear,stripe)
-    m.panel(tip,right,rear,rear,fur)
-    m.panel([x+side*2.8,y+3.9,-.89],[x+side*5.4,y+3.4,-.95],
-      [x+side*5.02,y+6.98,-.48],[x+side*5.02,y+6.98,-.48],shell)
-    const eyeX=x+side*2.55, open=1-.93*blink
-    m.ball(eyeX,y+.3,-4.4,.95,1.27*open,.59,ink,m.detail ? 7 : 4)
-    if (m.near) {
-      m.ball(x+side*1.16,y-1.78,-4.3,1.92,1.37,1.08,cream,6)
-      m.ball(eyeX-.19*k,y+.6,-4.95,.22,.26*open,.09,porcelain,4)
-      for (let j=-1;j<=1;j++)
-        m.rod(x+side*2.2,y-1.88,-5.05,x+side*6.4,y-1.52+j*.77,-5,.074,cream,3,.032)
-    }
+  const k=s.side, t=m.t, reach=catReach(m.w,s)
+  const flick=sin(tau*.5*reach), breath=sin(t*.04)
+  const base=catBaseX*k-m.x, floor=bankHeight(m,catBaseX*k)
+  const x=base-k*(2.8+reach), y=floor+9.75+.16*breath-1.1*reach-.69*flick
+  const detail=m.detail && Math.abs(m.p.d-s.d)<68
+  const fur=0xf58128, stripe=0xad3720, n=detail?10:m.near?8:5
+  const yaw=k*(.22+.052*sin(t*.023))+.015*x*reach, c=cos(yaw), a=sin(yaw)
+  function face(u,v,z,p=[]) {
+    p[0]=x+u*c-z*a
+    p[1]=y+v
+    p[2]=-z*c-u*a
+    return p
   }
-  m.ball(x,y-1.15,-5.2,.76,.54,.46,cherry,5)
-  const paw=(base-k*3)*(1-reach), height=1.07+(1-reach)*(3.4+sin(reach*tau*.5)*2)
-  m.rod(base,4,2,paw,height,0,2,fur,m.near ? 7 : 4,1.15)
+  const head=(u,v,z,rx,ry,rz,color,steps=n)=>m.ball(...face(u,v,z),rx,ry,rz,color,steps)
+  m.matte=true
+  m.ball(base,floor+4,catBaseZ,6.4,6.7+.15*breath,7,fur,n)
+  m.ball(x,y,0,6,5.2,6,nectarine,detail?24:m.near?16:10)
+  const blink=smooth((cos(t*.042+s.id)-.969)*34)
+  const open=(1-.94*blink)*(1-.35*flick)
+  for (const h of sides) {
+    const u=x+4.15*h, v=u+h*(.85+.38*cos(t*.072+h)+flick)
+    const top=y+7.77-.9*flick
+    m.rod(u,y+2.3,0,v,top,.15,2.38,fur,n,.53)
+    if (m.near) {
+      m.ball(v,top,.15,.55,.56,.55,fur,6)
+      m.rod(u,y+2.7,-.91,v,top-.42,-.21,1.45,shell,7,.11)
+    }
+    head(h,-1.58,5.42,1.82,1.36,1.27,cream,detail?14:n)
+    const gaze=h*2.22-.12*k*reach
+    if (!m.near) {
+      head(gaze,.19,5.48,.87,1.12*open,.8,ink)
+      continue
+    }
+    // Two reusable rows sweep the socket through a blink.
+    let prior, row=[]
+    for (const [u,v] of unitRing(detail?20:12)) {
+      for (let j=0;j<socketRings.length;j++) {
+        const [r,d]=socketRings[j]
+        row[j]=face(gaze+r*u,.19+1.13*r*v*open,d-h*.32*r*u,row[j])
+      }
+      if (prior) for (let j=0;j<row.length-1;j++)
+        m.panel(row[j],prior[j],prior[j+1],row[j+1],socketRings[j][2])
+      const swap=prior
+      prior=row
+      row=swap??[]
+    }
+    m.matte=false
+    head(gaze-.24,.19+.48*open,6.53,.29,.3*open,.19,porcelain,8)
+    head(gaze+.31,.19-.47*open,6.48,.14,.14*open,.15,mint,5)
+    for(let j=-1;j<=1;j++)
+      m.rod(x+h*2.08-6*a,y-1.66,-6*c-h*2*a,x+h*6.72-5*a,y-1.5+j*.78+.24*breath,-5*c-h*6*a,.064,cream,3,.024)
+    m.matte=true
+  }
+  m.matte=false
+  head(0,-1.02,6.59,.66,.46,.44,0x9d2038,m.near?8:4)
+  if (m.near) head(0,-5,2.39,1,1.11,1,yolk,8)
+  m.matte=true
+  if (m.near) {
+    head(0,-2.52,5.7,.9,.67+.32*reach,.46,ink,8)
+    head(0,-2.82-.26*reach,6,.53,.32,.21,coral,6)
+  }
+  // The elbow lifts first, then the wrist drops into the locked lane.
+  const paw=(base-k*3)*(1-smooth(reach/.82)), height=1.19+(1-reach)*(2.75+3.4*flick+floor)
+  const elbow=base-k*(2.12+4.28*reach), joint=3.68+1.56*flick-.6*reach
+  m.rod(base,5,2,elbow,joint,.72,2.55,fur,n,1.87)
+  m.ball(elbow,joint,.72,1.89,1.88,1.88,fur,n)
+  const arm=q=>[elbow+(paw-elbow)*q,joint+(height+.31-joint)*q,.72*(1-q)]
+  let start=0
+  for (const q of m.near?[.57,.72,1]:[1]) {
+    m.rod(...arm(start),...arm(q),1.86-.84*start,q===.72?stripe:fur,n,1.86-.84*q)
+    start=q
+  }
   const width=roadHalfWidth*s.radius
-  m.ball(paw,height,0,width,1.18,1.6,cream,m.near ? 7 : 5)
+  m.ball(paw,height,0,width,1.23,1.82,cream,n)
+  if (!m.near) return
+  for (let j=-1;j<=1;j++) {
+    const dx=j*width*(.51+.09*reach)
+    m.ball(paw+dx,height-.17,-1.26+.23*j*j,width*.35,.97,.95,porcelain,detail?8:6)
+    const z=3.46-.2*j*j
+    m.rod(...face(j*1.42,4.14,z),...face(j*1.22,2.6,5.18-.14*j*j),.46,stripe,6,.07)
+    m.ball(base+1.5*k+1.31*j,floor+.97,-4.19+.3*j*j,1.08,.95,1.07,porcelain,7)
+  }
+  m.rod(base+k,floor+4,0,base+1.5*k,floor+1.4,-2.8,1.93,fur,8,1.61)
+  m.ball(base+1.5*k,floor+1.21,-2.89,2.58,1.37,2.21,cream,n)
   if (!m.detail) return
   // The tail flick starts at the haunch and travels toward the pale tip.
   let tx=base+4.1*k, ty=4, tz=5
   for (let i=1;i<=6;i++) {
-    const phase=m.t*.047+i*.54
+    const phase=t*.047+i*.54
     const u=base+k*(4+1.25*i+.06*i*i*sin(phase))
     const v=4+1.67*i+.19*i*cos(phase)
     const w=5+.7*i
@@ -358,11 +417,6 @@ function tabby(m,s) {
     tz=w
   }
   m.ball(tx,ty,tz,1,1,1,cream,6)
-  m.ball(x,y-5.03,-2.36,.96,1.13,.97,yolk,6)
-  for (let j=-1;j<=1;j++) {
-    m.ball(paw+j*.55*width,height-.12,-1.12,width*.31,.74,.69,porcelain,5)
-    m.rod(x+j*1.37,y+4.6,-2.1,x+j*1.24,y+2.55,-4.31,.42,stripe,4,.08)
-  }
 }
 
 function dominoes(m,s,state,r) {
@@ -464,7 +518,8 @@ export function tinyAction(m,s,state) {
       }
       break
     case 'domino': return dominoes(m,s,state,r)
-    case 'cat': return tabby(m,s)
+    case 'cat':
+      try { tabby(m,s) } finally { m.matte=false }
   }
 }
 
@@ -536,19 +591,22 @@ function ladybird(m) {
     blade(m,0,-.83,0,9*cos(f),10+6*cos(j*4.5),9*sin(f),3.1,3.5,j%2?leaf:lime,stem)
   }
   m.rod(0,-1,-1,1,10,-1,1.2,stem,5,.73)
-  blade(m,1,9.7,-1,-1,1,-12,.83,6,lime,leaf)
-  // The beetle's legs follow the same rise as the leaf.
-  const y=15, arc = sin(m.t*.045)
-  m.ball(0,y,-7,4,3,4.64,coral,m.detail?10:6)
+  // The thorax and feet follow the bobbing crease.
+  const arc=sin(m.t*.045+m.i), lift=.23*arc, y=15+lift
+  blade(m,1,9.7,-1,-1,1,-12,.83+lift,6,lime,leaf)
+  m.ball(0,y,-7,4,3,4.64,coral,m.detail?12:6)
   m.ball(0,y-.73,-10.36,2.73,1.93,2.46,ink,m.detail?8:5)
   if (!m.near) return
   m.rod(0,y+2.99,-8.38,0,y+2.48,-4.5,.25,ink,4)
   for (const k of sides) {
-    m.ball(k*1.22,y-.3,-12.5,.49,.58,.4,porcelain,5)
-    m.rod(k*1.32,y,-12,k*(2.8+arc*.35),y+2.5,-13.8,.19,ink,4)
+    const tip=k*(2.8+arc*.35)
+    m.ball(k*1.22,y-.3,-12.5,.56,.66,.49,porcelain,6)
+    m.ball(k*1.15+arc*.1,y-.35,-12.87,.31,.42,.22,ink,5)
+    m.rod(k*1.32,y,-12,tip,y+2.5,-13.8,.19,ink,4)
+    m.ball(tip,y+2.5,-13.8,.36,.36,.36,yolk,5)
     if (m.detail) for (let j=-1;j<=1;j++) {
       m.ball(k*(2.45+.4*j),y+2.23-.48*j*j,-7+j*2,.72,.58,.73,ink,5)
-      m.rod(k*1.27,y-1.2,-7+j*2,k*3.25,y-2.83,-7+j*2.6,.2,ink,4)
+      m.rod(k*1.27,y-1.2,-7+j*2,.5+k*3,y-3.58-.33*j*j,-6.8+j*1.75,.2,ink,4)
     }
   }
 }

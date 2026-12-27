@@ -196,6 +196,7 @@ export const localeLoadError = ["Impossible de charger cette langue. Réessaie."
 
 // Menus and race setup
 export const menuActivateControllers = ["Appuie sur une touche de chaque manette", "Press a button on each controller", "Pulsa un botón de cada mando"]
+export const menuVaultTip = ["Saut de crête · En montée, braque peu et maintiens {0} pour comprimer les ressorts. Relâche au sommet pour sauter ou garde le bouton enfoncé pour mieux adhérer.", "Crest Vault · Steer gently uphill. Hold {0} to compress the springs. Release at the top to jump or keep holding for grip.", "Salto en la cima · Sube casi recto y mantén {0} para comprimir los muelles. Suelta arriba para saltar o sigue pulsando para ganar agarre."]
 export const menuAltitudeTip = ["En vol et en plongée, dérape pour monter et freine pour descendre.", "In the air or underwater, hold Drift to climb or Brake to descend.", "En el aire y bajo el agua, derrapa para subir y frena para bajar."]
 export const menuArrowKeys = ["Flèches gauche et droite", "Left and right arrows", "Flechas izquierda y derecha"]
 export const menuBackAtWheel = ["Tu reprends le volant !", "You’re back at the wheel!", "¡Vuelves al volante!"]
@@ -1371,6 +1372,7 @@ export const hudSpeedUnit = ["KM/H", "KM/H", "KM/H"]
 export const hudStarShower = ["Pluie d’étoiles !", "Star shower!", "¡Lluvia de estrellas!"]
 export const hudStorm = ["Orage !", "Storm!", "¡Tormenta!"]
 export const hudStuntDrift = ["Glisse !", "Drift!", "¡Derrapa!"]
+export const hudVaultHold = ["Maintiens {0}", "Hold {0}", "Mantén {0}"]
 export const hudStuntRelease = ["Relâche", "Release", "Suelta"]
 export const hudSurfKey = ["Surf  •  {0}", "Surf  •  {0}", "Surf  •  {0}"]
 export const hudWaitingCountdown = ["En attente des autres pilotes · Fin dans {0} s", "Waiting for other drivers · Ends in {0} s", "Esperando a los demás pilotos · Fin en {0} s"]
@@ -1378,6 +1380,11 @@ export const hudWaitingForDrivers = ["En attente des autres pilotes", "Waiting f
 export const hudWave = ["Vague", "Wave", "Ola"]
 
 // Results and replays
+export const replayDirector = ["Barre de lecture du ralenti", "Replay timeline", "Línea de tiempo de la repetición"]
+export const replayPass = ["Aller au dernier dépassement", "Jump to last pass", "Ir al último adelantamiento"]
+export const replayLine = ["Aller à l’arrivée", "Jump to finish", "Ir a la meta"]
+export const replayPhoto = ["Télécharger la photo", "Download photo", "Descargar foto"]
+export const replayPhotoError = ["Impossible de télécharger la photo.", "Couldn’t download photo.", "No se pudo descargar la foto."]
 export const resultOut = ["Éliminé", "Out", "Fuera"]
 export const resultSurvivor = ["Dernier en lice", "Last survivor", "Último en pista"]
 export const resultTeamWin = ["L’équipe {0} gagne !", "Team {0} wins!", "¡Gana el equipo {0}!"]

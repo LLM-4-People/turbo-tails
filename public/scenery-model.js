@@ -18,13 +18,13 @@ const leaves = (...rings) => ({ rings, curved: true, leaves: true })
 const palm = [[23,40,56], [27,38,56], [31,37,53], [36,37,49], [42,38,46]]
 const leafWidth = [.72, 1, .88, .91, .61]
 const shade = [[28,59,68], [32,61,72], [35,63,73], [39,67,74], [44,70,74]]
-const shoots = [[23, 59, 65], [30, 61, 70], [36, 67, 74]]
-const hibiscus = [[46,57,65], [42,50,71], [38,47,65], [34,50,67], [31,58,67]]
-const fern = [[55,41,59], [32,35,48], [14,32,40]]
-const grass = [[69,42,56], [53,34,69], [39,31,72], [24,42,79], [14,52,68]]
-const agave = [[67,42,59], [53,41,61], [39,43,59], [24,46,56], [15,49,53]]
-const lotus = [[67,24,70], [57,32,71], [39,25,68], [29,28,61], [19,28,47]]
-const bouquet = [[67,44,60], [53,34,67], [39,29,66], [29,30,64], [21,42,58]]
+const shoots = [[23, 59, 65], [36, 67, 74]]
+const hibiscus = [[46,57,65], [29,48,67]]
+const fern = [[53,36,59], [24,27,48]]
+const grass = [[53,34,69], [24,42,79]]
+const agave = [[53,41,61], [24,46,56]]
+const lotus = [[57,32,71], [29,28,61]]
+const bouquet = [[53,34,67], [29,30,64]]
 // The core samples the dense interior of the painting. The separate
 // fronds take their finer colour from the painted tips and midribs.
 const bush = (vein, front, ...rings) => ({ ...leaves(...rings), vein, front })
@@ -109,16 +109,16 @@ const profiles = {
   ],
   foliage: [
     [
-      bush(hibiscus, [17, 40, 76, 80], [30, 34, 65, 14], [44, 13, 83, 29], [61, 8, 94, 39],
-        [81, 19, 80, 26]),
+      bush(hibiscus, [17, 40, 76, 80], [36, 23, 48, 14, 4], [48, 9, 82, 29, 1], [66, 9, 96, 37, -3],
+        [81, 12, 84, 33, -2]),
       cluster(33, 49, -19, 12, [20, 40, 44, 63]),
       cluster(68, 51, 15, 12, [47, 53, 71, 71]),
       cluster(49, 45, -5, 11, [20, 40, 44, 63]),
       cluster(38, 56, 18, 8, [77, 49, 87, 60]),
     ],
     [round([22, 33, 69, 12], [41, 8, 87, 26], [65, 1, 99, 36], [81, 7, 95, 28])],
-    [bush(fern, [12, 46, 86, 81], [13, 34, 46, 6], [27, 16, 80, 22], [53, 4, 95, 36],
-      [80, 16, 84, 26])],
+    [bush(fern, [19, 51, 84, 81], [27, 49, 60, 6, -7], [44, 20, 78, 22, -1], [62, 5, 90, 38, 6],
+      [80, 4, 86, 35, 5])],
     [bush(grass, [24, 32, 79, 79], [7, 44, 62, 7], [22, 9, 88, 28], [43, 3, 95, 37], [79, 11, 90, 23])],
     [stone([20, 26, 74, 71],
       [10, 38, 62, 11], [21, 21, 76, 23], [44, 11, 82, 30], [69, 5, 92, 34], [79, 8, 90, 31])],
@@ -293,29 +293,28 @@ function build(tile, parts, level) {
     const length = Math.hypot(dx, dz)
     const ex = dx / length, ez = dz / length
     const x0 = tree ? .056 : 0, y0 = tree ? .709 : .129
-    const steps = tree ? level === 2 ? 6 : 3 : 2
-    const start = points.length
+    const steps = tree && level === 2 ? 6 : 3
     const ribs = []
     for (let k = 0; k <= steps; k++) {
       const t = k / steps
-      const run = tree ? t * (1.5 - .5*t) : t
+      const run = t * (1.5 - .5*t)
       const x = x0 + run * dx, y = mix(y0, end, t) + 4 * lift * t * (1 - t), z = run * dz
       const slope = end - y0 + 4 * lift * (1 - 2*t)
-      const [a, b, c] = unit(-slope*ex, tree ? length*(1.5 - t) : length, -slope*ez)
+      const [a, b, c] = unit(-slope*ex, length*(1.5 - t), -slope*ez)
       const axis = normals.length, index = points.length
-      if (tree && (k === 0 || k === steps)) {
+      if (k === 0 || k === steps) {
         points.push([x, y, z])
         normals.push([a,b,c], [-a,-b,-c])
         ribs.push({ axis, index, pole: true })
       } else {
-        const slot = tree ? 6*t - 1 : Math.round(t * (vein.length - 1))
+        const slot = tree ? 6*t - 1 : k - 1
         const [row, left, right] = vein[slot]
         const center = u((left + right) * .5)
-        const w = width * (tree ? leafWidth[slot] : k === 0 ? .15 : k === steps ? .047 : 1)
+        const w = width * (tree ? leafWidth[slot] : k === 1 ? 1 : .72)
         // A raised midrib and a narrower keel give even an edge-on leaf
         // volume. The upper and lower surfaces meet along both margins.
         const ridge = w * (tree ? .51 : .41), keel = w * .19
-        const curl = tree ? w * (.29 - .65*t) : 0
+        const curl = w * (.29 - .65*t + .4*ez)
         points.push([x + ez*w, y + curl, z - ex*w], [x + a*ridge, y + b*ridge, z + c*ridge],
           [x - ez*w, y - curl, z + ex*w], [x - a*keel, y - b*keel, z - c*keel])
         normals.push(unit(a+.53*ez, b, c-.53*ex), [a,b,c], unit(a-.53*ez, b, c+.53*ex),
@@ -334,29 +333,19 @@ function build(tile, parts, level) {
         for (let l = 0; l < 3; l++) p.push((a[l]+b[l])*.5 - p[l])
       } else p.push(0, 0, 0)
     }
-    function endCap(a, b, c, d, uv) {
-      const n = normals.push(faceAxis(points[a], points[b], points[c], points[d], unit)) - 1
-      faces.push({ a, b, c, d, uv, l: n, r: n, h: n, k: n })
-    }
-    const top = ribs[0], toe = ribs[steps], bottom = toe.index
-    if (tree) {
-      // The two margins meet at a single point. Fold the last strip
-      // of colour around each tip with one quad per surface.
-      for (const base of [false, true]) {
-        const tip = base ? top : toe, edge = base ? ribs[1] : ribs[steps-1]
-        for (let j = 0; j <= 2; j += 2) {
-          const left = base ? 2-j : j, axis = edge.axis + (j ? 3 : 0)
-          const uv = [edge.s[1], edge.t, edge.s[left], edge.t, edge.s[2-left], edge.s[1]]
-          faces.push({ a: tip.index, b: edge.index+left, c: edge.index+j+1, d: edge.index+2-left,
-            uv, l: tip.axis + j/2, r: axis + (base ? 2 : 0), h: axis+1, k: axis + (base ? 0 : 2) })
-        }
+    const top = ribs[0], toe = ribs[steps]
+    // The two margins meet at a single point. Fold the last strip
+    // of colour around each tip with one quad per surface.
+    for (const base of [false, true]) {
+      const tip = base ? top : toe, edge = base ? ribs[1] : ribs[steps-1]
+      for (let j = 0; j <= 2; j += 2) {
+        const left = base ? 2-j : j, axis = edge.axis + (j ? 3 : 0)
+        const uv = [edge.s[1], edge.t, edge.s[left], edge.t, edge.s[2-left], edge.s[1]]
+        faces.push({ a: tip.index, b: edge.index+left, c: edge.index+j+1, d: edge.index+2-left,
+          uv, l: tip.axis + j/2, r: axis + (base ? 2 : 0), h: axis+1, k: axis + (base ? 0 : 2) })
       }
-    } else {
-      endCap(start, start+3, start+2, start+1, [top.s[0], top.t, top.s[2], top.t])
-      endCap(bottom, bottom+1, bottom+2, bottom+3, [toe.s[0], toe.t, toe.s[2], toe.t])
     }
-    const inset = tree ? 1 : 0
-    for (let i = inset; i < steps - inset; i++) {
+    for (let i = 1; i < steps - 1; i++) {
       const r = ribs[i], t = ribs[i+1]
       for (let j = 0; j < 4; j++) {
         const k = (j+1) % 4
@@ -502,12 +491,13 @@ function build(tile, parts, level) {
       const tall = vein === agave || vein === grass
       const tip = tall ? .89 : .73
       const width = vein === grass ? .087 : .129
-      frond(vein, -.42, .073, tip-.17, .22, width, 1)
-      frond(vein, .39, -.091, tip-.22, .24, width, 1)
-      frond(vein, -.14, .294, tip+.081, .104, width, 1)
-      frond(vein, .218, .3, tip+.018, .131, width, 2)
-      frond(vein, -.312, -.237, tip-.23, .206, width, 2)
-      frond(vein, .122, -.372, tip-.2, .19, width, 2)
+      frond(vein, -.46, .065, tip-.32, .225, width, 1)
+      frond(vein, .313, -.248, tip-.445, .21, width, 1)
+      frond(vein, .088, .289, tip+.09, .13, width*.8, 1)
+      frond(vein, .358, .24, tip-.18, .163, width, 2)
+      frond(vein, -.252, -.324, tip-.45, .151, width, 2)
+      frond(vein, -.193, -.15, tip+.023, .135, width*.69, 2)
+      frond(vein, -.22, .355, tip-.56, .11, width*.81, 2)
     }
   }
   return { points, normals, faces }
@@ -537,7 +527,17 @@ export function sceneryModel(quad, root, frame, width, height, tile, color = 0xf
   const fold = level ? smooth((range / (level === 2 ? near : middle) - .6) * 2.5) : 0
   const entry = species(tile)
   const mesh = entry.levels[level] ??= build(tile, entry.parts, level)
-  const c = frame?.c ?? 1, s = frame?.s ?? 0
+  let c = frame?.c ?? 1, s = frame?.s ?? 0, u = 1, v = 0
+  // A site's planted height survives every lap, camera and detail change.
+  // Turn the whole rosette with its roots, independently of wind shear.
+  const vein = entry.parts[0].vein
+  if (vein === fern || vein === hibiscus) {
+    u = Math.cos(height * 3.7)
+    v = Math.sin(height * 3.7)
+    const right = c*u - s*v
+    s = s*u + c*v
+    c = right
+  }
   const rise = height * (.5 + pivot)
   const { points, normals } = storage(quad)
   // Grow only when a larger model first appears. No pool lookup or
@@ -551,7 +551,7 @@ export function sceneryModel(quad, root, frame, width, height, tile, color = 0xf
     const dz = span * (p[2] + fold * p[5])
     const q = points[i]
     if (floor && !dy) {
-      const base = floor(dx, dz, q)
+      const base = v ? floor(u*dx + v*dz, u*dz - v*dx, q) : floor(dx, dz, q)
       base[1] -= .016
       // Fork sills need the same contact offset. A surface can also
       // return a borrowed camera point, which the model must never retain.

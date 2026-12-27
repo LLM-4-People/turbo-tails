@@ -19,7 +19,7 @@ const framing = {
   nested:   [0x211049,  .31, .43, .29],
 }
 const aspect = 4.5
-export { aspect as horizonAspect }
+export { aspect as horizonAspect, frames as skyFrames }
 const frames = routes.map(({ world }) => framing[world] ?? [0, 0, 0, 1])
 const themed = name => 'course==' + courseOfName(name)
 
@@ -37,7 +37,7 @@ vec3 horizonArt(vec2 t, bool full){
   float r2=dot(q,q);
   vec3 c=mix(zenith[course],haze,smoothstep(.01,.84,p.y));
   float glare=1./(1.+1.7*r2);
-  c+=sun*glare*.28;
+  c+=sun*glare*.24*(1.-c);
   float fall=smoothstep(.74,1.1,p.y);
 // @endglsl
 `
@@ -62,15 +62,18 @@ ${bearing}
   float dust=(1.-smoothstep(.02,.26,mist.b))*smoothstep(.26,.83,mist.a);
 
   if(${themed('tiny')}){
-    // Sun through a deep casement, a pale garden outside the glass.
+    // A close hedge against a cooler treeline beyond the window.
+    // Reuse the two cloud fields to give each a separate silhouette.
     float pane=abs(fract((p.x+.06)/.61)-.5);
-    float stile=.35-pane;
-    float rail=abs(p.y-.395)-.021;
-    float glass=smoothstep(-.06,.04,min(stile,rail));
-    vec3 garden=mix(vec3(.25,.63,.86),vec3(.95,.93,.72),smoothstep(.18,.63,p.y+n*.13));
-    garden=mix(garden,vec3(.5,.69,.39),.74*smoothstep(.48,.73,p.y+n*.26));
-    c=mix(c*.73+sun*.08,garden,glass*.97);
-    c+=sun*(.23*glare+.095*smoothstep(.63,.8,mist.r)+dust*mist.a*.33);
+    float reveal=min((.35-pane)*.61,abs(p.y-.395)-.028);
+    float bevel=softEdge(abs(reveal+.017)-.005,.008);
+    float grove=p.y+n*.39;
+    float hedge=p.y+.29*mist.r;
+    vec3 garden=mix(vec3(.15,.55,.82),vec3(.99,.86,.61),smoothstep(.14,.54,p.y+n*.13));
+    garden=mix(garden,vec3(.25,.49,.43)+.19*mist.r,smoothstep(.44,.52,grove));
+    garden=mix(garden,vec3(.24,.43,.16)+sun*(.13+n*.4+softEdge(hedge-.74,.044)*.29),smoothstep(.68,.73,hedge));
+    c=mix(c*.61+sun*(.14*bevel+.04),garden,smoothstep(-.01,.012,reveal));
+    c+=sun*(.51*glare+dust*mist.a*.31)*(1.-c);
   }else if(${themed('orbit')}){
     // Ring ellipses pass behind the upper limb and across the near one.
     vec2 ring=vec2(q.x-.22*q.y,(q.y+.22*q.x)*4.);
@@ -138,14 +141,24 @@ ${bearing}
     c+=sun*(disk*.76+dust*.31);
   }else if(${themed('park')}){
     // A running chain of bulbs traces the distant wooden coaster.
-    c+=sun*(.54*disk+.22*mist.g);
+    float cloud=mist.r+n*.45+p.y*.31;
+    c=mix(c,vec3(.98,.47,.31),.46*smoothstep(.51,.73,cloud));
+    c=mix(c,vec3(.32,.16,.39),.73*smoothstep(.69,.84,cloud));
+    c=mix(c,sun*(1.17-.54*p.y),disk*softEdge(cloud-.84,.16));
     float rail=p.y-.53-.108*sin(p.x*5.3)-.062*sin(10.*p.x);
     float brace=abs(fract(11.*p.x)-.5);
     float post=step(0.,rail)*softEdge(brace-.066,.031);
     c=mix(c,vec3(.28,.15,.39),max(post,softEdge(abs(rail)-.014,.006))*.81);
     c+=sun*softEdge(abs(rail+.012)-.006,.008)*smoothstep(.34,.75,fract(p.x*21.+s*.9));
-    float tent=.61+abs(fract(p.x*3.45)-.5)*.27;
-    c=mix(c,mix(trimLight,vec3(.74,.18,.27),smoothstep(.4,.5,fract(17.25*p.x))),.86*smoothstep(tent,tent+.01,p.y));
+    // The drapes fan from different peaks to a shared eave. Mirror
+    // the stripe edges to avoid a hard, shimmering wrap in the folds.
+    float tent=p.x*3.45;
+    float side=fract(tent)-.5;
+    float peak=.54+.13*fract(floor(tent)*.618);
+    float fold=abs(fract(side*(9.-7.*p.y))-.5);
+    vec3 cloth=mix(trimLight,vec3(.81,.16,.22),smoothstep(.16,.34,fold));
+    cloth*=.99-.41*side-.32*smoothstep(.723,.737,p.y+.048*fold);
+    c=mix(c,cloth,.86*smoothstep(0.,.01,p.y-mix(peak,.758,abs(side)*2.)));
   }else if(${themed('clock')}){
     // A warm dial through an arch, with independently moving hands.
     float bay=abs(fract(p.x*1.72)-.5);
@@ -234,13 +247,24 @@ export function paintHorizon(c, name, light, panel, width, yaw, tick, panels) {
     c.scale(panel.span / aspect, scale)
     fill(gradient(0, .84, '#' + zenith.toString(16).padStart(6, '0'), haze), -2.3, -.1, 4.6, 1.1)
     if (name === 'tiny') {
-      const window = gradient(.04, .77, '#41a1db', '#b6d787')
-      window.addColorStop(.67, '#f2edb8')
+      // Clip the garden once across the whole row of window panes.
+      const window = gradient(.04, .52, '#268cd1', '#5b9080')
+      window.addColorStop(.82, '#f8da99')
+      c.save()
+      c.beginPath()
       for (let i = -4; i < 4; i++) {
         const start = i * .61 + .03
-        fill(window, start, -.1, .43, .48)
-        fill(window, start, .41, .43, .31)
+        c.rect(start, -.1, .43, .467)
+        c.rect(start, .423, .43, .31)
       }
+      c.strokeStyle = sun + '65'
+      c.lineWidth = .022
+      c.stroke()
+      c.fillStyle = window
+      c.fill()
+      c.clip()
+      ridge(gradient(.5, .66, '#c3ca65', '#4b7428'), u => .56 + .037 * Math.sin(12 * u) + .024 * Math.sin(39 * u))
+      c.restore()
       for (let i = 1; i <= 4; i++) disk(sun + '29', x, y, radius * i / 2)
     } else if (name === 'orbit') {
       c.save()

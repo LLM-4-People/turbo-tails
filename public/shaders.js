@@ -1,3 +1,5 @@
+import { canyon, clearCoat, hazeDepth, hazeMix } from './illumination.js'
+import { bevelU } from './world-model.js'
 import { worldFloor } from './world-material.js'
 import { worldGlass, worldSky } from './world-sky.js'
 import { surfaceInputs } from './stream.js'
@@ -124,7 +126,7 @@ vec3 tile(int id,vec2 p){
 }
 ${weatherShader}
 ${type & architecture ? portalMaterial + monumentMaterial + expansionMaterial : ''}
-${type === objects ? rayMaterial : ''}
+${type === objects ? rayMaterial + clearCoat : ''}
 ${type === scenery ? tunnelMaterial : ''}
 vec3 paperTone(vec3 value){
   if(paper<=0.)return value;
@@ -134,6 +136,9 @@ ${type === sky ? worldSky : worldGlass}
 vec3 skyline(vec2 t){
   if(themed)return horizonArt(t,${type === sky ? 'true' : 'false'});
   vec2 pos=vec2(mirror(t.x+1.),(float(circuit%3)+clamp(t.y,.013,.97))/3.);
+  // Reframe the painted sunset. Keep its disc round, and leave the
+  // wrap boundaries and the left strip used by sandstone unchanged.
+  if(course==1)pos.x+=clamp(min(${canyon.rise}*(pos.x-${canyon.left}),${canyon.fall}*(1.-pos.x)),0.,${canyon.shift});
   vec3 art=circuit<3 ? texture(skies,pos).rgb : texture(vistas,pos).rgb;
   // Apply the same lighting to the horizon, panels and water.
   return course>=6 ? art*skyTone+max(max(art.r,art.g),art.b)*scatter : art;
@@ -175,10 +180,12 @@ ${type === layers ? `    else if(m==-9) c.a*=sq(1.-sqrt(r));
     c.rgb+=sun*.06*smoothstep(-3.,0.,view.y);
   }`
   const shade = `    float lit=sunlight(${opaque('m==-10?view+lightDir*.29:')}view);
-    vec3 shadeTone=night?vec3(.59,.63,.86):circuit==1?vec3(.49,.51,.71):vec3(.55,.68,.85);
-    float strength=${opaque('m>=0||m==-11||m<=-31?1.:')}.57;
-    c.rgb*=mix(vec3(1.),shadeTone,(1.-lit)*strength);
-    if(!night)c.rgb+=lit*sun*.063*smoothstep(.35,.95,c.g);`
+    // Shadowed surfaces retain the local sky, while a storm broadens
+    // the source and softens its contrast on every material.
+    vec3 shadeTone=vec3(.33,.42,.58)+haze*.19;
+    float strength=${opaque('m>=0||m==-11||m<=-31?1.:')}.69;
+${type===objects?'    if(m==-5||m==-7)strength=.39;':''}
+    c.rgb*=mix(vec3(1.),shadeTone,(1.-lit)*strength*(1.-.64*front.y));`
   return `${header}
 // @glsl
 ${diveFog}
@@ -199,7 +206,8 @@ vec3 edgeShade(vec3 c,float x){
   // The two outer verges are lower than the racing surface.
   if(x>=8.) {
     // Soil close to the rail sits in the embankment's penumbra.
-    c*=mix(vec3(.55,.57,.73),vec3(1.),smoothstep(8.6,13.,x));
+    c*=mix(vec3(.61,.59,.73),vec3(1.),smoothstep(8.,12.6,x));
+    c*=.64+.36*smoothstep(8.,8.96,x);
     c=mix(c,haze,.55*smoothstep(22.,78.,x));
   } else {
     c*=1.-.32*smoothstep(7.25,8.,x);
@@ -216,7 +224,7 @@ float paintBand(float offset,float lo,float hi){
 
 // A terrain patch is drawn only over a piece of asphalt. Reuse the
 // off-track sample rather than re-entering the entire roadway shader.
-vec3 floorColor(int materialID,vec3 sky,bool hasPatch,vec3 tint){
+vec3 floorColor(int materialID,vec3 sky,bool hasPatch,vec3 tint,float rain){
   bool city=circuit==2;
   bool sand=circuit==1 || circuit==4;
   bool water=circuit==0 || circuit==5;
@@ -226,9 +234,22 @@ vec3 floorColor(int materialID,vec3 sky,bool hasPatch,vec3 tint){
   vec3 c;
   int id=materialID;
 
+  // Reconstruct a local surface frame from the banked mesh. Sample
+  // derivatives before adjacent fragments can take different paths.
+  vec3 a=dFdx(view),b=dFdy(view);
+  vec3 face=normalize(cross(b,a));
+  if(face.y<0.)face=-face;
+  float slope=clamp(dot(face,lightDir)-lightDir.y,-.46,.41);
+  vec2 width=fwidth(uv);
+  vec2 key;
+  if(themed){
+    vec3 right=normalize(a*dFdy(d)-b*dFdx(d));
+    key=vec2(dot(lightDir,right),dot(lightDir,cross(right,face)));
+  }
+
   if(themed && !hasPatch && x>8.){
     float grit=tile(0,uv*.14).g-.42;
-    return edgeShade(worldDeck(uv,true,grit,farFade),x);
+    return edgeShade(worldDeck(uv,true,grit,farFade,width,key),x)*(1.+.56*slope);
   }
   if (id==9){
     vec3 snow=tile(0,uv*.21);
@@ -294,7 +315,7 @@ vec3 floorColor(int materialID,vec3 sky,bool hasPatch,vec3 tint){
         vec3 speck=tile(id,uv*.46+.3);
         c=mix(c,c*(.65+speck.g*.68),.8);
         if(id==6){
-          float grass=smoothstep(9.,14.,x)*(.6+.4*sin(.49*d+.82*x));
+          float grass=smoothstep(9.,14.,x)*smoothstep(.39,.7,c.g+.16*sin(.29*d+.61*x));
           c=mix(c,vec3(.73,.69,.25),.13*grass);
         }
       }
@@ -304,14 +325,13 @@ vec3 floorColor(int materialID,vec3 sky,bool hasPatch,vec3 tint){
         vec3 shell=vec3(.98,.834,.638)*(.702+.52*c.g);
         if(normal.y<.5){
           float u=normal.x;
-          vec3 slope=normalize(cross(dFdx(view),dFdy(view)));
           vec3 weed=tile(6,uv*.13)*vec3(.976,.945,.84);
           float clump=(weed.g-.43)*.29+(c.g-.48)*.17;
           shell=mix(weed,shell,smoothstep(.054,.215,u+clump));
           vec2 drift=uv*.089+vec2(clock*.0008+.012*sin(d*.9+clock*.031),0.);
           vec3 wave=tile(3,drift);
           float tide=.137+.052*sin(.41*d-clock*.046)+.025*sin(d*.94+clock*.027);
-          float edge=u-1.+(tide+.084*(wave.g-.47))*abs(slope.y);
+          float edge=u-1.+(tide+.084*(wave.g-.47))*face.y;
           vec3 water=mix(vec3(.014,.61,.68),wave,.51);
           shell=mix(shell,vec3(.56,.63,.57),.58*smoothstep(-.115,.025,edge));
           shell=mix(shell,water,smoothstep(-.016,.096,edge));
@@ -320,8 +340,7 @@ vec3 floorColor(int materialID,vec3 sky,bool hasPatch,vec3 tint){
         }
         c=shell;
       }
-      float cloud=sin(d*.22+uv.x*.24)*.5+.5;
-      c*=.90+.12*cloud;
+      c*=.965+.49*slope;
     }
     if(course==11 && !hasPatch){
       c=c*vec3(.29,.31,.67)+vec3(.021,.027,.139)*c.g;
@@ -335,10 +354,10 @@ vec3 floorColor(int materialID,vec3 sky,bool hasPatch,vec3 tint){
     if(!hasPatch) return tint*terrain;
     id=materialID;
   }
-  const vec3 rates=vec3(.26,.059,1.27);
+  const vec3 rates=vec3(.26,.029,1.27);
   vec2 grain=tile(0,uv*rates.x).rg;
-  vec2 detail=vec2(tile(0,uv*rates.y+(grain.g-.42)*.093).r,tile(0,uv*rates.z).g);
-  float dx=fwidth(uv.x),dy=fwidth(d),fade=distantPaint();
+  vec2 detail=vec2(tile(0,uv*rates.y*vec2(1.,.43)+.347).r,tile(0,uv*rates.z).g);
+  float dx=width.x,dy=width.y,fade=distantPaint();
   if(fade>0.){
     // Large mip footprints reach beyond the inset into neighbouring art.
     // Resolve each frequency toward the asphalt tile's own mean instead.
@@ -349,11 +368,12 @@ vec3 floorColor(int materialID,vec3 sky,bool hasPatch,vec3 tint){
   float grit=grain.g-.42,stain=detail.x-.42,roadDust=detail.y-.42;
   // A diffuse aggregate, with fine gravel up close and broad variations
   // in the binder. All wear is fixed to the track, including on bends.
-  float stone=.72*(grit+.04)+.41*(stain+.04)+.52*(roadDust+.04)*(1.-farFade);
+  float pore=stain+.04;
+  float stone=.69*(grit+.04)+.72*pore+.56*(roadDust+.04)*(1.-farFade);
   float shoulder=smoothstep(5.54,7.96,x+grit*.91+stain*1.42);
   vec3 chalk=vec3(.98,.944,.845);
   if(themed){
-    c=worldDeck(uv,false,stone,farFade);
+    c=worldDeck(uv,false,stone,farFade,width,key);
     chalk=mix(sun,vec3(1.),.76);
   }else if(city){
     // The two rail lights spill onto dry tarmac. Keep the coloured
@@ -388,8 +408,10 @@ vec3 floorColor(int materialID,vec3 sky,bool hasPatch,vec3 tint){
   float skid=abs(abs(arc+.5*sin(d*.034))-1.29);
   float dirt=saturate(.37+.62*sin(.095*d)+2.3*stone);
   c*=1.-rubber*.146-(1.-smoothstep(.09,.24,skid+grit*.4))*.21*dirt;
-  float seam=abs(mod(d+.087*grain.r,24.)-12.);
-  c*=1.-.23*(1.-smoothstep(.012,.036+dy,seam))*(1.-farFade);
+  if(!themed){
+    float seam=abs(mod(d+.087*grain.r,24.)-12.);
+    c*=1.-.23*(1.-smoothstep(.012,.036+dy,seam))*(1.-farFade);
+  }
   float crossing=dx*.54,span=dy*.41;
   float spread=crossing*fade;
   float line=paintBand(x-${laneMark}+grit*.042,.059-spread,.078+crossing);
@@ -406,7 +428,14 @@ vec3 floorColor(int materialID,vec3 sky,bool hasPatch,vec3 tint){
     c=mix(c,chalk,smoothstep(7.76-spread,7.81+spread,x+grit*.091)*saturate(.94+stone));
     c=edgeShade(c,x);
   }
-  c*=tint;
+  // Dry aggregate scatters light diffusely. Only water in recessed
+  // grain and compressed wheel tracks catches a direct solar reflection.
+  c*=tint*(1.+.42*slope);
+  if(rain>0.){
+    float fill=rain*smoothstep(.04,.83,.49*rain+.23*rubber-5.4*pore);
+    float hot=saturate(dot(reflect(normalize(view),face),lightDir));
+    c=c*(1.-.17*fill)+.49*sun*fill*sq(sq(sq(sq(hot))));
+  }
   if(!hasPatch)return c;
   // The contact edge comes directly from the moving physics patch.
   // Let the road grain break it into a wet fringe, a shallow transparent
@@ -457,23 +486,48 @@ vec3 lacquer(vec3 base,int m){
     emission=.15*sun*smoothstep(.78,1.,normal.y);
   }
   vec3 n=normalize(normal);
+  // Deflect the normal along the projected edge of a rigid panel.
+  // Limit the highlight to a narrow lip and remove it below pixel size.
+  if(m==-5 && uv.x>${bevelU - .5}){
+    vec2 edge=.5-abs(uv-vec2(${bevelU + .5},.5));
+    float gap=min(edge.x,edge.y);
+    vec2 slope=vec2(dFdx(gap),dFdy(gap));
+    float stepSize=max(.001,length(slope));
+    float lip=1.-smoothstep(0.,.024+min(.03,stepSize),gap);
+    vec3 bevel=vec3(-slope/stepSize,0.);
+    n=normalize(n+(bevel-n*dot(n,bevel))*lip*(1.-smoothstep(.05,.19,stepSize)));
+    coat*=.92;
+  }
   vec3 eye=normalize(-view);
   vec3 ray=reflect(-eye,n);
   float rim=pow(1.-saturate(dot(n,eye)),3.);
-  float shine=pow(saturate(dot(ray,normalize(lightDir))),48.);
+  float shine=pow(saturate(dot(ray,lightDir)),48.);
   float diffuse=saturate(dot(n,lightDir));
   float strip=exp(-110.*sq(ray.y-.32));
-  vec3 env=mix(vec3(.12,.055,.133),environmentMap(ray),smoothstep(-.31,.25,ray.y));
+  vec3 env=mix(haze*.16+.042,environmentMap(ray),smoothstep(-.22,.21,ray.y));
   if(m==-6){
-    float grooves=smoothstep(.414,.48,abs(fract(uv.x*3.)-.5));
-    float tread=smoothstep(.378,.49,abs(fract(uv.y+abs(uv.x)*.67)-.5));
-    float rubber=1.-.36*grooves-.23*tread;
-    float dust=tile(0,uv*vec2(1.66,.43)).g-.42;
-    return (base*(.47+.71*diffuse+dust*.58)+env*(.061+.27*rim)+sun*shine*.19+strip*.046)*rubber;
+    // Circumferential ribs stay sharp. Average the moving sipes into
+    // the rubber as the tyre spins or their spacing drops below a pixel.
+    float spin=floor(uv.x*.25+.5);
+    float x=abs(uv.x-4.*spin);
+    float wet=cyclone()==1.?front.y:0.;
+    float rimEdge=smoothstep(.73,.98,x);
+    float lines=abs(fract(x*2.18+.5)-.5);
+    float filterWidth=fwidth(x)*1.6;
+    float grooves=(1.-smoothstep(.025,.071+filterWidth,lines))*(1.-smoothstep(.08,.43,filterWidth));
+    float pattern=abs(fract(uv.y+x*.84)-.5);
+    float contrast=(1.-.18*spin)*(1.-smoothstep(.08,.71,fwidth(uv.y)));
+    float tread=.16+contrast*(.84-smoothstep(.032,.125,pattern));
+    float rubber=1.-.48*grooves-.34*tread-.13*rimEdge;
+    float dust=tile(0,vec2(x*1.66,uv.y*.43)).g-.42;
+    vec3 rubberLight=base*(.73+.87*diffuse+dust*.49)+env*(.107+.31*rim+.09*wet);
+    return (rubberLight+sun*shine*(.14+.24*wet)+strip*.086)*rubber;
   }
-  float fresnel=.113+.55*rim;
-  vec3 body=base*(vec3(.52,.54,.61)+diffuse*.7*sun);
-  vec3 gloss=mix(body,env,fresnel)+sun*shine*1.25+strip*.22+env*env*.16;
+  vec3 skyFill=vec3(.51,.53,.61)+(.084+.15*haze)*(.5+.5*n.y);
+  vec3 body=base*(skyFill+diffuse*.73*sun+.14*sun*max(-n.y,0.));
+  vec3 gloss=mix(body,env,.086+.52*rim)+sun*shine+strip*.136+env*env*.13;
+  if(m==-5 && uv.x<${bevelU-.5})
+    gloss+=finishLight(ray,lightDir,haze)*(1.-smoothstep(12.,39.,view.z));
   return gloss*coat+emission;
 }` : ''}
 void main(){
@@ -513,7 +567,7 @@ ${type & ground ? `  if(m==12){c=snowRun(c);
       sky=environmentMap(ray);
       grazing=sq(1.-abs(ray.y));
     }
-    c.rgb=floorColor(m,sky,hasPatch,c.rgb);
+    c.rgb=floorColor(m,sky,hasPatch,c.rgb,kind==1.?film:0.);
     c.a*=1.-smoothstep(${shoreFade}.,86.,x);
     if (film>0.) {
       vec3 road=c.rgb;
@@ -581,18 +635,25 @@ ${type & solid ? `  ${match}(m==-10${type & surface?' || m==-2':''}${grid?' || m
       vec3 n=normalize(normal);
       float key=saturate(dot(n,lightDir));
       float sky=.5+.5*n.y;
-      c.rgb*=vec3(.746,.76,.81)+.12*sky+sun*(.29*key+.04);
+      c.rgb*=vec3(.602,.64,.72)+(.14+.081*haze)*sky+sun*(.47*key+.05);
       c.rgb=mix(c.rgb,haze,.035);
       c.rgb*=circuit==1?vec3(1.09,.91,.79):circuit==2?vec3(.83,.84,1.):vec3(.99,1.,1.02);
     }
 ${type & surface ? `    else{
       vec3 n=${grid?'m==-7?normalize(normal):':''}vec3(0.,.7,.7);
-      float spec=pow(saturate(dot(reflect(normalize(view),n),lightDir)),18.);
+      vec3 ray=reflect(normalize(view),n);
+      float spec=pow(saturate(dot(ray,lightDir)),18.);
       float side=max(0.,dot(n,lightDir));
       c.rgb=c.rgb*(vec3(.93,.933,.98)+sun*.17*side)+sun*spec*.22;
       if(circuit==2) c.rgb+=vec3(.1,.18,.28)*abs(n.x);
-      c.rgb+=sun*.32*pow(saturate(dot(n,normalize(lightDir))),5.);
-
+      c.rgb+=sun*.32*pow(side,5.);
+${grid?`      // The curved rear fascia carries its own paint atlas. A
+      // second broad window above the road keeps the base colour readable.
+      if(m==-7){
+        float over=saturate(dot(n,vec3(lightDir.xy,-abs(lightDir.z))));
+        c.rgb*=1.+.18*over;
+        c.rgb+=.78*finishLight(ray,lightDir,haze)+.28*sq(over*over);
+      }`:''}
     }` : ''}
   }` : ''}
 
@@ -657,9 +718,9 @@ ${shade}
     }else c.rgb*=flora;
   }`}
   ${type & ground ? 'if(m>=0 || m==-11)c.rgb=paperTone(c.rgb);' : type === scenery ? 'if(m==-47)c.rgb=paperTone(c.rgb);' : ''}
-  float mist=1.-exp(-(${opaque('m==-47?.000013:')}.000029)*sq(max(0.,z-6.)));
-  vec3 air=haze+sun*(night?.06:.19)*exp(-7.*sq(view.x/z-lightDir.x));
-  c.rgb=mix(c.rgb,air,mist*.93);
+  float mist=1.-exp(-(${opaque('m==-47?.000013:')}${hazeDepth})*sq(max(0.,z-6.)));
+  vec3 air=haze+sun*(night?.055:.128)*exp(-7.*sq(view.x/z-lightDir.x));
+  c.rgb=mix(c.rgb,air,mist*${hazeMix});
   c.rgb=mix(c.rgb,haze,(night?.04:.033)*smoothstep(4.,32.,z));
   ${airWeather}
 ${type & basic ? `  // The shell is already lit by its own guide lights. Shade pavement in

@@ -9,6 +9,24 @@ const pilot = { skin: 0, car: 0, name: pilots[0] }
 const show = (w, tick, driver = pilot, circuit = 0, power = 1) =>
   previewKart(w, driver, { circuit, power }, (tick * 1000) / hz, 16 / 9)
 
+test('each pilot opens facing the lens, then turns back without overextending the neck', () => {
+  for (const skin of pilots.keys()) {
+    const reaction = createReaction()
+    const w = show(null, 0, { ...pilot, skin })
+    const p = w.players[0]
+    const view = raceView(w, p, { ...cameraFor(w.track, p), exhibit: w.exhibit }, 1280, 0)
+    assert.ok(view.aim > 0 && !view.orbit)
+    let pose
+    for (let tick = 0; tick <= 3 * hz; tick++) {
+      if (tick) show(w, tick, { ...pilot, skin })
+      pose = reaction(p, tick, -view.yaw, w.players)
+      assert.ok(Math.abs(pose.focus - pose.shoulder) <= 1.181)
+      if (!tick) assert.ok(pose.focus < -1.5 && pose.gazeY > 0)
+    }
+    assert.ok(Math.abs(pose.focus) < 0.6)
+  }
+})
+
 test('car, circuit and rule changes keep the live driver, road motion and camera clock', () => {
   let w = show(null, 0)
   const driver = w.players[0]

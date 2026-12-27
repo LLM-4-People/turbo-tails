@@ -1,9 +1,9 @@
 import { hoverHeight, roadHalfWidth } from './chassis.js'
 import { bankPoint, visibleModel, visibleSites } from './environment.js'
 import { reserved } from './exposure.js'
-import { footprint } from './landscape.js'
+import { bankShade, footprint } from './landscape.js'
 import { paintCoverage } from './play-craft.js'
-import { butterflyLift } from './play-house.js'
+import { butterflyLift, catReach } from './play-house.js'
 import { magneticSection, spaceLength } from './play-space.js'
 import { nearSite, siteState } from './world-state.js'
 import { siteRole, siteX } from './worlds.js'
@@ -102,16 +102,25 @@ export function clearApproach(track, d) {
   return site ? .26 + .74 * smooth((Math.abs(site.d - d) - 24) / 48) : 1
 }
 
-function contact(m, radius = 8, depth = 7, asphalt = false) {
-  const { world, d, x } = m
-  function edge(u, v) {
-    if (asphalt) return world.at(d + v, x + u, .055)
-    const p = bankPoint(world, d + v, x + u)
-    p[1] += .095
-    return p
+// The same soft patch must extend beyond a pedestal yet remain tight
+// around a stem. These pairs are the half-width and half-depth in metres.
+const bases = {
+  garden:[5,5], orbit:[7,6], atlas:[13,15], vinyl:[13,14],
+  magnetic:[11,7], clock:[12,7], park:[11,11], time:[10,8],
+}
+const wide=[12,11], accent=[3.4,3.3], stem=[1.82,1.61]
+const contactColor=0x14203c
+
+function contact(m, site) {
+  const { w, world, d, x, draw } = m
+  if (site.kind==='cat') {
+    bankShade(draw.quad, world, d+house.catBaseZ-2, site.side*house.catBaseX, 8, 8, contactColor, .52)
+    if (catReach(w,site)<=.72) return
   }
-  m.draw.quad(edge(-radius,depth), edge(radius,depth), edge(radius,-depth), edge(-radius,-depth),
-    0x14203c, -4, footprint, asphalt ? .29 : .38)
+  if (!m.role) return
+  const r = site.radius * roadHalfWidth
+  const edge = (u,v) => world.at(d+v,x+u,.055)
+  draw.quad(edge(-r,2.6),edge(r,2.6),edge(r,-2.6),edge(-r,-2.6),contactColor,-4,footprint,.29)
 }
 
 function assign(m, site, i) {
@@ -168,15 +177,14 @@ export function worldArt(draw, world, w, p, t) {
     const base = bankPoint(world, d, x)
     if (!visibleModel(world, base, 54)) return
     assign(m, site, site.i)
-    m.place(d, x, base[1] - world.at(d, x)[1])
-    if (site.kind === 'garden') {
-      if (m.near) contact(m,3.2,2.7)
-      garden(m, name)
+    const small = site.kind === 'garden'
+    m.place(d, x, layout.height(d, site.side, site.x), base)
+    if (m.near) {
+      const [r,depth] = small ? (name==='garden'||name==='tiny'||name==='park' ? stem : accent) : bases[name] ?? wide
+      bankShade(draw.quad, world, d, x, r, depth, contactColor, small ? .41 : .55, base)
     }
-    else {
-      if (m.near) contact(m)
-      model(m)
-    }
+    if (small) garden(m, name)
+    else model(m)
   })
   // Only a few sites exist per lap. A sweep also covers long attractions
   // whose starting point is behind the eye while their far end is ahead.
@@ -188,7 +196,7 @@ export function worldArt(draw, world, w, p, t) {
     assign(m, site, site.id)
     m.role = siteRole(w, site)
     m.place(site.d, siteX(w, site) * roadHalfWidth)
-    if (m.near && m.role && behind > -4) contact(m, site.radius * roadHalfWidth, 2.6, true)
+    if (m.near && behind > -4) contact(m, site)
     actions[name](m, site, siteState(w, site))
     if (name === 'garden' && behind > -4) {
       // Leave the mower's moving path free while carrying the flowers
@@ -196,7 +204,7 @@ export function worldArt(draw, world, w, p, t) {
       for (const side of sides) {
         const d = site.d + 7 * side, x = 24 * side
         if (reserved(track, d, 4)) continue
-        m.place(d, x, bankPoint(world,d,x)[1] - world.at(d,x)[1])
+        m.place(d, x, 0, bankPoint(world,d,x))
         garden(m, name)
       }
     }

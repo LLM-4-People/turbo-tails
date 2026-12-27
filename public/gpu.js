@@ -1,6 +1,7 @@
 import { definitions, visualDefaults } from './visual-options.js'
 import { surfaceBatch, surfaceBuffer, fallScale, ink, rgb, stride } from './stream.js'
-import { createRaceView } from './camera.js'
+import { createRaceView, raceHorizon } from './camera.js'
+import { lightDirection, skyOffset, skyScale, skyTravel, sources } from './illumination.js'
 import { routed } from './channels.js'
 import { coilRow, coilStrip } from './gravity.js'
 import { flux } from './world-orbit.js'
@@ -11,8 +12,10 @@ import { roadFork } from './divide.js'
 import { skySection, skyView } from './stratosphere.js'
 import { glacierSection, glacierSky } from './blizzard.js'
 import { transitionWakes } from './wakes.js'
+import { tyreTraces } from './tyre-traces.js'
 import { diveSection, diveState } from './submerge.js'
 import { beacon, drawPerils } from './hazard-art.js'
+import { vaultMarks } from './vault-marks.js'
 import {reserved, tunnelAt,lightAt} from './exposure.js'
 import {tunnels} from './tunnels.js'
 import { bonus } from './pickups.js'
@@ -30,7 +33,7 @@ import { gantry } from './gantry.js'
 import { worldGrid } from './world-grid.js'
 import { releaseWorld, worldModel } from './world-model.js'
 import { landmarks } from './wildways.js'
-import { landscape, rooted, footprint, standPost, terrace } from './landscape.js'
+import { landscape, rooted, footprint, bankShade, standPost, terrace } from './landscape.js'
 import { registerScenery } from './scenery-model.js'
 import { renderRuns } from './monuments.js'
 import { skyParade, desertRails, waysideTraffic } from './procession.js'
@@ -197,7 +200,12 @@ export function sceneCoverage(world, a, b, c, d, material = -1) {
   return orbitCoverage(world.sin, smooth((gap - .86) / .87))
 }
 
-const skyTravel = .066
+// A camera following a bend steers the same bounded panorama as the
+// road heading. Only deliberate orbit input can expose the wrap seam.
+const period = 1 - panoramaOverlap
+const pan = yaw => 3 * period * yaw / tau
+export const skyTurn = (world, turn) => turn + pan(world.aim) * skyScale / skyTravel
+
 // Keep the horizon in the same part of the painting when entering orbit.
 // Roll can expose more sky at either corner, especially on split screens.
 export function skyFrame(width, horizon, bank, ascent, turn, out = {}) {
@@ -211,7 +219,9 @@ export function skyFrame(width, horizon, bank, ascent, turn, out = {}) {
   out.v1 = anchor + (out.bottom - horizon) / height
   // A long bend must never reverse the sky. Retain the original initial
   // pan rate and ease towards the limits of the single forward panel.
-  out.offset = skyTravel * (4 / tau) * Math.atan(turn * (tau / (4 * 175)))
+  out.offset = skyOffset(turn)
+  out.anchor = anchor
+  out.height = height
   out.edge = half + Math.max(48, roll * Math.max(horizon, 720 - horizon) + 1)
   out.span = Math.max(1460, out.edge / (.5 - panoramaOverlap - skyTravel))
   return out
@@ -219,10 +229,14 @@ export function skyFrame(width, horizon, bank, ascent, turn, out = {}) {
 
 // Keep the sun on its bearing as the view pans. Mask the whole flare
 // before the post-processing pass can sample outside the current seat.
-export function sunView(world, width, crop, id, pitch, tilt, glare) {
-  const x = .5 + .309 * Math.sin(id * 52 / 91)
-    - (crop.offset * crop.span + world.sin * world.lens) / width
-  const y = .868 - pitch * .37 + tilt / 720
+export function sunView(world, width, crop, course, pitch, tilt, glare) {
+  const source = sources[course]
+  const rise = (crop.anchor - source[1]) * crop.height
+  const bank = world.bank ?? 0
+  const shift = world.orbitYaw == null ? world.sin * world.lens : pan(world.orbitYaw) * crop.span
+  const side = (source[0] - crop.offset) * crop.span - shift
+  const x = .5 + (side - bank * rise) / width
+  const y = 1 - ((world.skyline ?? raceHorizon({ pitch }, 0)) - tilt - rise - bank * side) / 720
   const edge = .5 - Math.max(Math.abs(x - .5), Math.abs(y - .5))
   return [x, y, glare ? glare * smooth(world.cos) * smooth(edge * 9) : 0]
 }
@@ -233,8 +247,7 @@ export function sunView(world, width, crop, id, pitch, tilt, glare) {
 export function panoramaPanels({ edge: extra, span, offset }, yaw, emit) {
   const center = .5 + offset
   if (!yaw) return emit(-extra, extra, center - extra / span, center + extra / span, false)
-  const period = 1 - panoramaOverlap
-  const origin = center + 3 * period * yaw / tau
+  const origin = center + pan(yaw)
   const left = origin - extra / span, right = origin + extra / span
   for (let i = Math.floor((left - panoramaOverlap) / period); i * period < right; i++) {
     const start = i * period
@@ -318,7 +331,7 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
     }
   }
   let batch = surfaceBatch()
-  const { elements, upload } = surfaceBuffer(gl)
+  const { elements, upload, rows } = surfaceBuffer(gl, true)
   const paint = pipeline(gl, programs, elements)
   gl.enable(gl.DEPTH_TEST)
   gl.depthFunc(gl.LEQUAL)
@@ -334,7 +347,7 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
   // Keep one slot and end per run, reusing the list across both seats.
   const runs = []
   let cursor = 0, compatible = -1
-  const indexCount = () => (6 * n) / (stride * 4)
+  const indexCount = () => (6 * n) / (stride * 4) + rows.saved
   function endRun() {
     runs[cursor++] = compatible & -compatible
     runs[cursor++] = indexCount()
@@ -342,6 +355,29 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
   function distance(gap, limit) {
     opacity = visibility(gap, limit, draw.bounds)
     return opacity > 0
+  }
+  function grow() {
+    const next = surfaceBatch(batch, n)
+    translucent += next.data.length - batch.data.length
+    batch = next
+  }
+  function solid(mask, words) {
+    const common = compatible & mask
+    if (common) compatible = common
+    else {
+      if (!mask) throw Error('Unknown material')
+      endRun()
+      compatible = mask
+    }
+    const base = n
+    n += words
+    return base
+  }
+  // Negative alpha requests screen-door coverage for the entire opaque
+  // mesh, including its cast shadow. Internal panels stay hidden.
+  function tintAlpha(alpha, soft) {
+    if (coverage >= 1) return alpha
+    return alpha === 1 && !soft && coverage !== fallScale ? -coverage : alpha * coverage
   }
   function quad(
     a,
@@ -366,35 +402,69 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
     // They test against solid geometry, but never cut holes in one another.
     const mask = family(m)
     const soft = mask === translucentFamily || (m === -4 && uv !== footprint) || (m === -1 && alpha < 0.65)
-    // A negative tint alpha requests screen-door coverage for the entire
-    // opaque mesh, including its cast shadow. Internal panels stay hidden.
-    if (coverage < 1) alpha = alpha === 1 && !soft && coverage !== fallScale ? -coverage : alpha * coverage
+    alpha = tintAlpha(alpha, soft)
     // Reserve the full face once. Local offsets avoid mutating the
     // shared stream cursor for every scalar of every vertex.
-    if (n === translucent) {
-      const next = surfaceBatch(batch, n)
-      translucent += next.data.length - batch.data.length
-      batch = next
-    }
+    if (n === translucent) grow()
     const { point } = batch
-    let base
-    if (soft) base = translucent -= 4 * stride
-    else {
-      const common = compatible & mask
-      if (common) compatible = common
-      else {
-        if (!mask) throw Error('Unknown material')
-        endRun()
-        compatible = mask
-      }
-      base = n
-      n += 4 * stride
-    }
+    const base = soft ? (translucent -= 4 * stride) : solid(mask, 4 * stride)
     const stamp = ink(m, color)
     point(base, a, stamp, uv[0], uv[1], alpha, na)
     point(base + stride, b, stamp, uv[2], uv[1], alpha, nb)
     point(base + 2 * stride, c, stamp, uv.length > 5 ? uv[5] : uv[2], uv[3], alpha, nc)
     point(base + 3 * stride, d, stamp, uv.length > 4 ? uv[4] : uv[0], uv[3], alpha, nd)
+  }
+  // Vehicle lofts and tyre rings share one solid material and coverage
+  // per row. Keep the original winding and rolling UV phase for each
+  // panel, reserving the complete row before taking the stream writer.
+  quad.band = (strip, current, last, width, row, color, m, wheel, uv, phase) => {
+    if (!row || opacity <= .007) return
+    const count = width - 1
+    const words = count * 4 * stride
+    if (n + words > translucent) grow()
+    let base = solid(family(m), words)
+    const { point } = batch
+    const stamp = ink(m, color)
+    const alpha = tintAlpha(opacity, false)
+    const step = 12 / count
+    const left = wheel ? uv[0] : 0, right = wheel ? uv[2] : 1
+    // A wheel's V at the previous panel's end may round differently
+    // than the next start. Preserve those seams with independent faces.
+    let share = true
+    if (wheel) for (let i = 1; i < count && share; i++) {
+      share = Math.fround((i - 1) * 12 / count - phase + step) === Math.fround(i * 12 / count - phase)
+    }
+    const stored = share && rows.reserve(base, count, wheel)
+    if (stored) {
+      n -= words - stored
+      base -= rows.rewind * stride
+      for (let i = 0; i <= count; i++, base += 2 * stride) {
+        const a = strip[last + i], b = strip[current + i]
+        if (wheel) {
+          const v = i === count ? (i - 1) * 12 / count - phase + step : i * 12 / count - phase
+          point(base, a.p, stamp, left, v, alpha, a.n)
+          point(base + stride, b.p, stamp, right, v, alpha, b.n)
+        } else {
+          // Plain -5 lofts have no texture. Both neutral U endpoints
+          // select the same paint, outside the pearl and bevel ranges.
+          point(base, a.p, stamp, 0, 0, alpha, a.n)
+          point(base + stride, b.p, stamp, 0, 1, alpha, b.n)
+        }
+      }
+      if (base < n) batch.data.fill(0, base, n)
+      return
+    }
+    for (let i = 0; i < count; i++, base += 4 * stride) {
+      const a = strip[last + i], c = strip[current + i + 1]
+      const b = wheel ? strip[current + i] : strip[last + i + 1]
+      const d = wheel ? strip[last + i + 1] : strip[current + i]
+      const v = wheel ? i * 12 / count - phase : 0
+      const end = wheel ? v + step : 1
+      point(base, a.p, stamp, left, v, alpha, a.n)
+      point(base + stride, b.p, stamp, right, v, alpha, b.n)
+      point(base + 2 * stride, c.p, stamp, right, end, alpha, c.n)
+      point(base + 3 * stride, d.p, stamp, left, end, alpha, d.n)
+    }
   }
   function sceneryQuad(a, b, c, d, color, m, uv, alpha, na, nb, nc, nd) {
     const k = sceneCoverage(draw.bounds, a, b, c, d, m)
@@ -448,7 +518,7 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
     fade(alpha) { opacity *= alpha },
   }
   const raceView = createRaceView()
-  const crop = {}
+  const crop = {}, direction = []
   function drawView(w, p, viewport, camera, compact, rect) {
     const { id, circuit: course = id } = w.track
     const t = w.tick
@@ -468,10 +538,10 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
     const tunnel = visibleTunnel(w.track, p, world)
     const eyes=lightAt(w.track,p.d,p.dazzle)
     const sheltered=(1-eyes.shade)*ground
-    skyFrame(viewport, horizon, bank, ascent, turn, crop)
+    skyFrame(viewport, horizon, bank, ascent, skyTurn(world, turn), crop)
     const clarity = clearApproach(w.track, p.d)
     const glare=clarity*(1-.48*ascent-.83*cold[0])*(1-wet[0])*sunlight(w.track,p.d,front)
-    const sunPosition = sunView(world, viewport, crop, id, pitch, skyline - horizon,
+    const sunPosition = sunView(world, viewport, crop, course, pitch, skyline - horizon,
       glare * (course === 7 ? .52 : course === 11 ? .35 : 1))
     let clearSky=1-wet[0]-cold[0],local=0,beyond=0
     if(front){
@@ -487,18 +557,10 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
     const palette = lights[course]
     const { haze, grade } = palette
     const { offset } = crop
-    const light = [(course===6 || course===9 || course===11 ? -.57 : .72) - offset * 2,
-      course===6 ? .44 : id === 1 ? .5 : .71, id === 2 ? -.36 : .38 + offset]
-    if (world.orbit) {
-      // Rotate the sunlight with the road, including the direction used
-      // by both shadow passes.
-      const { sin, cos } = world
-      const x = light[0], z = light[2]
-      light[0] = x * cos - z * sin
-      light[2] = x * sin + z * cos
-    }
+    const light = lightDirection(world, course, world.aim ? skyOffset(turn) : offset, direction)
     const projection = [(2 * lens) / viewport, (2 * lens) / 720, 1 - horizon / 360, bank]
     n = cursor = 0
+    rows.reset()
     compatible = -1
     translucent = batch.data.length
     opacity = 1
@@ -508,7 +570,7 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
     world.layout = environment(w.track, w.seed)
     const sky = (x, y) => [(x * skyDistance) / lens, ((horizon - y) * skyDistance) / lens, skyDistance]
     const { top, bottom, v0, v1 } = crop
-    panoramaPanels(crop, world.yaw, (left, right, u, v, blend) => {
+    panoramaPanels(crop, world.orbitYaw, (left, right, u, v, blend) => {
       quad(sky(left, top), sky(right, top), sky(right, bottom), sky(left, bottom), blend ? 0 : white, -3,
         [u, v0, v, v1], 1, cold)
     })
@@ -567,7 +629,7 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
           gl.uniform1f(loc('clock'),t)
           gl.uniform1f(loc('paper'),paper)
           gl.uniform4fv(loc('dive'),wet)
-          gl.uniform1f(loc('skyOffset'), offset + .19 * world.sin)
+          gl.uniform1f(loc('skyOffset'), offset + .19 * Math.sin(world.orbitYaw))
           gl.uniform1i(loc('reflection'),reflections)
           gl.uniform3fv(loc('lightDir'),light)
           gl.uniform4fv(loc('lens'),projection)
@@ -587,7 +649,7 @@ async function renderer(gl, art, programs, progress, { atlas, map }, { cast, rac
       }
     }
     paint({
-      drawBatch, racers, reflects, castStart, sky: world.yaw ? 0 : 6,
+      drawBatch, racers, reflects, castStart, sky: world.orbitYaw ? 0 : 6,
       cover: world.orbit || rect[2] * rect[3] < coverPixels ? 0 : skyCover(batch, castStart, count, projection),
       count,
       total: count + (6 * tail) / (stride * 4),
@@ -881,6 +943,8 @@ export function surroundings(draw, world, w, p, t, ground = 1, tunnel = visibleT
       if (track.world === 'paint') paintWay(draw, world, w, z)
     }
   }
+  // The software pass blends against the finished road immediately.
+  tyreTraces(draw, world, w, p, t)
   if (track.world) worldArt(draw, world, w, p, t)
   else if (!draw.simple) landscape(draw, world, w, p, start, t)
   scenery(draw, world, w, p, start, t)
@@ -892,6 +956,7 @@ export function surroundings(draw, world, w, p, t, ground = 1, tunnel = visibleT
   if (tunnel) tunnels(draw, world, w, p, start, t)
   if (!draw.simple) encounters(draw, world, w, p, t)
   drawPerils(draw, world, w, p, t)
+  vaultMarks(draw, world, w, p)
   if (track.world) releaseWorld(draw)
   return castStart
 }
@@ -1251,18 +1316,8 @@ function scenery(draw, world, w, p, start, t) {
     const y = layout.height(z, side, site.x)
     const feet = at(z, x, y)
     if (feet[2] < -1 || Math.abs(feet[0]) > feet[2] * sideLimit + h * 1.4) continue
-    const floor = (u, v) => at(z + v, x + u, layout.height(z + v, side, Math.abs(x + u)) + 0.1)
     const shade = (u, v, r, depth, alpha) =>
-      quad(
-        floor(u - r, v + depth),
-        floor(u + r, v + depth),
-        floor(u + r, v - depth),
-        floor(u - r, v - depth),
-        night ? 0x08041e : 0x172036,
-        -4,
-        footprint,
-        alpha
-      )
+      bankShade(quad, world, z + v, x + u, r, depth, night ? 0x08041e : 0x172036, alpha)
     const r = site.radius
     const shadeStrength = visibility(z - p.d, 149, world)
     if (shadeStrength) {

@@ -23,7 +23,8 @@ import { skyView } from './stratosphere.js'
 import { clamp, sectionAt, smooth } from './math.js'
 import { target } from './soundstage.js'
 import { createEngine } from './engine.js'
-import { heading, draftThreshold } from './game.js'
+import { draftThreshold } from './game.js'
+import { tyreSlip, wheelLoad } from './traction.js'
 import { roadHalfWidth, forwardSpeed, hoverHeight, hz } from './track.js'
 
 // Resonance of surge, rockfall, electric arc, ice, lava and roots.
@@ -79,20 +80,11 @@ function sceneFor(w, p) {
     rolling && !spray && section?.kind === water && p.d >= section.end
       ? smooth(1 - (p.d - section.end) / drain)
       : 0
-  // Slip angle is the difference between chassis yaw and the direction
-  // of travel. Stored drift charge says nothing about current traction.
-  const slip = heading(p) - Math.atan2(p.lateral * roadHalfWidth, forwardSpeed(p))
-  const slipLoad = Math.max(0, Math.abs(slip) - 0.065) * 3.23 * (0.56 + 0.44 * p.slide)
-  const scrub =
-    rolling && !spray
-      ? Math.min(1, p.v / 20) *
-        clamp(Math.max(p.stun ? 0.82 : 0, slipLoad + 0.006 * Math.abs(p.tire), p.brake * 0.91), 0, 1)
-      : 0
   const scene = {
     lap,
     rolling,
     spray,
-    scrub,
+    scrub: rolling ? tyreSlip(p) : 0,
     intensity,
     climate,
     front,
@@ -124,7 +116,7 @@ function sceneFor(w, p) {
 
 function air(ctx, seat, { random, touchdown, impact }) {
   let bed, road, wind, below, lit, release, near, landing, swirl, lap, contact, velocity, lateral
-  let engine, driving, listener
+  let engine, driving, listener, peakSlip, slipTick
   function adjust(levels) {
     if (!levels.engine) engine?.silence()
     if (!levels.effects) lap = undefined
@@ -150,6 +142,7 @@ function air(ctx, seat, { random, touchdown, impact }) {
     // ambience loops and let the new gearbox select its first gear quietly.
     if (driving && listener !== p.id) {
       engine?.silence()
+      slipTick = undefined
       lap = undefined
       below = scene.immersion > 0.5
       lit = release = true
@@ -189,6 +182,7 @@ function air(ctx, seat, { random, touchdown, impact }) {
       swirl = now + 0.13
       lit = release = false
       near = 0
+      slipTick = undefined
     }
     const wet = climate === rain
     const dust = climate === sandstorm
@@ -215,12 +209,30 @@ function air(ctx, seat, { random, touchdown, impact }) {
           : 0)
     const gale = airspeed * (1 - 0.59 * wake) + k * (snow ? 0.173 : dust ? 0.131 : 0.055)
     const load = rolling ? Math.min(1, Math.abs(p.heaveRate) + Math.abs(p.heave) * 6) : 0
+    // Suspension load moves the contact sound between ears. An unloaded
+    // wheel makes no tread noise, even with a full steering lock.
+    const left = rolling ? wheelLoad(p, true, -1) + wheelLoad(p, false, -1) : 0
+    const right = rolling ? wheelLoad(p, true, 1) + wheelLoad(p, false, 1) : 0
+    const weight = Math.min(1.25, (right + left) * 0.25)
+    const sideLoad = (right - left) * 0.25
+    const slip = weight * smooth((scrub - 0.04) / 0.91)
+    // The folding tread shudders with distance. When the tyre grips again,
+    // the narrow squeal gives way to a brief, lower chassis vibration.
+    const chatter = slip && slip * Math.sin(p.d * 0.56 + p.rollRate + gust)
+    const age = t - slipTick
+    peakSlip = rolling && peakSlip > slip + 0.001 && age >= 0 && age < hz / 3
+      ? Math.max(slip, peakSlip * Math.exp(-12 * age / hz))
+      : slip
+    slipTick = t
+    const rebound = (peakSlip - slip) * weight
     // The outer tyre thumps through the kerb joints. Their spacing
     // follows the paint, while the spring travel determines the weight.
     const shoulder = rolling && !p.route ? smooth((Math.abs(p.x) - 0.84) / 0.12) : 0
-    const rumble = shoulder * (0.32 + 0.68 * load) * (0.62 + 0.38 * Math.sin((p.d * Math.PI) / 3))
+    const outside = p.x < 0 ? left : right
+    const rumble = shoulder * outside * (0.16 + 0.34 * load) * (0.62 + 0.38 * Math.sin((p.d * Math.PI) / 3))
+    const thrum = 0.19 * rumble + 0.054 * (slip + chatter) + 0.17 * rebound
     const growl =
-      (0.09 + 0.12 * load + 0.102 * immersion + 0.16 * fall + 0.076 * jet + 0.19 * rumble) * speed +
+      (0.09 + 0.12 * load + 0.102 * immersion + 0.16 * fall + 0.076 * jet + thrum) * speed +
       k * (hot ? 0.29 : 0.17) +
       walls * 0.083
     bed.set(
@@ -243,22 +255,22 @@ function air(ctx, seat, { random, touchdown, impact }) {
     // waterline as the camera. Steep turns put more load on the jets.
     const liquid = spray || scene.water
     const tread = liquid
-      ? 0.142 + 0.054 * Math.abs(bank)
+      ? (0.142 + 0.054 * Math.abs(bank)) * (scene.water ? 1 : weight) + 0.071 * slip
       : sand || powder
-        ? (powder ? 0.153 : 0.117) + 0.094 * scrub
+        ? (powder ? 0.153 : 0.117) * weight + 0.112 * slip
         : ice
-          ? 0.043 + 0.104 * scrub
-          : 0.024 + 0.253 * scrub + 0.042 * load + 0.116 * rumble
+          ? 0.043 * weight + 0.13 * slip
+          : (0.024 + 0.042 * load) * weight + 0.247 * slip + 0.046 * chatter + 0.116 * rumble
     const rubbing = scene.water || rolling ? (tread + 0.121 * runoff) * speed : 0
     const center = liquid
       ? 1550 - immersion * (867 + 173 * depth - 180 * loadY)
       : powder
-        ? 540 + 220 * speed
+        ? 540 + 220 * speed + 160 * slip
         : ice
-          ? 3400
+          ? 2280 + 310 * speed + 135 * chatter
           : sand
-            ? 970
-            : 940 + 721 * speed + 350 * scrub + runoff * 1000
+            ? 740 + 300 * speed + 175 * slip
+            : 930 + 615 * speed - 245 * slip + 118 * chatter + runoff * 1000
     // Colour the existing friction voice in proportion to actual contact.
     // A glancing brush fades as the kart cools, with no repeated alarms.
     const risk = p.exposure / 100
@@ -277,9 +289,11 @@ function air(ctx, seat, { random, touchdown, impact }) {
     } else
       road.set(
         tone + risk * (hazardTone[w.track.id] - tone),
-        liquid || sand || powder ? 0.85 + immersion * 0.6 : 1 + 4.76 * scrub + 2.2 * risk,
+        liquid || sand || powder
+          ? 0.85 + immersion * 0.6
+          : 1 + (ice ? 1.2 : wet ? 4.2 - 2.8 * k : 4.2) * slip + 2.2 * risk,
         level * (rubbing + hiss + 0.25 * risk) * pressure,
-        clamp(-bank + p.x * (0.33 * risk + 0.38 * shoulder), -0.87, 0.87),
+        clamp(-bank + 0.64 * sideLoad + p.x * (0.33 * risk + 0.38 * shoulder), -0.87, 0.87),
         0.82 + 0.32 * speed
       )
     const { hit, burst } = seat.ambience

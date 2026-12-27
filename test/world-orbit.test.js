@@ -4,7 +4,11 @@ import { roadHalfWidth } from '../public/chassis.js'
 import { powerScale } from '../public/roster.js'
 import { coreSpeed, polarity, spaceLength, timeFlow } from '../public/play-space.js'
 import { activateSite } from '../public/world-state.js'
-import { flux } from '../public/world-orbit.js'
+import { flux, orbitAction } from '../public/world-orbit.js'
+import { worldModel } from '../public/world-model.js'
+import { courseOfName } from '../public/world-material.js'
+import { createGame } from '../public/game.js'
+import { cameraFor, raceView, rigs } from '../public/camera.js'
 import { paint } from '../public/vehicle.js'
 import { siteX } from '../public/worlds.js'
 import { course, mesh } from './world-mesh.js'
@@ -77,6 +81,53 @@ test('moon beam and midair aperture stay aligned with moving and shortened physi
     const ring = active.filter(f => f.alpha < 1 && f.vertices.every(v => v[2] === mid))
     assert.ok(Math.abs(centerX(ring) - core.x*roadHalfWidth) < 1e-6)
     assert.ok(active.every(f => f.vertices.every(v => v[2] > 0)), 'no launcher behind the camera')
+  }
+})
+
+test('a camera passing through the moving moon clears the lens while the launch pad stays visible', () => {
+  const w = createGame(712, {
+    circuit: courseOfName('orbit'), racers: 6, laps: 3, level: 1, power: 2,
+  }, [{ skin: 7, car: 10 }],true)
+  const p = w.players[0], site = w.track.sites[0]
+  w.tick = 182
+  p.x = siteX(w,site)
+  p.v = 69
+  const chase = { mix: rigs[0], field: 1 }
+  for (const width of [640,1280]) for (const orbit of [undefined,{ ...chase,x:.08 },{ ...chase,y:.12 }]) {
+    const view = () => {
+      const camera = cameraFor(w.track,p)
+      camera.chase = orbit
+      if (orbit) camera.look = 0
+      return raceView(w,p,camera,width,0)
+    }
+    p.d = site.d
+    const reach = view().rear
+    const exposure = depth => {
+      p.d = site.d+reach-depth
+      const world = view()
+      let coverage = 1, body = 0, pad = false
+      const draw = {
+        coverage(value) { coverage = value },
+        quad(a,b,c,d,color,kind,uv,alpha,n,second) {
+          if (kind === -1 && !n) pad = true
+          if (kind === -5 && second) {
+            body = world.orbit ? world.groupCoverage ?? 1 : coverage
+            if (!world.sin) assert.equal(body,coverage)
+          }
+        },
+      }
+      const m = worldModel(draw,world,w,p,w.tick).place(site.d,p.x*roadHalfWidth)
+      orbitAction(m,site,0)
+      assert.ok(pad)
+      assert.equal(coverage,1)
+      assert.equal(world.groupCoverage,undefined)
+      return body
+    }
+    assert.equal(exposure(18),1)
+    const partial = exposure(5.3)
+    assert.ok(partial > 0 && partial < 1)
+    assert.equal(exposure(1),0)
+    assert.equal(exposure(-1),0)
   }
 })
 

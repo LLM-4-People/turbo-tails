@@ -145,19 +145,6 @@ export function weatherScene({billboard,quad,distance}, world,w,p,t,f,lightning 
     const h=(dry||type===fog?10:4)+Math.cos(i*73)*2
     billboard(at(z,u,high),r*1.43,h,undefined,color,a*(dry?.71:type===fog?.47:.36),-17,.08*Math.cos(i))
   }
-  if(!storm)return
-  for(const r of w.players) {
-    if(r.jump || r.v<15 || r.d<p.d-Math.min(46,behind || 2) || r.d>p.d+46 || r.finish || !distance(r.d-p.d,50))continue
-    const fade=Math.min(1,r.v/48)*amount(f,r.d)
-    for(const s of sides){
-      for(let i=0;i<9;i++){
-        const age=mod(i*.1651+t*.048+r.id*.175,1)
-        const pos=at(r.d-1.1-age*4.3, r.x*roadHalfWidth+s*(1.26+age*.8),.08+age*(1.29+.43*Math.cos(4*i)))
-        const rad=.23+1.19*age
-        billboard(pos,rad*1.9,rad*1.25,undefined,wet||cold?0xe7f8ff:color,fade*.55*(1-age),-17,-s*.47)
-      }
-    }
-  }
 }
 // Spiral material coordinates wrap a flared three-dimensional funnel.
 // The centreline bends with the wind, leaving the actual track open.
@@ -283,7 +270,12 @@ vec3 cloudBank(vec3 sky,vec2 p){
   float lid=1.-smoothstep(-.06,.28,ray.y);
   vec3 vortex=stormSky(p);
   vec3 wash=mix(vortex,cloud,cover*.22)+front.w*vec3(.63,.87,1.);
-  return mix(sky,mix(wash,airLight(ray)+vec3(front.w),lid*.9),smoothstep(.02,.85,front.z));
+  vec3 bank=mix(wash,airLight(ray)+vec3(front.w),lid*.9);
+  // Keep the lower skyline visible through the rain. Higher cloud
+  // and denser weather still cover the towers completely.
+  if(circuit==2 && !themed && cyclone()==1.)
+    bank=mix(bank,sky*vec3(.73,.91,1.),.72*smoothstep(.24,.69,p.y));
+  return mix(sky,bank,smoothstep(.02,.85,front.z));
 }
 // @endglsl
 `

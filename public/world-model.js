@@ -6,6 +6,10 @@ import { orb } from './pageant.js'
 // obstacles and the course picker all share the same units and topology.
 const toolkit = Symbol('world models')
 const forward = { s: 0, c: 1 }
+// Reserve a UV cell for the four edges of a solid panel. Other lacquer
+// surfaces use the same stream but can span many smooth interior seams.
+export const bevelU = 32
+const bevel = [bevelU, 0, bevelU+1, 1]
 const boxFaces = [
   [0,2,3,1], [4,5,7,6], [0,4,6,2], [1,3,7,5], [0,1,5,4], [2,6,7,3],
 ]
@@ -22,18 +26,19 @@ function normalize(x, y, z, n) {
 function kit() {
   const points = [], vectors = [], frame = {}, origin = [], axis = []
   let c, s, ox, oy, oz, sphere
-  function place(d, x, y = 0) {
+  function place(d, x, y = 0, pin) {
     // Keep a trailing prop moving away after its pivot leaves the
     // projector. A rigid gate never piles up on the nearest sampled row.
     const pivot = d < m.world.start ? m.world.start : d
     const q = m.world.frame?.(pivot, frame) ?? forward
-    const location = m.world.at(pivot, x, y, origin)
+    const location = pin ?? m.world.at(pivot, x, y, origin)
     c = q.c
     s = q.s
     sphere = m.world.sphere && q
     ox = location[0] + s * (d - pivot)
     oy = location[1]
     oz = location[2] + c * (d - pivot)
+    m.matte = false
     m.d = d
     m.x = x
     m.y = y
@@ -61,9 +66,10 @@ function kit() {
     translate(p, p[0], p[1], p[2])
     orient(n, n[0], n[1], n[2])
   }
-  function face(a, b, u, v, color, alpha = 1) {
+  const surface = () => m.matte ? -16 : -5
+  function face(a, b, u, v, color, alpha = 1, uv) {
     if (faceAxis(a, b, u, v, normalize, axis))
-      m.draw.quad(a, b, u, v, color, alpha < 1 ? -1 : -5, undefined, alpha, axis)
+      m.draw.quad(a, b, u, v, color, alpha < 1 ? -1 : surface(), uv, alpha, axis)
   }
   function corner(i, p) {
     return point(i, p[0], p[1], p[2])
@@ -86,18 +92,18 @@ function kit() {
     }
     for (let i = 0; i < boxFaces.length; i++) {
       const f = boxFaces[i]
-      face(points[f[0]], points[f[1]], points[f[2]], points[f[3]], color)
+      face(points[f[0]], points[f[1]], points[f[2]], points[f[3]], color, 1, bevel)
     }
   }
   function ball(x, y, z, rx, ry, rz, color, steps = 8) {
     if (rx > 0 && ry > 0 && rz > 0)
-      orb(m.draw.quad, color, x, y, z, rx, ry, rz, steps, Math.ceil(steps/2), 0, -5, 1, vectors, turn)
+      orb(m.draw.quad, color, x, y, z, rx, ry, rz, steps, Math.ceil(steps/2), 0, surface(), 1, vectors, turn)
   }
   function rod(x, y, z, X, Y, Z, radius, color, steps = 6, tipRadius = radius) {
     const base = point(0, x, y, z), tip = point(1, X, Y, Z)
     // Avoid a vanishing cross product when the shaft is nearly vertical.
     const rim = Math.abs(X-x) < Math.abs(Y-y) ? point(2, x+1, y, z) : point(2, x, y+1, z)
-    spar(m.draw.quad, vectors, base, tip, rim, radius, color, 0, steps, tipRadius, -5)
+    spar(m.draw.quad, vectors, base, tip, rim, radius, color, 0, steps, tipRadius, surface())
   }
   function glow(x, y, z, radius, color, alpha = .5) {
     m.draw.billboard?.(point(0, x, y, z), radius*2, radius*2, undefined, color, alpha, -9)
@@ -108,6 +114,7 @@ function kit() {
 
 export function worldModel(draw, world, w, p, t) {
   const m = projectionPool(draw.quad, toolkit, kit)
+  m.matte = false
   m.draw = draw
   m.world = world
   m.w = w

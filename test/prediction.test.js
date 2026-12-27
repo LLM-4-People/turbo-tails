@@ -8,6 +8,8 @@ import { snapshot, restore } from '../public/protocol.js'
 import { predictRace } from '../public/prediction.js'
 import { contestTuning, spectatorPace } from '../public/contest.js'
 import { createRaceCues } from '../public/race-cues.js'
+import { forwardSpeed } from '../public/chassis.js'
+import { vaultCue, vaultTiming, vaultWindow } from '../public/vault.js'
 import { dizzyTicks, heldSteer, wobbleSteer } from '../public/fizz.js'
 import { createInterpolation } from '../public/interpolation.js'
 import { cameraRoll } from '../public/replay.js'
@@ -16,6 +18,31 @@ import { newReport } from '../public/race-report.js'
 import { itemRoad } from './item-fixture.js'
 
 const gas = { gas: 1 }
+
+test('camera correction cannot open or close the summit release window', () => {
+  const make = () => createGame(17, { circuit: 0, laps: 1, racers: 4 }, [{}])
+  for (const side of [-1, 1]) {
+    const server = make(), client = make()
+    const prediction = predictRace(client, 0, cameraRoll(client, [0]))
+    const present = createInterpolation()
+    const kart = server.players[0]
+    server.tick = 100
+    Object.assign(kart, { x: 0, v: 49, slide: .99 })
+    const hill = server.track.crests.find(c => c.end - c.d > 95)
+    const gate = hill.d - forwardSpeed(kart) * vaultTiming.start
+    kart.d = gate + 2 * side
+    prediction.sync(snapshot(server), true)
+    prediction.display()
+    server.tick++
+    kart.d = gate - 2 * side
+    prediction.sync(snapshot(server))
+    const view = present(prediction.display(), .25)
+    const pose = view.players[0]
+    assert.ok((pose.d - gate) * side > 0)
+    assert.equal(vaultWindow(vaultCue(view, pose)), side < 0)
+    assert.equal(vaultCue(view, pose), vaultCue(client, client.players[0]))
+  }
+})
 
 test('an unobserved brake at the cutoff cannot retire a live seat or play a false knockout', () => {
   const make = () => createGame(219, { format: 'elimination', circuit: 0, racers: 4, laps: 2 }, [{}, {}, {}, {}])

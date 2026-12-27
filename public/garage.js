@@ -144,8 +144,28 @@ function finish({ id: car, patch, ball, tube, mix }, race = false) {
 
   // Upholstery, edge piping, gently dished steering rim and fairing.
   panel(onyx, [0, 1.047, -0.041], [0.883, 0.117, 0.684], 'rubber')
-  panel(seat, [0, 1.345, -0.498], [0.625, 0.583, 0.205], 'leather', { rot: [-0.15, 0, 0] })
-  panel(onyx, [0, 1.72, -0.53], [0.448, 0.252, 0.182], 'leather')
+  // The driver's back is the focal point of the chase camera. Mould
+  // the bucket around the upholstery, then route the shoulder belts
+  // through two recessed alloy guides into the deck behind the driver.
+  const shell = mix(color, steel, .18)
+  panel(shell, [0, 1.36, -.51], [.639, .571, .229], 'gloss', { rot: [-.15, 0, 0] })
+  panel(mix(onyx,shell,.3), [0, 1.72, -.53], [.448, .252, .187], 'leather')
+  const ports = truck ? .358 : wing ? .292 : .321
+  const edge = {cols:12,rows:6}
+  panel(mix(onyx,color,.25), [0,1.391,-.589], [.548,.47,.188], 'leather')
+  panel(steel,[0,1.648,-.728],[.203,.187,.067],'metal',edge)
+  panel(onyx,[0,1.648,-.748],[.181,.163,.06],'rubber',edge)
+  const binding = u => u===0 || u===1 ? mix(stripe,onyx,.66) : stripe
+  for (const s of pair) {
+    const x = s*ports
+    panel(steel,[x,1.594,-.683],[.149,.083,.075],'metal',edge)
+    panel(onyx,[x,1.594,-.724],[.113,.052,.056],'rubber',edge)
+    surface(binding,4,6,(u,v)=>[
+      x*(1+v*(truck ? -.29 : .22))+.156*(u-.5),
+      1.592-.55*v,
+      -.773-.034*sin(Math.PI*v)+.159*v*v+.014*(u-.5)**2,
+    ],'velvet')
+  }
   for (let j = 0; j < 4; j++)
     panel(
       inner,

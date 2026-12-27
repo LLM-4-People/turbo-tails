@@ -21,6 +21,10 @@ import { runtimeLimits, serverOptions } from './runtime.js'
 const en = Object.keys(languages).indexOf('en')
 const words = new Map(Object.values(messages).filter(Array.isArray).map(row => [row[0], row[en]]))
 const label = text => words.get(text) ?? text
+function padButton(index) {
+  const names = ['PlayStation', 'Xbox'].map(id => label(buttonLabel(index, { id })))
+  return [...new Set(names)].join(' / ')
+}
 
 function controls() {
   // The game stores physical keyboard codes and standard gamepad indices.
@@ -37,9 +41,8 @@ function controls() {
       const key = name => label(keyLabel(keys[name][0]))
       return action === 'steer' ? key('left') + ' ' + key('right') : key(action)
     })
-    const pads = ['PlayStation', 'Xbox'].map(id => action === 'steer'
-      ? label(axes[first.axis]) : label(buttonLabel(first.buttons[action][0], { id })))
-    return '| ' + title + ' | ' + keys.join(' / ') + ' | ' + [...new Set(pads)].join(' / ') + ' |'
+    const pads = action === 'steer' ? label(axes[first.axis]) : padButton(first.buttons[action][0])
+    return '| ' + title + ' | ' + keys.join(' / ') + ' | ' + pads + ' |'
   }).join('\n')
 }
 
@@ -73,6 +76,7 @@ export function readme(root) {
   const pilot = pilotSpecs.find(p => p.chargeRate > 1)
   const start = kartSpecs.reduce((a, b) => a.launch > b.launch ? a : b)
   const charge = Math.round(100 * (pilot.chargeRate - 1))
+  const [vault, vaultTip] = messages.menuVaultTip[en].replace('{0}', '**' + messages.drift[en] + '**').split(' · ')
 
   const shots = scenes.map(({ file, tick, circuit, skin, car, racers }) => {
     const src = gallery + file
@@ -148,7 +152,28 @@ ${guide}
 | --- | --- | --- |
 ${controls()}
 
-**In the air and underwater, drift to climb and brake to descend.** Remap either player's controls in **${messages.settings[en]}**. On a phone, hold it comfortably as the race starts. Tilt to steer, tap the wheel to recenter and brake to override automatic acceleration. Use HTTPS for motion controls and tap **${messages.touchEnable[en]}** if prompted. The arrows work without sensor access. Change tilt sensitivity and touch acceleration in **${messages.settings[en]} → ${messages.controls[en]}**. Keyboard and gamepad controls stay manual unless you enable driving assists.
+**${messages.menuAltitudeTip[en]}** Remap either player's controls in **${messages.settings[en]}**.
+
+On a phone, hold it comfortably as the race starts. Tilt to steer, tap the wheel to recenter and brake to override automatic acceleration. Use HTTPS for motion controls and tap **${messages.touchEnable[en]}** if prompted. The arrows work without sensor access. Change tilt sensitivity and touch acceleration in **${messages.settings[en]} → ${messages.controls[en]}**. Keyboard and gamepad controls stay manual unless you enable driving assists.
+
+### ${vault}
+
+Look for cyan chevrons on the guardrails. ${vaultTip} When the chevrons double and turn gold, the gauge reads **${messages.hudStuntRelease[en]}**.
+
+### Replay your finish
+
+Select **${messages.menuReplay[en]}** on the results screen to open the timeline. In split screen, select a finisher’s play button. If the automatic replay starts first, let it finish or select **${messages.homeSkip[en]}**.
+
+| Action | ${messages.keyboard[en]} | PlayStation / Xbox | Touch or mouse |
+| --- | --- | --- | --- |
+| Pause or resume | ${messages.inputEnterKey[en]} or ${messages.spaceKey[en]} | ${padButton(0)} | Pause or play button |
+| Move through the clip | ← → | ${messages.resultDPad[en]} ← → | Drag the timeline |
+| ${messages.switchCamera[en]} | ↑ | ${messages.resultDPad[en]} ↑ | Camera button |
+| ${messages.replayPass[en]} or finish | ↓ | ${messages.resultDPad[en]} ↓ | Lightning bolt or checkered flag |
+| ${messages.replayPhoto[en]} | ${messages.resultTab[en]} to the download button, then ${messages.inputEnterKey[en]} | ${padButton(2)} | Download button |
+| Return to results | ${messages.inputEscapeKey[en]} | ${padButton(1)} | ${messages.homeSkip[en]} |
+
+Press ↓ to jump to your last overtake in the clip. Press it again to see the finish. With no overtake, ↓ goes straight to the line. **${messages.replayPhoto[en]}** saves the current view as a JPEG without the playback controls.
 
 ## Host a race
 

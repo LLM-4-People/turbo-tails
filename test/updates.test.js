@@ -1,8 +1,36 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { WebSocket } from 'ws'
+import { createGame, step } from '../public/game.js'
+import { snapshot } from '../public/protocol.js'
+import { routes } from '../public/catalog.js'
 import { decodeState } from '../public/wire.js'
 import { hostGrid, raceClock } from './grid.js'
+
+test('equal-size rooms reuse scratch rows without sharing delivered seats or clocks', async t => {
+  const { advance } = raceClock(t)
+  let seed = 149
+  const { add } = await hostGrid(t, { seedSource: () => ++seed })
+  const rooms = []
+  for (const [format, track] of [['classic'], ['echo', 'paint'], ['heist', 'tiny']]) {
+    const circuit = routes.findIndex(route => route.world === track)
+    const host = await add({ type: 'host', options: { circuit, format } })
+    await host.next('lobby')
+    host.send({ type: 'start' })
+    const start = await host.next('start')
+    const mirror = createGame(start.seed, start.options, start.drivers, true)
+    rooms.push({ host, mirror })
+  }
+  for (let i = 0; i < 76; i++) {
+    advance(i % 2 ? 100 : 250)
+    for (const { host, mirror } of rooms) {
+      const state = await host.next('state')
+      while (mirror.tick < state.tick) step(mirror, [])
+      assert.deepEqual(state, snapshot(mirror))
+    }
+  }
+  assert.ok(rooms.every(r => r.mirror.tick > 0))
+})
 
 for (const format of ['classic', 'heist'])
 test(`skipped, transferred and older peers recover on complete ${format} frames`, async t => {

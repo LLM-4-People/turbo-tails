@@ -264,9 +264,8 @@ function forecastStart(track, front, pace, jumpLead, weatherLead) {
 
 // Only one instruction owns the headline. Use race distance for reveals so
 // pause, prediction corrections and split-screen all see the same prompt.
-export function routeCard(c, w, p, header, H, W, touch, pens, slot = 0, pad) {
-  const { track, tick } = w
-  const { yellow, ice, ink, label, plate, stripe } = pens
+export function planRoute(w, p, header, { H, W, x = 0, y = 0, scale: unit = 1 }, card = {}) {
+  const { track } = w
   const pace = cruiseSpeed(p.car, w.power)
   const approach = 2.15
   const fullLead = speedLimit * powerScale[w.power] * approach
@@ -293,8 +292,43 @@ export function routeCard(c, w, p, header, H, W, touch, pens, slot = 0, pad) {
   const detour = choose && shortcutStatus(w, fork)?.remaining === 0
   if (!p.rescue && !choose && !learn && !stream && !frozen && !jump && !danger && !forecast) return null
   const scale = W < 1000 ? clamp(H / 790, 1, Math.min(1.26, W / 500)) : clamp((W - 624) / 444, 0.83, 1.05)
+  // Both renderers place names before the visors. Reserve the sign
+  // in the same frame, in viewport units including the seat's insets.
+  card.x = W < 1000 ? 0 : -18
+  card.y = header + 6 + 33 * Math.max(0, scale - 1)
+  card.scale = scale
+  card.center = x + (W / 2 + card.x) * unit
+  card.half = 220 * scale * unit
+  card.top = y + (card.y - 44 * scale) * unit
+  card.bottom = y + (card.y + (choose && (jump || danger) ? 70 : 36) * scale) * unit
+  card.fork = fork
+  card.voyage = voyage
+  card.voyageLead = voyageLead
+  card.learn = learn
+  card.stream = stream
+  card.frozen = frozen
+  card.gap = gap
+  card.jump = jump
+  card.jumpLead = jumpLead
+  card.danger = danger
+  card.forecast = forecast
+  card.weatherStart = weatherStart
+  card.weatherEnd = weatherEnd
+  card.front = front
+  card.lead = lead
+  card.choose = choose
+  card.detour = detour
+  return card
+}
+
+export function routeCard(c, w, p, header, H, W, touch, pens, slot = 0, pad, card = planRoute(w, p, header, { H, W })) {
+  if (!card) return null
+  const { scale, fork, voyage, voyageLead, learn, stream, frozen, gap, jump, jumpLead, danger,
+    forecast, weatherStart, weatherEnd, front, lead, choose, detour } = card
+  const { yellow, ice, ink, label, plate, stripe } = pens
+  const { tick } = w
   c.save()
-  c.translate(W < 1000 ? 0 : -18, header + 6 + 33 * Math.max(0, scale - 1))
+  c.translate(card.x, card.y)
   c.scale(scale, scale)
   let height = 71
   const enter = (k) => {

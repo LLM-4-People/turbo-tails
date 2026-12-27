@@ -2,8 +2,9 @@
 // One signed material byte and the original RGB bytes share an integer word.
 // Coverage remains a float, including negative screen-door opacity.
 const fields = Object.freeze({ point: 3, ink: 1, tex: 3, axis: 3 })
+const attributes = Object.values(fields)
 const colorBits = 24
-export const stride = Object.values(fields).reduce((sum, size) => sum + size)
+export const stride = attributes.reduce((sum, size) => sum + size)
 // A negative scale takes the existing coverage path even at full opacity.
 // The smallest retained opacity times coverage then exceeds 469 in
 // magnitude. Undo the exponent shift exactly before interpolation.
@@ -26,7 +27,8 @@ export function shaderPalette(name, rows, column, exact = false) {
 export function bindSurface(gl, first = 0) {
   const bytes = Float32Array.BYTES_PER_ELEMENT
   let offset = first * stride * bytes
-  for (const [i, size] of Object.values(fields).entries()) {
+  for (let i = 0; i < attributes.length; i++) {
+    const size = attributes[i]
     gl.enableVertexAttribArray(i)
     if (size === 1) gl.vertexAttribIPointer(i, size, gl.INT, stride * bytes, offset)
     else gl.vertexAttribPointer(i, size, gl.FLOAT, false, stride * bytes, offset)
@@ -38,13 +40,111 @@ export function bindSurface(gl, first = 0) {
 // pattern by moving all attribute origins together on larger views.
 const faces = 16383
 const words = faces * 4 * stride
-export function surfaceBuffer(gl) {
+function indexQuad(indices, i, v) {
+  indices[i] = indices[i + 3] = v
+  indices[i + 1] = v + 1
+  indices[i + 2] = indices[i + 4] = v + 2
+  indices[i + 5] = v + 3
+}
+
+// Vehicle panels share their column of two corners. Use one bounded
+// short-index page for the pack, including ordinary faces between rows.
+// Everything outside it retains the fixed index pattern. A pack larger
+// than the page simply continues with independent quads.
+function panelPage(gl, plain) {
+  const indices = new Uint16Array(faces * 6)
+  const minRow = 3
+  const layout = new Uint32Array(Math.floor(faces / minRow))
+  const page = gl.createVertexArray(), buffer = gl.createBuffer()
+  if (!page || !buffer) throw Error('Panel buffers unavailable')
+  gl.bindVertexArray(page)
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffer)
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices.byteLength, gl.DYNAMIC_DRAW)
+  gl.bindVertexArray(null)
+  let origin = 0, next = 0, used = 0, start = 0, padding = 0
+  let previous = -1, valid = 0, cursor = 0, dirty = -1
+  const rows = {
+    saved: 0,
+    rewind: 0,
+    reset() {
+      used = cursor = rows.saved = 0
+      dirty = -1
+    },
+    reserve(base, count, wheel) {
+      if (count < minRow) return 0
+      const first = base / stride
+      if (!used) {
+        origin = next = first
+        start = first / 4 * 6
+      }
+      const gap = (first - next) / 4
+      const end = used + (gap + count) * 6
+      if (end > indices.length) return 0
+      // Consecutive rows may reclaim the preceding row's alignment gap.
+      rows.rewind = used && !gap ? padding : 0
+      const column = first - rows.rewind
+      // Every moving point is fresh, but the indices depend only on
+      // the preceding ordinary faces, column count and winding. Both
+      // lengths fit in 14 bits. Reuse the exact common prefix on the GPU.
+      const key = (gap << 15) | (count << 1) | (wheel ? 1 : 0)
+      if (cursor < valid && layout[cursor] === key) used = end
+      else {
+        if (dirty < 0) {
+          dirty = used
+          valid = cursor
+        }
+        layout[cursor] = key
+        for (; next < first; next += 4, used += 6) indexQuad(indices, used, next - origin)
+        // The two generators wind oppositely around the shared diagonal.
+        const b = wheel ? 1 : 2, d = 3 - b
+        for (let i = 0, v = column - origin; i < count; i++, v += 2, used += 6) {
+          indices[used] = indices[used + 3] = v
+          indices[used + 1] = v + b
+          indices[used + 2] = indices[used + 4] = v + 3
+          indices[used + 5] = v + d
+        }
+      }
+      cursor++
+      // Keep the static suffix aligned to the four-corner grid.
+      const stop = column + 2 * (count + 1)
+      next = (stop + 3) & ~3
+      padding = next - stop
+      rows.saved += (count - (next - first) / 4) * 6
+      return (next - first) * stride
+    },
+    upload() {
+      if (!used || (origin === previous && dirty < 0)) return
+      gl.bindVertexArray(page)
+      if (origin !== previous) {
+        bindSurface(gl, origin)
+        previous = origin
+      }
+      if (dirty >= 0) {
+        gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, dirty * 2, indices, dirty, used - dirty)
+        valid = cursor
+      }
+      gl.bindVertexArray(null)
+    },
+    elements(begin, end) {
+      const stop = start + used
+      if (!used || end <= start) return plain(begin, end)
+      if (begin < start) plain(begin, start)
+      if (begin < stop) {
+        const first = Math.max(begin, start)
+        gl.bindVertexArray(page)
+        gl.drawElements(gl.TRIANGLES, Math.min(stop, end) - first, gl.UNSIGNED_SHORT, (first - start) * 2)
+        gl.bindVertexArray(null)
+      }
+      if (end > stop) plain(Math.max(begin, stop) - rows.saved, end - rows.saved)
+    },
+  }
+  return rows
+}
+
+export function surfaceBuffer(gl, panels = false) {
   const indices = new Uint16Array(faces * 6)
   for (let i=0, v=0; i<indices.length; i+=6, v+=4) {
-    indices[i]=indices[i+3]=v
-    indices[i+1]=v+1
-    indices[i+2]=indices[i+4]=v+2
-    indices[i+5]=v+3
+    indexQuad(indices, i, v)
   }
   const vertices = gl.createBuffer()
   const buffer = gl.createBuffer()
@@ -74,6 +174,7 @@ export function surfaceBuffer(gl) {
     gl.bindBuffer(gl.ARRAY_BUFFER, vertices)
     if (count > pages.length * words) reserve(Math.ceil(count / words) * words)
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, count)
+    rows?.upload()
   }
   const draw = (start, count) => gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, start * 2)
   const size = indices.length
@@ -88,7 +189,8 @@ export function surfaceBuffer(gl) {
     }
     gl.bindVertexArray(null)
   }
-  return { elements, upload }
+  const rows = panels ? panelPage(gl, elements) : null
+  return { rows, elements: rows ? rows.elements : elements, upload }
 }
 
 export function surfaceStream(vertices) {

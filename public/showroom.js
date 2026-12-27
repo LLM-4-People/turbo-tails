@@ -86,6 +86,38 @@ export function showroom(p, carousel, circuit, shared) {
   </div>`
 }
 
+// Read the occupied edges once on entry or rotation. Share the resulting
+// camera mark with the hit test while keeping the whole stage swipeable.
+export function stageFit(modal, paired) {
+  const tools = modal.querySelector('.course-actions')?.getBoundingClientRect()
+  if (!tools) return
+  const stage = modal.querySelector('.stage')
+  const box = key => modal.querySelector(key).getBoundingClientRect()
+  const { width, height } = modal.getBoundingClientRect()
+  const portrait = width < height
+  const top = box('[data-go=back]').bottom
+  const left = portrait ? 0 : box('.rail').right
+  let right = tools.right, bottom = tools.top
+  if (!paired) {
+    // The smallest landscape layout tucks the map against the right
+    // edge. Use the larger opening beside it or immediately above it.
+    const map = box('.course-chart')
+    if (map.left <= tools.left + 1) {
+      right = tools.left
+      bottom = Math.min(tools.bottom, box('.racers').top)
+    } else if (map.top - top > map.left - left) bottom = map.top
+    else right = map.left
+  }
+  const x = (left + right) / 2, y = (top + bottom) / 2
+  const unit = 720 / height
+  const size = Math.min((right - left) / (paired ? 11.5 : 5.25), (bottom - top) / 5.25,
+    (paired ? portrait ? 37 : 76 : portrait ? 41 : 85) / unit)
+  if (size <= 0) return
+  const span = 5 * size
+  stage.targets = { left, top: y - span / 2, width: right - left, height: span }
+  return { size: size * unit, shift: (x - width / 2) * unit, horizon: (y - 1.38 * size) * unit }
+}
+
 // Keep the entire live preview swipeable. Drivers and karts also respond
 // when the swipe starts over their illustration, label or description.
 function gestures(room, greet) {
@@ -98,11 +130,12 @@ function gestures(room, greet) {
   room.onpointerdown = (event) => {
     swiped = false
     if (!event.isPrimary || event.button || event.target.closest('.round')) return
-    const bounds = room.querySelector('.stage').getBoundingClientRect()
+    const stage = room.querySelector('.stage')
+    const bounds = stage.getBoundingClientRect()
     const lane =
       event.target.closest('.carousel') ||
       lanes[lanes.length === 1 || event.clientX < bounds.left + bounds.width / 2 ? 0 : 1]
-    const seat = kartAt(bounds, event.clientX, event.clientY, lanes.length === 1)
+    const seat = kartAt(stage.targets ?? bounds, event.clientX, event.clientY, lanes.length === 1)
     const tap = seat >= 0 && event.target.closest('.stage')
     drag = { id: event.pointerId, x: event.clientX, y: event.clientY, lane, seat, tap }
     const owner = event.target.closest('button') || room
@@ -249,7 +282,7 @@ export function present(room, change, dir, driver, map, { requestKart, greet }) 
     enter(
       rule.querySelector('p'),
       [
-        { opacity: 0.68, transform: 'translateY(.25em)' },
+        { opacity: 0.68, transform: 'translateY(.15em)' },
         { opacity: 1, transform: 'none' },
       ],
       195

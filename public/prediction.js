@@ -216,6 +216,10 @@ export function predictRace(world, slot, film, onStall, onConfirm) {
     const sameTick = view.tick === world.tick
     Object.assign(view, world)
     if (official) view.contest = official
+    // A smoothed camera can be several metres from an input window.
+    // Expose the unsmoothed controls and clock to the timing cues.
+    view.physicsPlayers = world.players
+    view.physicsTick = world.tick
     view.done = false
     view.players = cars
     for (const p of world.players) {

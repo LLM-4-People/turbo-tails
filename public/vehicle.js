@@ -11,7 +11,9 @@ import { sunlight } from './weather.js'
 import { adaptTicks, lightAt } from './exposure.js'
 import { perilAt, perilEdge } from './perils.js'
 import { clamp, mod, smooth, sides, tau as twoPi } from './math.js'
-import { unitRing as rim, vectorAt } from './mesh.js'
+import { unitRing as rim, vectorAt, spar } from './mesh.js'
+import { wheelLoad } from './traction.js'
+import { vaultCue, vaultPressure } from './vault.js'
 import { heading, contactHeight, frontTrack, rearTrack, frontAxle, rearAxle, chassisLift,
   hz, curve, roadHalfWidth, hoverHeight, driftThreshold, curbHeight } from './chassis.js'
 
@@ -91,7 +93,7 @@ function linkage(axle, sprung, free) {
   }
 }
 
-export const hubHeight = radius => radius * 0.974
+export const hubHeight = (radius, load=1) => radius * (1 - .026 * load)
 const spokeCounts = [5, 8, 6, 4, 7, 10, 5, 3, 9, 5, 6, 3]
 const accents = bodyColor('hub', [0xe93326, trim[1], trim[2], trim[3], alloy, 0x44f6ff, trim[6], trim[7]])
 const radii = [0.55, 0.55, 0.619, 0.55, 0.536, 0.556, 0.664, 0.566, 0.548, 0.524, 0.658, 0.551]
@@ -104,7 +106,9 @@ const groovedTread=[...tread.slice(0,4)]
 for(const rib of [-.46,0,.46])groovedTread.push([rib-.047,1,0,1],[rib-.025,.961,.87,.33,inset],[rib+.025,.961,-.87,.33,inset],[rib+.047,1,0,1])
 groovedTread.push(...tread.slice(4))
 
-function wheel({ spokes, strip, uv, rings }, quad, point, axis, car, side, front, travel, steer, detail, roadX, along, across, lift, far, scale, bent) {
+function wheel({ spokes, strip, uv, rings, strut }, quad, point, axis, racer, side, front, detail,
+  roadX, along, across, lift, far, scale, bent, body, immediate) {
+  const { car, d:travel, steer } = racer
   const x = side * (front ? frontTrack : rearTrack)
   const z = front ? frontAxle(car) : rearAxle
   const radius = wheelRadius(car, front), width = wheelWidth(car, front)
@@ -117,7 +121,11 @@ function wheel({ spokes, strip, uv, rings }, quad, point, axis, car, side, front
   const angle = (front ? steer * (0.414 + side * steer * 0.064) : 0) + shimmy
   const s = Math.sin(angle),
     c = Math.cos(angle)
-  const hub = hubHeight(radius)
+  const load = far || studio ? 1 : wheelLoad(racer,front,side)
+  const hub = hubHeight(radius, load)
+  // Carry rolling blur on the otherwise repeating tyre UVs. No extra
+  // vertex channel, texture or per-wheel uniform change.
+  const blur = 4 * Math.min(5, Math.floor(racer.v / 5))
   const kerb = Math.max(0, contactHeight(roadX, x * scale, z * scale, along, across) - lift) / scale
   const project = (left, tilt, v, w) =>
     point(left + s * w, kerb + Math.max(0, hub + v), z + w * c - tilt)
@@ -132,15 +140,18 @@ function wheel({ spokes, strip, uv, rings }, quad, point, axis, car, side, front
   for (let j = 0; j < profile.length; j++) {
     const ring = profile[j]
     const u = ring[0], r = ring[1], n = ring[2], h = ring[3], col = ring[4]
-    uv[0] = j ? profile[j - 1][0] : 0
-    uv[2] = u
     const offset = u * width * side
     const radial = r * radius
+    // On the loaded side the sidewall spreads as the tread flattens.
+    const spread = !far && r > .74 ? offset * load * .31 : 0
     const blocks = rally(car) && r > 0.95 && !detail
     const isRim = r < 0.69
     const whitewall = car === 9 && detail && ring === tread[7]
     const color = whitewall ? trim[car] : isRim ? (col ?? accent) : (col ?? tire[car])
     const material = isRim || whitewall ? -5 : -6
+    const phaseBand = material === -6 ? blur : 0
+    uv[0] = phaseBand + (j ? profile[j - 1][0] : 0)
+    uv[2] = phaseBand + u
     // The hub converges at one vertex. Keep distinct point identities
     // in the inspection mesh, which indexes each cap segment separately.
     const center = !r && !studio ? local(offset, 0, 0) : null
@@ -153,7 +164,8 @@ function wheel({ spokes, strip, uv, rings }, quad, point, axis, car, side, front
       const block = blocks && i % 2 ? 0.96 : 1
       const corner = strip[current + i] ??= {}
       const prior = strip[last + i]
-      const p = center || project(left, tilt, radial * cosine * block, radial * sine * block)
+      const bulge = cosine < -.77 ? spread * (-cosine - .77) : 0
+      const p = center || project(left + c * bulge, tilt + s * bulge, radial * cosine * block, radial * sine * block)
       const normal = parallel ? prior.n : axis(nx + sine * h * s, h * cosine, sine * h * c - nz)
       corner.p = p
       corner.n = normal
@@ -165,7 +177,7 @@ function wheel({ spokes, strip, uv, rings }, quad, point, axis, car, side, front
         quad(a.p, b.p, p, prior.p, color, material, uv, 1, a.n, b.n, normal, prior.n)
       }
     }
-    if (batch) batch(strip, current, last, pitch, j, color, material, true)
+    if (batch) batch(strip, current, last, pitch, j, color, material, true, uv, phase)
   }
   if (far) return
   // Staggered tread blocks give rally cars a serrated shoulder. Each pair
@@ -192,7 +204,7 @@ function wheel({ spokes, strip, uv, rings }, quad, point, axis, car, side, front
           block(0.96, 0.304, 0.892),
           block(0.96, -0.029, 0.892),
           rubber,
-          -5,
+          -16,
           field,
           1,
           normal(0.16, half)
@@ -203,7 +215,7 @@ function wheel({ spokes, strip, uv, rings }, quad, point, axis, car, side, front
           block(0.9, -0.054, 0.91),
           block(0.06, -0.054, 0.91),
           inset,
-          -5,
+          -16,
           field,
           1,
           normal(-0.92, 0)
@@ -214,13 +226,24 @@ function wheel({ spokes, strip, uv, rings }, quad, point, axis, car, side, front
           block(0.06, 0.31, 0.91),
           block(0.9, 0.31, 0.91),
           inset,
-          -5,
+          -16,
           field,
           1,
           normal(1.21, 0)
         )
       }
     }
+  }
+  // The upright follows the unsprung hub. Both arms and the damper
+  // pivot from the moving tub, including over a kerb or a landing.
+  if (detail && body) {
+    const link = (a,b,c,d,color,m,uv,alpha,n,o,p,q) => quad(a,b,c,d,color,m,field,alpha,n,o,p,q)
+    const tip = local(-side * width, 0, 0)
+    const guide = local(-side * width, 0, .34)
+    const pins = immediate ? strut : undefined
+    for (const end of sides)
+      spar(link,pins,body(side*.61,.32,z + end*.35),tip,guide,.052*scale,steel,0,4,.05*scale,-5)
+    spar(link,pins,body(side*.78,.884,z-.235),tip,guide,.092*scale,trim[car],alloy,6,.058*scale,-5)
   }
   const count = spokeCounts[car]
   const n = axis(side * c, 0, -side * s)
@@ -516,10 +539,10 @@ function spoiler(grid, loft, quad, body, axis, car, brake, detail, hyper, far) {
   const hue = car === 3 ? trim[car] : paint[car]
   const inlay = car === 3 ? paint[car] : trim[car]
   const h = [1.33, 1.295, 1.36, 1.33, 1.458, 1.309, 1.39, 1.373][car]
-  const sweep = [0.1, 0.36, 0.016, 0.251, -0.068, 0.224, 0.053, -0.165][car]
+  const sweep = [0.1, 0.43, 0.016, 0.296, -0.068, 0.224, 0.053, -0.165][car]
   const height = [0.12, 0.068, 0.16, 0.135, 0.103, 0.074, 0.13, 0.09][car]
   const span = [1.43, 1.48, 1.39, 1.46, 1.315, 1.53, 1.55, 1.381][car]
-  const arc = [0.025, 0.104, 0.009, 0.072, -0.034, 0.067, 0.015, -0.05][car]
+  const arc = [0.025, 0.169, 0.009, 0.112, -0.054, 0.093, 0.015, -0.028][car]
   const capHeight = [0.187, 0.252, 0.21, 0.174, 0.235, 0.179, 0.218, 0.24][car]
   const rake = [0.18, -0.46, 0.08, 0.14, -0.21, -0.16, 0.142, -0.31][car]
   const central = car === 0 || car === 4
@@ -673,7 +696,8 @@ function engine(normals, loft, quad, billboard, body, axis, p, t, detail, power)
   const { car, boost, charge } = p
   const hue = power === 2 ? lights[car] : combustion[car]
   const lit = power || car === 1 || car === 3 || car === 7 || car === 8 || car === 11 || charge > 0.36 || boost
-  const ring = rim(detail ? 18 : 11)
+  const ring = rim(rally(car) ? 6 : detail ? 18 : 11)
+  const oval = car === 1 || car === 4 || car === 8 ? .72 : 1
   const steelTube = [
     [0, -1.29, 0.92, 0, 1],
     [steel, -1.474, 1, 0.15, 0.95],
@@ -701,7 +725,7 @@ function engine(normals, loft, quad, billboard, body, axis, p, t, detail, power)
       (corner, _, row, i) => {
         const z = row[1], r = row[2], n = row[3], d = row[4]
         const a = ring[i][0], b = ring[i][1]
-        corner.p = body(x + a * r * radius, y + b * r * radius, z - 0.015 * b)
+        corner.p = body(x + a * r * radius, y + b * r * radius * oval, z - 0.015 * b)
         if (s === sides[0]) normals[cursor] = axis(a * d, b * d + 0.1, -n)
         corner.n = normals[cursor++]
       }
@@ -713,7 +737,7 @@ function engine(normals, loft, quad, billboard, body, axis, p, t, detail, power)
       const normal = axis(0.34 * s, 0.32, -1)
       const tip = (i, u, tangent) => {
         const a = s * ((i * twoPi) / count + t * 0.044 + p.d * 0.37 + tangent)
-        return body(x + Math.cos(a) * u * radius, y + Math.sin(a) * u * radius, -1.554 + 0.029 * u)
+        return body(x + Math.cos(a) * u * radius, y + Math.sin(a) * u * radius * oval, -1.554 + 0.029 * u)
       }
       for (let i = 0; i < count; i++) {
         quad(
@@ -1391,7 +1415,7 @@ export function createReaction() {
   return reaction.bind(null, new WeakMap())
 }
 
-function reaction(priorPoses, p, t, view = 0, racers, track) {
+function reaction(priorPoses, p, t, view = 0, racers, track, state) {
   const { skin, id, d } = p
   const driver = racers?.[id]
   const prior = driver && priorPoses.get(driver)
@@ -1433,6 +1457,7 @@ function reaction(priorPoses, p, t, view = 0, racers, track) {
     idle -
     0.145 * flight -
     p.heave * 0.36
+  if (p.slide && state?.track && Number.isFinite(vaultCue(state,p))) duck += .19 * vaultPressure(p)
   let tilt =
     lean * cornerLean[skin] +
     (p.dizzy ? .24 * sway(p, t - 3) : 0) +
@@ -1456,12 +1481,14 @@ function reaction(priorPoses, p, t, view = 0, racers, track) {
   let lift = 0
   let address = 0
   if (p.intro !== undefined) {
-    // Let the head lead the shoulders. A tap restarts the entrance while
-    // the smaller ear and wrist motions keep their own continuous rhythms.
+    // Open mid-glance so the pilot meets the camera before the first
+    // wave. On a tap, let the shoulders turn in from the steering pose.
     sign = -1
     const bow = p.bow || 0
     lift = p.salute || 0
-    address = pulse(p.intro, 0.51 - 0.14 * energy, 1.24, 1.98 - 0.22 * energy)
+    const lead = p.wave === 0 ? 0.52 : 0
+    address = pulse(p.intro + lead, 0.51 - 0.14 * energy, 1.46 + lead, 2.1 + lead - 0.12 * energy)
+    vertical = 0.05 * address
     if (skin === 0 || skin === 3 || skin === 6 || skin === 8 || skin === 11) wink = pulse(p.intro - 0.69, 0.07, 0.12, 0.24)
     tilt += 0.117 * address - 0.116 * bow + 0.118 * Math.sin(phase * 0.79) * lift
     flutter += 0.157 * bow + 0.072 * Math.sin(phase * 2) * address
@@ -1642,9 +1669,16 @@ function reaction(priorPoses, p, t, view = 0, racers, track) {
   return pose
 }
 
+const slipFlick = (p,t) =>
+  p.slip && t >= p.slip && t - p.slip < 14 ? Math.sin(((t - p.slip) * Math.PI) / 14) : 0
+
+export function wheelHeading(p,t,flick=slipFlick(p,t)) {
+  return heading(p) + p.steer * flick * 0.072 + (p.stun ? 0.26 * Math.sin(t * 0.61) : 0)
+}
+
 export function createVehicle(reaction = createReaction()) {
   const strip = [], panel = grid.bind(null, strip)
-  const tyre = wheel.bind(null, { strip, uv: [0, 0, 0, 0], rings: [], spokes: [[], []] })
+  const tyre = wheel.bind(null, { strip, uv: [0, 0, 0, 0], rings: [], spokes: [[], []], strut: [] })
   return vehicle.bind(null, reaction, [], panel, loft.bind(null, panel), tyre, engine.bind(null, []))
 }
 
@@ -1693,16 +1727,15 @@ function vehicle(
     returning * returning * 2.94 -
     0.23 * Math.sin(returning * twoPi) * returning
   const impact = p.contact && t >= p.contact ? Math.max(0, 1 - (t - p.contact) / 15) : 0
-  const flick =
-    p.slip && t >= p.slip && t - p.slip < 14 ? Math.sin(((t - p.slip) * Math.PI) / 14) : 0
+  const flick = slipFlick(p,t)
   const stunt=trickPose(p,t)
-  const turn = stunt.yaw+heading(p) + p.steer * flick * 0.072 + (p.stun ? 0.26 * Math.sin(t * 0.61) : 0)
+  const turn = stunt.yaw + wheelHeading(p,t,flick)
   const yaw = Math.atan2(q.s, q.c) + turn
   const detail = self && !compact
   const far = !self && q.z > (compact ? 38 : 53)
   const glide = !deploy && p.glide >= 0 && rise > .09 ? Math.min(1, rise / 2.7) : 0
   const view = yaw - Math.atan2(origin[0], origin[2])
-  const pose = skin === undefined ? resting : reaction(p, t, view, racers, track)
+  const pose = skin === undefined ? resting : reaction(p, t, view, racers, track, state)
   const drive = pose.ride
   const along = Math.cos(turn),
     across = Math.sin(turn)
@@ -1733,18 +1766,19 @@ function vehicle(
   const liftOff = rise + (q.bankLift ?? 0) + flick * .083
   const axleHeight = origin[1] + liftOff
   const bodyHeight = stunt.rise + 0.52 + chassisLift(car) + bob + .11 * ski
+  // Fold scale, banking and the climb into the chassis axes once.
+  const right = c * scale, ahead = s * scale
+  const bankX = (-q.slope * along - grade * across) * scale
+  const bankZ = (grade * along - q.slope * across) * scale
   const point = orient ? (u, v, w) => {
     const result = orient(u * scale, v * scale + liftOff, w * scale)
     for (let i = 0; i < 3; i++) result[i] += origin[i]
     return result
   } : (u, v, w) => {
-    u *= scale
-    v *= scale
-    w *= scale
     const result = vectorAt(vectors, cursor++)
-    result[0] = origin[0] + c * u + s * w
-    result[1] = axleHeight + v - q.slope * (u * along + w * across) + grade * (w * along - u * across)
-    result[2] = origin[2] + c * w - s * u
+    result[0] = origin[0] + right * u + ahead * w
+    result[1] = axleHeight + scale * v + bankX * u + bankZ * w
+    result[2] = origin[2] + right * w - ahead * u
     return result
   }
   const pitch = stunt.pitch + p.pitch + incidence - 0.49 * falling + 0.131 * returning
@@ -1770,11 +1804,11 @@ function vehicle(
     const h = v * cr + u * sr
     return axle(u * cr - v * sr, h * cp + w * sp, w * cp - h * sp)
   }
-  const shadow = (u, v) => {
+  const shadow = (u, v, bias=.073) => {
     u *= scale
     v *= scale
     const lateral = x + u * along + v * across
-    return at(d + v * along - u * across, lateral, 0.073 + (ski ? 0 : curbHeight(lateral)))
+    return at(d + v * along - u * across, lateral, bias + (ski ? 0 : curbHeight(lateral)))
   }
   const contact = 1 - smooth((wing + dive) * 4)
   const shade = (cx, h, k, a, col) =>
@@ -1800,7 +1834,8 @@ function vehicle(
         for (const z of [rearAxle, frontAxle(car)]) {
           const axle = z > 0 ? frontTrack : rearTrack
           const width = axleTrack(axle, ski)
-          const tireContact = (u, v) => shadow(side * width + u, (1 + .5 * ski) * v + z)
+          const load = ski || far ? 1 : wheelLoad(p,z>0,side)
+          const tireContact = (u, v) => shadow(side * width + u, (1 + .5 * ski) * v + z,.035)
           quad(
             tireContact(-0.75, -0.85),
             tireContact(0.75, -0.85),
@@ -1809,7 +1844,7 @@ function vehicle(
             0x040313,
             -4,
             field,
-            (0.63 - rise) * contact
+            Math.max(0,.69 + .23 * (load - 1) - rise) * contact
           )
         }
   }
@@ -1855,11 +1890,9 @@ function vehicle(
           quad,
           hub,
           normal,
-          car,
+          p,
           side,
           front,
-          d,
-          p.steer,
           studio?2:detail && !fold,
           p.route ? 0 : x,
           along,
@@ -1867,7 +1900,9 @@ function vehicle(
           lift,
           far,
           scale,
-          side === bentSide
+          side === bentSide,
+          fold ? undefined : body,
+          vectors
         )
       }
     }
@@ -1979,6 +2014,17 @@ function vehicle(
     )
     if (p.brake > 0.05) billboard(pos, 0.43, 0.18, field, 0xffd1ae, p.brake * 0.82, -4)
   }
+  // Two chevrons in the seat bezel turn into a physical charge lamp.
+  if (!far) {
+    const lamp = p.brake > .3 ? 0xff2e18 : p.boost ? 0x7affff :
+      p.charge >= driftThreshold ? chargeColor(p.charge) : trim[car]
+    const normal = axis(0,.18,-1)
+    for (const side of sides) for (const y of [1.564,1.657]) {
+      const edge = body(.111*side,y,-.797)
+      quad(edge,body(0,y+.053,-.811),body(0,y+.112,-.805),
+        body(.111*side,y+.057,-.797),lamp,-1,field,1,normal)
+    }
+  }
   // Every view uses the same joints, from visor glints to tyre contact.
   const resolution = self && !compact ? 2 : self || q.z < 23 ? 1 : 0
   driver?.(body,p,t,pose,resolution)
@@ -1988,32 +2034,6 @@ function vehicle(
       quad, billboard, loft, body, point, axis, far, detail, scale,
       cargo, part, bentSide, form, strength, tow, paint:paint[car], trim:trim[car],
     }, state, p, t)
-  }
-  if (!far && !p.jump && !deploy && (p.brake > 0.1 || p.slide > 0.1) && p.terrain === -1) {
-    // A short tyre trace projects the direction of travel onto the pavement.
-    const darkness = drive * Math.max(p.brake * 0.38, p.slide * 0.36)
-    for (const side of sides) {
-      const offset = side * rearTrack
-      const mark = (r, l) =>
-        at(
-          d + (rearAxle * along - offset * across) * scale - l,
-          x + (offset * along + rearAxle * across + r) * scale - (l * p.lateral * roadHalfWidth) / Math.max(12, p.v),
-          0.053
-        )
-      for (let j = 0; j < 4; j++) {
-        const depth = 2.1 * j
-        quad(
-          mark(-0.22, depth),
-          mark(0.22, depth),
-          mark(0.22, depth + 2.1),
-          mark(-0.22, depth + 2.1),
-          0x151020,
-          -1,
-          field,
-          darkness * (1 - j * 0.245)
-        )
-      }
-    }
   }
   if ((impact || p.draft) && !far) {
     const spark = !!impact
@@ -2123,7 +2143,7 @@ function vehicle(
     !far &&
     drive &&
     !p.jump &&
-    !deploy && p.route !== glacier &&
+    !deploy && p.route !== glacier && p.terrain !== 0 &&
     (p.charge || p.terrain >= 0 || p.stun || p.brake > 0.41 || p.slide > 0.51)
   ) {
     const spray = p.terrain >= 0

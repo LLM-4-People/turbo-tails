@@ -27,3 +27,28 @@ test('foliage wraps the same paint across every side seam at all distances', () 
     assert.ok(paint.size >= 8)
   }
 })
+
+test('bay shrubs hold their pointed fronds across distance changes within the old face budget', () => {
+  const cells = registerScenery('foliage', Array.from({ length: 3 }, () => [0, 0, 1, 1]))
+  for (const i of [0, 2]) {
+    function shrub(height, depth, limit) {
+      let count = 0
+      const uses = new Map()
+      sceneryModel((a, b, c, d) => {
+        count++
+        for (const p of [a, b, c, d]) uses.set(p, (uses.get(p) ?? 0) + 1)
+      }, [0, 0, depth], undefined, 4, height, cells[i])
+      assert.ok(count <= limit)
+      // The upper and lower surfaces meet at a single tip. Exclude
+      // their opposite ends where the stems converge near the ground.
+      return Array.from(uses).filter(([p, n]) => n === 2 && p[1] > height * .13)
+        .map(([[x, y, z]]) => [x, y / height, z - depth].map(v => +v.toFixed(6)))
+    }
+    const close = shrub(4, 7, i ? 90 : 154)
+    const middle = shrub(4, 37, 60)
+    assert.ok(close.length >= 7 && middle.length >= 3)
+    for (const tip of middle) assert.ok(close.some(p => p.every((v, k) => v === tip[k])))
+    assert.notDeepEqual(shrub(4.5, 7, i ? 90 : 154), close)
+    shrub(4, 145, i ? 14 : 10)
+  }
+})

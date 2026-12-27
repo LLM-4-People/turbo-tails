@@ -18,7 +18,6 @@ import {
   trapTicks,
   activeTraps,
   roadHalfWidth,
-  curbHeight,
   forwardSpeed,
   hoverHeight,
   glideLanding,
@@ -39,7 +38,7 @@ import {
   friendlyItem,
   bonusReady,
 } from './track.js'
-import { heading, contactHeight, frontAxle, rearAxle, frontTrack, rearTrack, suspension, touchdown } from './chassis.js'
+import { heading, frontAxle, rearAxle, rearTrack, suspension, touchdown } from './chassis.js'
 import { bottleTarget, dizzyTicks, wobbleSteer, tossTicks, shockRange, stormRange } from './fizz.js'
 import { mix, mixSeed, smooth, shuffle } from './math.js'
 import { minimumLaps, raceOverrides } from './race-rules.js'
@@ -61,6 +60,8 @@ import {gapAt,rampLength,flightTime,rampSlope,retrieve} from './gaps.js'
 import { scatter, nextDrop } from './challenges.js'
 import { afterglow } from './exposure.js'
 import { roadConditions, fire, frost, sandstorm } from './weather.js'
+import { vault } from './vault.js'
+import { axleKerb, traction } from './traction.js'
 
 export { heading }
 export const idle = { steer: 0, gas: 0, brake: false, drift: false, use: false }
@@ -522,6 +523,7 @@ function drive(w, move) {
   // other shore, resistance fades as the tyres take the weight.
   const blend = surfacing ? wetting(fork, p.d) : deploy
   const riding=soar && streamActive(fork,p.d) && Math.abs(jet(fork,p.d,w.tick)-p.x)<jetRadius && Math.abs(jetLift(fork,p.d,w.tick)-p.altitude)<jetHeight
+  const planted = vault(w, p, input, signal)
   const drift = !voyage && !p.stun && !p.jump && input.drift && p.v > 25
   const air = move.air ?? roadConditions(w.track, p.d, w.tick, p.x)
   // A corrected seat may already overlap a fork before choosing its
@@ -570,7 +572,8 @@ function drive(w, move) {
   const steer = p.stun ? 0 : input.steer
   // Érable unwinds the wheel faster when reversing lock in a slide.
   // Actual cornering force still comes from the loaded tyres below.
-  const unwind = pilot.countersteer && drift && steer * p.steer < 0 ? 1 + p.slide : 1
+  const returning = drift && steer * p.steer < 0
+  const unwind = returning ? 1 + p.slide * (pilot.countersteer ? 1 : .46 * (1 - slick)) : 1
   p.steer += (steer - p.steer) * (0.34 - (0.002 * p.v) / power) * unwind
   p.slide = mix(p.slide, drift ? 1 : 0, 0.16)
   const brake = voyage ? 0 : Number(input.brake)
@@ -583,18 +586,10 @@ function drive(w, move) {
   // unload the springs while climbing ramps compress them.
   const curvature = (ahead + behind - 2 * height[i]) / 4 + (path?.curvature ?? 0)
   const vertical = clamp(curvature * (p.v / (path?.stretch ?? 1)) ** 2, -12, 12)
-  // Only the outer pair can reach the kerb. In a slide the front
-  // and rear tyres can run on different heights even on a straight.
-  let rearKerb = 0, frontKerb = 0
-  const center = p.x * roadHalfWidth
-  if (!p.jump && !path && curbHeight(Math.abs(center) + 2)) {
-    const angle = heading(p)
-    const along = Math.cos(angle), across = Math.sin(angle), side = Math.sign(center)
-    rearKerb = contactHeight(center, side * rearTrack, rearAxle, along, across)
-    frontKerb = contactHeight(center, side * frontTrack, frontAxle(p.car), along, across)
-  }
-  const curb = Math.max(frontKerb, rearKerb)
-  const pull = pathPull(fork,p.d,w.tick,p.route,bendPull(bend,p.v),air.wind,p.v)
+  const frontKerb = axleKerb(p, true), rearKerb = axleKerb(p, false)
+  // A planted kart resists sliding out of the bend, but remains exposed to wind.
+  const curvePull = bendPull(bend, p.v) * (1 - .78 * planted)
+  const pull = pathPull(fork, p.d, w.tick, p.route, curvePull, air.wind, p.v)
   if (p.jump) {
     // Drag grows with airspeed squared. The wing banks into a turn
     // and has a much bigger air brake and crosswind area than a bare kart.
@@ -662,45 +657,34 @@ function drive(w, move) {
     const patchLoss = kind === 2 ? iceLoss * patch : Math.max(wash, 0.28 * sand)
     const gripLoss = Math.max(patchLoss, iceLoss * ice)
     const surfaceGrip = w.living && !voyage && !gap ? air.grip * worldGrip(w, p) : air.grip
-    const tyres = (0.18 - 0.06 * p.slide) * (1 - gripLoss * 1.16) * surfaceGrip
+    const tyres = (0.18 - 0.06 * p.slide) * (1 - gripLoss * 1.10) * surfaceGrip
     const response = mix(tyres, soar ? 0.118 : 0.094, blend)
     // In a sustained slide, excess lock scrubs the tires. A held key can
     // tighten the line gradually while countersteering keeps its full range.
-    // Unequal braking tugs the nose towards the side with more grip.
-    // Both wheels regain equal authority clear of a boundary or at rest.
-    let bias = 0
-    if (p.brake && !p.frost && (patch || freeze)) {
-      const road = patchLoss * (1 - footprint) * (lane ? Math.sign(lane.center - p.x) : zone?.side ?? 0)
-      const frost = iceLoss * freeze * (1 - freeze) * air.side
-      bias = clamp(0.72 * (road * (1 - freeze) + frost * (1 - patch)), -0.1, 0.1)
-    }
     const berm = powder * Math.sign(p.x) * 0.72
-    const turn = sideways - pull - (bias * p.brake + berm) * Math.min(1, p.v / 12)
+    const turn = sideways - pull - berm * Math.min(1, p.v / 12)
     const excess = Math.max(0, turn * Math.sign(bend))
     const scrub = p.slide * clamp(Math.abs(bend) * 6, 0, 1) * (excess / (0.15 + excess))
     // Apply only the tyre forces to the combined grip budget. Gravity
     // still acts on an icy hill even when both tyres are saturated.
     // Dune's extra droop keeps the tread on a crest or a raised kerb.
     // It cannot exceed the normal load of the road underneath it.
-    const relief = vertical / 90 - curb * 0.85
+    const relief = vertical / 90 * (1 - planted)
     const contact = relief < 0 ? kart.loadLoss * relief : relief
-    const grip = (1 - gripLoss) * surfaceGrip * (normal + contact - 0.1 * p.slide)
-    const requested = (turn * (1 - scrub) - p.lateral) * roadHalfWidth * hz * response
+    const pressure = surfaceGrip * (normal + contact - 0.1 * p.slide)
     const relaxation = (0.53 + 0.14 * Math.min(1, speed / 48) + 0.14 * p.brake) * (1 - 0.4 * slick)
-    p.tire = mix(p.tire, clamp(requested, -132 * grip, 132 * grip), relaxation)
-    const longitudinal = driveForce / (56 * power)
-    const lateral = p.tire / 64
-    // Test squared demand first. A one percent margin keeps the exact
-    // norm for every force on or close to the traction circle.
-    const scale = grip > 0 && longitudinal * longitudinal + lateral * lateral < 0.99 * grip * grip
-      ? 1 : 1 / Math.max(1, Math.hypot(longitudinal, lateral) / grip)
-    // Keep the delivered effort in the contact patch. Retaining an
-    // impossible demand would throw the kart sideways on regaining grip.
-    p.tire *= scale
-    const ax = clamp(driveForce * scale - gravity, -p.v * hz, (speedLimit * power - p.v) * hz)
+    const frozen = iceLoss * freeze
+    const freezing = frozen > patchLoss
+    const covered = freezing ? freeze : footprint
+    const edge = !p.frost && covered > 0 && covered < 1 ? gripLoss / covered : 0
+    const side = freezing ? air.side : lane ? Math.sign(lane.center - p.x) : zone?.side
+    const applied = traction(p, driveForce, power, sideways, turn * (1 - scrub), response, relaxation,
+      pressure, gripLoss, edge, side, freezing ? air.depth : depth, Math.min(frozen, patchLoss),
+      frontKerb, rearKerb)
+    const ax = clamp(applied - gravity, -p.v * hz, (speedLimit * power - p.v) * hz)
     p.v = Math.max(0, p.v + ax / hz)
     p.lateral += p.tire / (roadHalfWidth * hz)
-    let loadY = vertical
+    let loadY = vertical + planted * 20
     if (gap && !overGap) {
       // The curved takeoff deck loads the springs before the jump.
       const front = frontAxle(p.car)
@@ -715,7 +699,7 @@ function drive(w, move) {
       loadY += (runner - patch) * Math.sin((p.d - fork.start) * 0.79 + p.x * 4) * Math.min(4, p.v * p.v * 0.002)
     } else if (ground === 1) {
       // Ruts stay at the same position for every racer.
-      loadY += Math.sin(p.d * 0.47 + p.x * 3) * Math.min(6, p.v * p.v * 0.003)
+      loadY += Math.sin(p.d * 0.47 + p.x * zone.side * 3) * Math.min(6, p.v * p.v * 0.003)
     }
     const bank = soar ? p.steer * 73 * deploy : 0
     // A folded axle no longer pins the splitter to a virtual road.

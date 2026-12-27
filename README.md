@@ -88,7 +88,28 @@ On the circuit screen, select **Mode** to change the rules. Choose up to 5 laps.
 | Camera | C / V | R3 / RS |
 | Pause | P / O | Options / Menu |
 
-**In the air and underwater, drift to climb and brake to descend.** Remap either player's controls in **Settings**. On a phone, hold it comfortably as the race starts. Tilt to steer, tap the wheel to recenter and brake to override automatic acceleration. Use HTTPS for motion controls and tap **Enable tilt** if prompted. The arrows work without sensor access. Change tilt sensitivity and touch acceleration in **Settings → Controls**. Keyboard and gamepad controls stay manual unless you enable driving assists.
+**In the air or underwater, hold Drift to climb or Brake to descend.** Remap either player's controls in **Settings**.
+
+On a phone, hold it comfortably as the race starts. Tilt to steer, tap the wheel to recenter and brake to override automatic acceleration. Use HTTPS for motion controls and tap **Enable tilt** if prompted. The arrows work without sensor access. Change tilt sensitivity and touch acceleration in **Settings → Controls**. Keyboard and gamepad controls stay manual unless you enable driving assists.
+
+### Crest Vault
+
+Look for cyan chevrons on the guardrails. Steer gently uphill. Hold **Drift** to compress the springs. Release at the top to jump or keep holding for grip. When the chevrons double and turn gold, the gauge reads **Release**.
+
+### Replay your finish
+
+Select **Replay** on the results screen to open the timeline. In split screen, select a finisher’s play button. If the automatic replay starts first, let it finish or select **Skip**.
+
+| Action | Keyboard | PlayStation / Xbox | Touch or mouse |
+| --- | --- | --- | --- |
+| Pause or resume | Enter or Space | Cross / A | Pause or play button |
+| Move through the clip | ← → | D-pad ← → | Drag the timeline |
+| Switch camera | ↑ | D-pad ↑ | Camera button |
+| Jump to last pass or finish | ↓ | D-pad ↓ | Lightning bolt or checkered flag |
+| Download photo | Tab to the download button, then Enter | Square / X | Download button |
+| Return to results | Esc | Circle / B | Skip |
+
+Press ↓ to jump to your last overtake in the clip. Press it again to see the finish. With no overtake, ↓ goes straight to the line. **Download photo** saves the current view as a JPEG without the playback controls.
 
 ## Host a race
 

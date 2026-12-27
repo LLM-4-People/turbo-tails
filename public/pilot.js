@@ -36,6 +36,7 @@ import { openView, visibleWorldTargets } from './worlds.js'
 import { echoToFollow, formation, friendlyFire, intent, lineWidth, pulseTarget, sprint } from './tactics.js'
 import { gapAt, rampLength, requiredSpeed } from './gaps.js'
 import {botTrick} from './tricks.js'
+import { vaultCue, vaultReady, vaultTiming, vaultWindow } from './vault.js'
 import { bottleTarget, incomingBottle, stormRange, tossTicks } from './fizz.js'
 import { conditions, roadConditions, fire, frost, frontAt, weatherDepth, weatherPatch } from './weather.js'
 
@@ -209,7 +210,7 @@ function observe(traffic,index,r,role,d,speed) {
 
 // Re-plan a sequence of reachable lines over the next 2 seconds. Travel cost
 // depends on steering against the bend, slipstream, traffic and pickup value.
-export function planLine(world, p, air=conditions(world.track,p.d,world.tick,p.x,p.dazzle)) {
+export function planLine(world, p, air=conditions(world.track,p.d,world.tick,p.x,p.dazzle), cursor) {
   const range=air.range
   const speed = Math.max(24, p.v),
     horizon = Math.min(range, speed * 2)
@@ -230,7 +231,7 @@ export function planLine(world, p, air=conditions(world.track,p.d,world.tick,p.x
   plan.skipBoxes = road === scenic || p.route === glacier
   plan.gate = plan.ramp = plan.landing = null
   plan.count = 0
-  visibleObjects(world, p, plan.consider, p.rings ? Math.max(56, horizon) : horizon)
+  visibleObjects(world, p, plan.consider, p.rings ? Math.max(56, horizon) : horizon, undefined, cursor)
   const { gate, ramp, landing } = plan
   if (gate) return gate.x + p.style * [0.28, 0.17, 0.06][world.level]
   // Take the springboard only when the visible gate is within the
@@ -308,9 +309,14 @@ export function planLine(world, p, air=conditions(world.track,p.d,world.tick,p.x
     const surface = p.route ? null : terrainLine(world.track, d, world.tick)
     const open = terrain && openView(world.track,p.d,distance)
     const current = open ? spaceLine(world,d) : null
+    const clear = !ribbon && current == null && !(open && paint) && !warning && !edge && !patch && !surface
     for (let laneIndex = 0; laneIndex < lanes.length; laneIndex++) {
       const x = lanes[laneIndex]
       let penalty = weight * sq(x - aim) + 0.05 * sq(x - p.line)
+      if (clear) {
+        penalties[laneIndex] = penalty
+        continue
+      }
       if (ribbon) {
         // The slick line carries speed. A tight bend favours the snow
         // shoulder, especially for a cautious pilot without ice tyres.
@@ -383,7 +389,7 @@ export function planLine(world, p, air=conditions(world.track,p.d,world.tick,p.x
   return paths.first[best]
 }
 
-function useItem(w, p, turn, range, gap, pushing, core) {
+function useItem(w, p, turn, range, gap, pushing, core, cursor) {
   if (w.format === 'leapfrog' && friendlyFire(w,p,range)) return false
   // A rising damage gauge is visible in every seat. React only after
   // the normal item delay, and spend a defence the driver already owns.
@@ -430,7 +436,7 @@ function useItem(w, p, turn, range, gap, pushing, core) {
     const margin = o.role === 'danger' ? o.radius + .06 : hazard(o.type) ? .35 : 0
     if (Math.abs(o.x - p.x) < margin) danger = true
   }
-  visibleObjects(w,p,check,horizon)
+  visibleObjects(w,p,check,horizon,undefined,cursor)
   if (!danger && w.track.world) visibleWorldTargets(w,p,horizon,check)
   return danger
 }
@@ -461,6 +467,21 @@ function trim(w,p,f,range) {
   return Math.abs(error)>tolerance ? Math.sign(error) : 0
 }
 
+// Spot the summit on a normal planning tick. Once committed, keep
+// checking the same camera range and release window as a human driver.
+const vaultHold = .6
+const releaseAt = [.19, .14, .09]
+function loadVault(w, p, phase, steer, range) {
+  if (phase <= 0 || Math.abs(steer) > .3 || Math.abs(p.x + p.lateral * .35) > .75) return false
+  if (vaultWindow(phase) && (p.slide < .05 || (vaultReady(p) && phase <= releaseAt[w.level]))) return false
+  // At high speed the landing may still be out of sight. Require a clear
+  // view just over the summit and never inspect terrain beyond that view.
+  const speed = forwardSpeed(p)
+  const runway = Math.min(range, speed * (phase + vaultTiming.lead))
+  return runway >= speed * (phase + vaultTiming.start) && p.d + runway < w.end &&
+    openView(w.track, p.d, runway) && Math.abs(curve(w.track, p.d + runway)) < .7 && !warningAt(w, p)
+}
+
 export function botInput(w, p, air, out = {}, seat) {
   const skill = w.pace / 1000
   const interval = planningInterval[w.level] + Math.round((0.5 - skill) * 6)
@@ -474,7 +495,8 @@ export function botInput(w, p, air, out = {}, seat) {
   const toCore = site?.kind === 'core' ? site.d - p.d : 0
   const ready = p.item && !p.stun &&
     w.tick - p.activeSince > reactionTicks[w.level] * (1.3 - 0.6 * skill)
-  air ??= planning || ready || approach || toCore > 0
+  const crest = planning || p.slide >= .05 ? vaultCue(w, p) : Infinity
+  air ??= planning || ready || approach || toCore > 0 || crest <= vaultHold
     ? conditions(w.track, p.d, w.tick, p.x, p.dazzle)
     : roadConditions(w.track, p.d, w.tick, p.x)
   // The kart reaches the ramp independently of how far its pilot sees.
@@ -484,7 +506,7 @@ export function botInput(w, p, air, out = {}, seat) {
     seat.gap = approach && approach.start <= p.d + rampLength ? approach : null
   }
   if (planning) {
-    p.line = planLine(w, p, air)
+    p.line = planLine(w, p, air, seat)
     if (path) p.trim = trim(w,p,path,air.range)
   }
   const turn = turnAt(w.track, p.d + 4, p.route, seat?.sample)
@@ -524,6 +546,8 @@ export function botInput(w, p, air, out = {}, seat) {
   out.brake = path ? p.trim < 0 : catchSlide
   out.drift = path ? p.trim > 0 : p.jump ? botTrick(w, p) : !catchSlide && drift
   out.gas = Math.min(1, Math.max(target, takeoff) / topSpeed[p.car])
-  out.use = !!ready && useItem(w, p, turn, air.range, gap, pushing, core)
+  out.use = !!ready && useItem(w, p, turn, air.range, gap, pushing, core, seat)
+  if (crest <= vaultHold && !gap && !core && !out.drift && !out.brake && !out.use)
+    out.drift = loadVault(w, p, crest, steer, air.range)
   return out
 }

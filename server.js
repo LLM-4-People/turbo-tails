@@ -167,8 +167,8 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
     room.nextTick = firstTick(performance.now())
     room.inputs = []
   }
-  // Encoding finishes synchronously. Sockets and late finishers retain
-  // only the encoded bytes, so rooms of equal size can reuse the same rows.
+  // Encoding finishes synchronously. Rooms of equal size share one set
+  // of scratch rows, separate from each room's last delivered update.
   const frames = []
   let encodeState
   // A temporary CPU takeover must never cost the returning driver time.
@@ -185,8 +185,7 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
     return state
   }
   // A whole binary group can share one base tick. A targeted resume or
-  // skipped seat invalidates it for the next broadcast, too. Only the
-  // previous shared world and mode vectors survive the current broadcast.
+  // skipped seat invalidates it for the next broadcast, too.
   function sendUpdate(room, seats = room.members) {
     const linked = seats === room.members && seats.every(s => s.linked || s.protocol !== raceProtocol)
     const base = room.baseline
@@ -213,6 +212,12 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
     base.tick = binary ? sentTick : 0
     base.living = base.tick > 0 ? state.living : undefined
     base.mode = base.tick > 0 ? state.mode : undefined
+    if (base.tick > 0) {
+      // Swap instead of copying. The previous rows can return to the
+      // shared pool only after every transport has its own bytes.
+      frames[state.cars.length].cars = base.cars ?? []
+      base.cars = state.cars
+    }
   }
   function advance(room, now, slot) {
     if (room.nextTick > slot) return false

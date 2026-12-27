@@ -9,6 +9,7 @@ import { passages } from './exposure.js'
 import { fronts } from './weather.js'
 import { raceEvents, raceWeather } from './race-rules.js'
 import { buildWorld } from './worlds.js'
+import { buildCrests } from './vault.js'
 import { shortcutVisitors } from './shortcut.js'
 import { routes, biomeFor, circuits, circuitLength, circuitDifficulty, bendGain, bendVariation } from './catalog.js'
 import { kartSpecs, pilotSpecs, powerScale } from './roster.js'
@@ -409,6 +410,7 @@ export function makeTrack(raceSeed, circuit, laps = 3, power = 0, options = {}) 
   }
   if (signature) placeSignature(track, powerScale[power])
   if (track.world) buildWorld(track, seed, laps, options)
+  buildCrests(track)
   return track
 }
 // Terrain and live events are in exit order. Seeking by exit keeps
@@ -451,7 +453,7 @@ export function updateEvent(w) {
 // or a moving obstacle's future position, even while choosing a racing line.
 export const sight = 312
 export const rearSight = 3
-export function visibleObjects(w, p, visit, range = sight, view) {
+export function visibleObjects(w, p, visit, range = sight, view, cursor) {
   nearby(
     w,
     p.d,
@@ -462,7 +464,7 @@ export function visibleObjects(w, p, visit, range = sight, view) {
       visit(o)
     },
     true,
-    undefined,
+    cursor,
     view?.orbit ? Math.min(view.behind, range) : rearSight
   )
 }

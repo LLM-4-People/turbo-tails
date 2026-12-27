@@ -140,13 +140,15 @@ test('a full Wet Paint grid can replay five laps of Echo without resending the p
   }, [{}], true)
   const input = { gas: 1 }
   const rows = { cars: [] }
-  let previous, total = 0, full = 0, ghosts = 0
+  let previous, total = 0, full = 0, vectorOnly = 0, ghosts = 0
   while (!w.done && w.tick < w.track.limit) {
     input.use = w.tick % 48 === 0
     step(w, [input])
     if (w.tick % snapshotTicks && !w.done) continue
     const state = snapshot(w, rows)
     const resume = encode(state)
+    const base = previous && { tick: previous.tick, living: previous.living, mode: previous.mode }
+    vectorOnly += encode(state, previous?.tick, base).length
     const bytes = encode(state, previous?.tick, previous)
     assert.ok(resume.length < skipUpdateBytes && bytes.length < skipUpdateBytes)
     previous = decodeState(bytes, previous)
@@ -156,6 +158,7 @@ test('a full Wet Paint grid can replay five laps of Echo without resending the p
     ghosts = Math.max(ghosts, w.contest.echoes.filter(Boolean).length)
   }
   assert.ok(w.done && ghosts > 0)
+  assert.ok(total < vectorOnly * .85, total + ' bytes with prior seats compared to ' + vectorOnly)
   assert.ok(total < full / 2, 'send only changed paint and Echo slots')
 })
 

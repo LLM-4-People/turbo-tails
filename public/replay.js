@@ -15,7 +15,8 @@ const blend =
     ' '
   )
 export const showLength = 3.45
-export const motionLength = showLength - 0.47
+// Match the range input's decimal endpoint exactly at the finish line.
+export const motionLength = 2.98
 
 // Retain poses only on the finishing straight. Each seat closes its own clip
 // at the line, even when the second player finishes many seconds later.
@@ -135,7 +136,7 @@ function pose(track, a, b, p, q, tick, first) {
   return r
 }
 
-function camera(world, roll, racers, t, aspect) {
+function camera(world, roll, racers, t, aspect, angle) {
   const { id, frames, duel } = roll
   const racer = racers[id]
   const variant = (world.seed + id) % 3
@@ -164,7 +165,9 @@ function camera(world, roll, racers, t, aspect) {
         smooth((gap + 7) / 3.5)
       : 0
   const focus = pair ? (other.x * roadHalfWidth - x) * 0.5 * pair : 0
-  const boom = x + shoulder * (1 - pair) + focus
+  // Keep the normal camera's rail clearance and duel framing. A second
+  // operator looks across the line, the third looks down from above it.
+  const boom = x + shoulder * (1 - pair) + focus + (angle === 1 ? -1 : angle / 2) * (2.4 - pair)
   const sweep = variant === 2 ? 0.42 : -0.67
   const wide = smooth((aspect - 0.72) / 1.18)
   const chase = 10.35 - 3.28 * move + arc * (variant === 1 ? -0.52 : 0.46)
@@ -191,22 +194,66 @@ function camera(world, roll, racers, t, aspect) {
     shutter: 1 - move,
     // Keep tall ears, raised hands and the nearest wheel inside the
     // letterbox. A race camera follows 79% of a jump, a photo follows all.
-    eye: 5.3 - 2.55 * move + sweep * arc + pair * 1.31 + 0.21 * hoverHeight(racer),
-    horizon: 154 + 125 * move - 30 * arc - pair * 41 + tall * (82 + pair * 29),
+    eye: 5.3 - 2.55 * move + sweep * arc + pair * 1.31 + 0.21 * hoverHeight(racer) + angle,
+    horizon: 154 + 125 * move - 30 * arc - pair * 41 + tall * (82 + pair * 29) - 36 * angle,
     zoom:
-      (1 + 0.061 * move - pair * (0.074 + 0.17 * tall)) *
+      (1 + 0.061 * move - pair * (0.074 + 0.17 * tall)) * (1 - angle * 0.1) *
       Math.min(1, (rear - tail - 1.85) / (widen - 1.85)),
   }
 }
 
-export function replayAt(world, roll, elapsed, aspect = 16 / 9) {
+const slowMotion = t => t * (1.46 + t * (0.08 - 0.54 * t))
+const opening = ({ frames, finish }) => Math.max(frames[0].tick, finish - windowTicks)
+
+// Scan only when the driver opens the editor. A ranking change can also
+// mean a gate award or elimination, so require a physical pass on tape.
+export function lastPass(roll) {
+  const { id, frames, finish } = roll
+  const first = opening(roll)
+  let mark = -Infinity
+  for (const rival of frames[0].players) {
+    let behind, tick, d
+    for (const frame of frames) {
+      const p = frame.players[id], q = frame.players[rival.id]
+      if (frame.contest?.out[q.id]) break
+      if (!samePath(p, q)) {
+        behind = undefined
+        continue
+      }
+      // A final network packet can contain two clamped distances. Compare
+      // the rival's interpolated position at our finish, as pose() does.
+      const end = q.finish || frame.tick
+      const gap = (behind !== undefined && p.finish && end > finish
+        ? mix(d, q.d, (finish - tick) / (end - tick))
+        : q.d) - p.d
+      if (behind !== undefined && gap < 0) {
+        mark = Math.max(mark, mix(tick, p.finish || frame.tick, behind / (behind - gap)))
+        behind = undefined
+      } else if (gap > 0 || behind !== undefined) {
+        tick = frame.tick
+        d = q.d
+        behind = gap
+      }
+    }
+  }
+  if (mark < first) return
+  // Invert the camera's easing so seeking never changes its trajectory.
+  let lo = 0, hi = 1
+  for (let i = 0; i < 16; i++) {
+    const t = (lo + hi) / 2
+    if (mix(first, finish, slowMotion(t)) < mark) lo = t
+    else hi = t
+  }
+  return hi * motionLength
+}
+
+export function replayAt(world, roll, elapsed, aspect = 16 / 9, angle = 0) {
   const { id, frames, finish } = roll
   const progress = clamp(elapsed / showLength, 0, 1)
   const t = clamp(elapsed / motionLength, 0, 1)
   // Start at race speed and arrive at the finish with zero playback velocity.
-  const slow = t * (1.46 + t * (0.08 - 0.54 * t))
-  const first = Math.max(frames[0].tick, finish - windowTicks)
-  const tick = t === 1 ? finish : mix(first, finish, slow)
+  const first = opening(roll)
+  const tick = t === 1 ? finish : mix(first, finish, slowMotion(t))
   let i = 1
   while (i < frames.length - 1 && frames[i].tick < tick) i++
   const a = frames[i - 1],
@@ -228,7 +275,7 @@ export function replayAt(world, roll, elapsed, aspect = 16 / 9) {
   return {
     world: { ...world, ...(tick < (a.tick + b.tick) * 0.5 ? a : b), tick, players, done: false },
     id,
-    shot: camera(world, roll, players, t, aspect),
+    shot: camera(world, roll, players, t, aspect, angle),
     progress,
     finish,
     hold: Math.max(0, elapsed - motionLength),
@@ -308,7 +355,7 @@ export function overlay(c, reel, width, height, time) {
 
   // The tape jumps back two seconds. Open on a short iris reveal which
   // settles into the permanent picture bars, leaving the kart visible.
-  if (progress < 0.085) {
+  if (!reel.still && progress < 0.085) {
     const open = 1 - smooth(progress / 0.085)
     c.save()
     c.fillStyle = ink

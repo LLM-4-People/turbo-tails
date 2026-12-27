@@ -1,4 +1,5 @@
-import { mod, sides } from './math.js'
+import { dot, mod, sides } from './math.js'
+import { hazeDepth, hazeMix, lightDirection, skyOffset } from './illumination.js'
 import { dashLength, dashSpacing, laneMark } from './divide.js'
 // A free camera may see both shoulders of a bend in front of the kart.
 // Share the race mesh and its depth buffer instead of stretching road
@@ -16,7 +17,6 @@ import { skyParade } from './procession.js'
 const { size: atlasSize, roadsideX, iconRow, roadside } = atlasLayout
 const corners = () => Array.from({ length: 4 }, () => [0, 0, 0])
 const full = [0, 0, 1, 1]
-const light = [0.53, 0.77, -0.39]
 const near = 0.72
 const minAlpha = .015
 const pigments = [0x676982, 0x916d67, 0x403668, 0x697c93, 0x694554, 0x796e5d]
@@ -30,16 +30,11 @@ function radialBound(effect, alpha) {
   return Math.min(1, limit + 16 * Number.EPSILON)
 }
 
-// Shade both compact landmark meshes and nearby track walls using the
-// diagonals of a face, including triangles emitted as degenerate quads.
-function shadeFace(a, b, u, v, color) {
-  return faceAxis(a, b, u, v, faceTint, color)
-}
-
-function faceTint(i, j, k, color) {
-  const lambert = Math.abs(0.42 * i + 0.55 * j + 0.72 * k) / Math.sqrt(0.0001 + i * i + j * j + k * k)
-  const gain = 18 + Math.round(lambert * 14)
-  return ((((color & 0xff00ff) * gain) >> 5) & 0xff00ff) | ((((color & 0xff00) * gain) >> 5) & 0xff00)
+// Two-sided scenery can be wound either way. Keep the gain in floating
+// point through the atmosphere pass and round only at the final pixel.
+function wallGain(i, j, k, light) {
+  const sun = i * light[0] + j * light[1] + k * light[2]
+  return .56 + .44 * Math.abs(sun) / Math.sqrt(.0001 + i * i + j * j + k * k)
 }
 
 // Clip before dividing by depth. UV and world distances are interpolated
@@ -60,6 +55,7 @@ export function createSoftware(document, studio) {
     rgba: new Uint32Array(ink.buffer),
     document,
     studio,
+    light: [0, 0, 0],
     vectors: [],
     roadTiles: [],
     terrain: [],
@@ -187,7 +183,8 @@ function softwareScene(buffer, w, p, viewport, horizon, world, art, t, air, came
   const { document, studio, atlas, sheets, vectors, source, clipped, points: boundary, bill, ink, rgba } = buffer
   const { cast, raster, rasterFrame, raceShell } = studio
   const paper = unpainted(w)
-  const course = w.track.circuit
+  const course = w.track.circuit ?? w.track.id
+  const light = lightDirection(world, course, skyOffset(camera.turn), buffer.light)
   if (buffer.course !== course) {
     buffer.roadTiles.length = buffer.terrain.length = 0
     buffer.course = course
@@ -213,7 +210,9 @@ function softwareScene(buffer, w, p, viewport, horizon, world, art, t, air, came
     skyline = (height * horizon) / 720 - 0.5
   const projection = [(2 * lens) / viewport, (2 * lens) / 720, 1 - horizon / 360, roll]
   const shoulder = [3, 4, 8][terrainKind[id]]
-  const palette = art.daylight?.[w.track.circuit]
+  const palette = art.daylight?.[course]
+  const haze = palette?.haze
+  let scattering = haze == null ? 0 : hazeMix * (1 - Math.max(air, immersion, paper)), mist = 0
   const asphalt = palette?.road ?? pigments[id]
   const colors = [
     0,
@@ -435,7 +434,7 @@ function softwareScene(buffer, w, p, viewport, horizon, world, art, t, air, came
     return coverage === 1 && opacity * f >= .99
   }
   function shade(normal, plant) {
-    const k = normal[0] * light[0] + normal[1] * light[1] + normal[2] * light[2]
+    const k = dot(normal, light)
     return plant ? .84 + .29 * Math.max(0, k) : .73 + .4 * Math.max(-.28, k)
   }
   // Round the final tint once using ImageData's native byte order.
@@ -552,15 +551,21 @@ function softwareScene(buffer, w, p, viewport, horizon, world, art, t, air, came
     }
     // Painted plants are lit too. Keep their UVs and alpha coverage
     // even when the entire model is close enough for full opacity.
-    const gain = (lit || m === -10) && na ? shade(na, m === -10) : m === -26 || m === -27 ? 1.34 : 1
+    const gain = wall ? faceAxis(a, b, d, e, wallGain, light)
+      : (lit || m === -10) && na ? shade(na, m === -10) : m === -26 || m === -27 ? 1.34 : 1
     if (m === -49 && na) {
       if (na[2] + nc[2] < 0.1) return
       if (na[1] + nc[1] >= 1) color = 0xe1f5ff
     }
-    if (wall) color = shadeFace(a, b, d, e, m === -20 ? 0x39cfea : color)
+    if (m === -20) color = 0x39cfea
     let faceR = (color >> 16) * gain
     let faceG = ((color >> 8) & 255) * gain
     let faceB = (color & 255) * gain
+    if (mist && (wall || lit)) {
+      faceR += ((haze >> 16) - faceR) * mist
+      faceG += (((haze >> 8) & 255) - faceG) * mist
+      faceB += ((haze & 255) - faceB) * mist
+    }
     if (paper && m === -11) {
       const y = .2126 * faceR + .7152 * faceG + .0722 * faceB
       faceR += (y - faceR) * paper
@@ -661,7 +666,14 @@ function softwareScene(buffer, w, p, viewport, horizon, world, art, t, air, came
     seams: art.seams,
     distance(gap, limit = sight) {
       opacity = visibility(gap, Math.min(reach, limit), world)
-      return opacity > minAlpha
+      const visible = opacity > minAlpha
+      // Evaluate the distance curve once per visible scenery group.
+      // Drivers and pickups keep their colours through the weather pass.
+      if (scattering && visible) {
+        const z = Math.max(0, Math.abs(gap) - 6)
+        mist = scattering * (1 - Math.exp(-hazeDepth * z * z))
+      }
+      return visible
     },
     coverage(k) {
       coverage = k
@@ -678,6 +690,7 @@ function softwareScene(buffer, w, p, viewport, horizon, world, art, t, air, came
   if (!w.track.world) skyParade(quad, world, w, camera.turn, t, 1 - Math.max(air, immersion))
   surroundings(draw, world, w, p, t, clamp(1 - Math.max(air, immersion) / 0.3, 0, 1))
   trackside = false
+  scattering = mist = 0
   const labels = drawActors(draw, world, w, p, t, camera, viewport, horizon, roll)
   // Find the last pixel that needs a backdrop, including translucent
   // edges. Leave two extra rows for filtering as the surface is scaled.

@@ -6,7 +6,7 @@ import { itemArt, itemTip, paintBottle } from './bonus.js'
 import { celebrate, podium } from './ceremony.js'
 import { bindTransitions, animateDialog, revealStage, revealHome, holdsPreview, revealGrid } from './transitions.js'
 import { createStudio } from './studio.js'
-import { showroom, present, artwork, gallery, specs } from './showroom.js'
+import { showroom, present, artwork, gallery, specs, stageFit } from './showroom.js'
 import {
   pilots,
   items,
@@ -56,7 +56,8 @@ import {
   stalledInputMs,
 } from './network.js'
 import { roomScreens, roomError, reactionText, pointsLabel, field } from './rooms.js'
-import { cameraRoll, replayAt, showLength } from './replay.js'
+import { cameraRoll, lastPass, motionLength, replayAt, showLength } from './replay.js'
+import { downloadFile } from './download.js'
 import { cameraNames } from './camera.js'
 import { enableSound, loadPreferences, preferenceMenu } from './preferences.js'
 import { reportMenu } from './report-menu.js'
@@ -122,12 +123,15 @@ const symbols = {
 }
 const objective = config => config.format
   ? `<p class="reserve">${icon('flag-checkered')}${formatTip(config)}</p>` : ''
-const reserve = (config) =>
-  '<p class="reserve">' +
-  icon('lightning') +
-  (config.boxes === 'off' ? tr(words.menuNoItemsTip)
-    : (config.boxes === 'double' ? tr(words.menuDoubleBoxTip) + ' ' : '') + tr(words.menuItemReserveTip)) + '</p>' +
-  '<p class="reserve">' + icon('rocket-launch') + tr(words.menuAltitudeTip) + '</p>'
+const reserve = (config) => {
+  const drift = tr(words.driftAction)
+  return '<p class="reserve">' +
+    icon('lightning') +
+    (config.boxes === 'off' ? tr(words.menuNoItemsTip)
+      : (config.boxes === 'double' ? tr(words.menuDoubleBoxTip) + ' ' : '') + tr(words.menuItemReserveTip)) + '</p>' +
+    '<p class="reserve">' + icon('steering-wheel') + tr(words.menuVaultTip, drift) + '</p>' +
+    '<p class="reserve">' + icon('rocket-launch') + tr(words.menuAltitudeTip) + '</p>'
+}
 const cameraTip = () =>
   '<p class="reserve camera-tip">' + icon('camera-rotate') +
   tr(words.menuCameraTip) + '</p>'
@@ -1337,6 +1341,7 @@ export function createSession(window, locale, seedSource = newSeed) {
   }
   function endRace() {
     diagnostics.end('left')
+    playback?.bar?.remove()
     film = playback = null
     clips = []
     skip.hidden = true
@@ -1416,10 +1421,69 @@ export function createSession(window, locale, seedSource = newSeed) {
     playback = { clip, auto, local: [clip.id], start: performance.now() }
     skip.hidden=false
     $('[data-go=pause]').hidden=true
+    if (!auto) direct(playback)
+  }
+  function direct(tape) {
+    const pass = lastPass(tape.clip)
+    const bar = tape.bar = document.createElement('div')
+    bar.id = 'director'
+    const tool = (key, symbol, label) => button('clip-' + key,
+      key === 'photo' ? padKey('square') : '', symbol, '', `aria-label="${label}" title="${label}"`)
+    bar.innerHTML = tool('ok', 'pause', tr(words.pause)) +
+      `<input type="range" aria-label="${tr(words.replayDirector)}" value="0" step="any" max="${motionLength}">` +
+      (pass === undefined ? '' : tool('pass', 'lightning', tr(words.replayPass))) +
+      tool('line', 'flag-checkered', tr(words.replayLine)) +
+      tool('up', 'camera-rotate', tr(words.switchCamera)) +
+      tool('photo', 'arrow-left', tr(words.replayPhoto))
+    skip.before(bar)
+    const slider = tape.slider = bar.querySelector('input')
+    tape.angle = 0
+    tape.command = key => {
+      tape.painted = false
+      if (key === 'up') {
+        tape.angle = (tape.angle + 1) % 3
+        return
+      }
+      const t = slider.valueAsNumber
+      const paused = tape.freeze !== undefined
+      if (key === 'ok' && paused) {
+        tape.start = performance.now() - (t < motionLength ? t * 1000 : 0)
+        tape.freeze = undefined
+        bar.firstElementChild.outerHTML = tool('ok', 'pause', tr(words.pause))
+        return
+      }
+      if (!paused) {
+        silence()
+        bar.firstElementChild.outerHTML = tool('ok', 'play', tr(words.menuReplay))
+      }
+      if (key === 'photo') tape.save = true
+      if (key === 'down') key = Math.abs(t - pass) > 0.001 ? 'pass' : 'line'
+      slider.value = key === 'line' ? motionLength : key === 'pass' ? pass
+        : key === 'left' ? t - 0.08 : key === 'right' ? t + 0.08 : t
+      tape.freeze = slider.valueAsNumber >= motionLength ? showLength : slider.valueAsNumber
+    }
+    slider.oninput = () => tape.command('seek')
+  }
+  // Read both layers inside the drawing frame, before WebGL discards it.
+  // The chrome lives outside the scene so it never covers the photo.
+  function photo() {
+    const error = () => notice(tr(words.replayPhotoError))
+    try {
+      const frame = document.createElement('canvas')
+      frame.width = canvas.width
+      frame.height = canvas.height
+      const c = frame.getContext('2d'), world = $('#world:not([hidden])')
+      if (world) c.drawImage(world, 0, 0, frame.width, frame.height)
+      c.drawImage(canvas, 0, 0)
+      frame.toBlob(blob => {
+        if (!downloadFile(window, '.jpg', blob)) error()
+      }, 'image/jpeg', 0.95)
+    } catch { error() }
   }
   function results() {
     if (session.screen === 'results') return
     const repeat = playback && !playback.auto
+    playback?.bar?.remove()
     playback = null
     skip.hidden = true
     const { world } = session
@@ -1853,7 +1917,8 @@ export function createSession(window, locale, seedSource = newSeed) {
       send({ type: 'react', index: Number(key) })
     } else if (act === 'skip') {
       if(playback) results()
-    } else if (act === 'replay') showReplay(clips.find(c=>c.id===Number(key)))
+    } else if (act === 'clip') playback?.command(key)
+    else if (act === 'replay') showReplay(clips.find(c=>c.id===Number(key)))
     else if (act === 'return') {
       endRace()
       if (!session.room) return multiplayer()
@@ -1895,7 +1960,7 @@ export function createSession(window, locale, seedSource = newSeed) {
     const b = e.target.closest('button[data-go]')
     if (!b || b.getAttribute('aria-disabled') === 'true') return
     // Pointer arrows should not hijack the first keyboard action.
-    if (e.detail && b.matches('.carousel .round')) b.blur()
+    if (e.detail && b.matches('.carousel .round, #director button')) b.blur()
     dispatch(b.dataset.go)
   })
   listen(modal, 'cancel', (e) => {
@@ -2057,7 +2122,8 @@ export function createSession(window, locale, seedSource = newSeed) {
       return
     }
     if (playback) {
-      if (direction === 'ok' || direction === 'back') results()
+      if (direction === 'back' || (playback.auto && direction === 'ok')) results()
+      else playback.command?.(direction)
       return
     }
     focusByPad = true
@@ -2196,7 +2262,7 @@ export function createSession(window, locale, seedSource = newSeed) {
   const interpolate = createInterpolation()
   const inputs = []
   const previewSeat = [0], previewPads = []
-  let exhibit
+  let exhibit, framing
   let lastDrift = false
   function frame(now) {
     const entry = diagnostics.mark()
@@ -2204,13 +2270,14 @@ export function createSession(window, locale, seedSource = newSeed) {
     if (session.screen === 'test') showPads(pads)
     if (session.screen === 'pair') showPairing(pads)
     if (session.screen === 'setup' && !modal.hasAttribute('data-boarding') && (exhibit || sceneReady(options.circuit)) && !document.hidden) {
+      if (needsResize || exhibit?.opened !== dialogSeq) framing = stageFit(modal, sharedSetup())
       if (canvas.hidden || needsResize) {
         resize()
         canvas.hidden = false
       }
       // Keep driving the current road until the selected scenery is decoded.
       const preview = sceneReady(options.circuit) ? options : { ...options, circuit: exhibit.circuit }
-      exhibit = previewKart(exhibit, setupDriver(), preview, now, displayAspect, sharedSetup() ? profiles[1] : undefined)
+      exhibit = previewKart(exhibit, setupDriver(), preview, now, displayAspect, sharedSetup() ? profiles[1] : undefined, framing)
       render(exhibit, previewSeat, settings, false)
       if (exhibit.opened!==dialogSeq) {
         revealStage($('.stage.warming'))
@@ -2223,7 +2290,10 @@ export function createSession(window, locale, seedSource = newSeed) {
         exhibit=null
       }
     }
-    if (needsResize && (playback || (session.world && !session.paused))) resize()
+    if (needsResize && (playback || (session.world && !session.paused))) {
+      resize()
+      if (playback) playback.painted = false
+    }
     // The live preview can replace the warming portrait on this very frame.
     if (modal.open && !document.hidden && (session.screen === 'setup' || session.screen === 'browse' ||
       session.screen === 'playlist' || session.screen === 'results' || modal.hasAttribute('data-boarding'))) {
@@ -2236,12 +2306,19 @@ export function createSession(window, locale, seedSource = newSeed) {
       studio.stageActors(now, owner === undefined ? pads : previewPads)
     }
     if (playback) {
-      const elapsed=Math.max(0,(now-playback.start)/1000)
-      if (elapsed>=showLength || document.hidden) results()
-      else {
-        const reel=replayAt(session.world,playback.clip,elapsed,canvas.width/canvas.height)
+      const elapsed = playback.freeze ?? Math.max(0, (now - playback.start) / 1000)
+      if (document.hidden || (elapsed >= showLength && playback.auto)) results()
+      else if (!playback.painted) {
+        if (elapsed >= showLength) playback.command('line')
+        const reel = replayAt(session.world, playback.clip, elapsed, canvas.width / canvas.height, playback.angle)
+        if (playback.slider) playback.slider.value = elapsed
+        reel.still = playback.painted = playback.freeze !== undefined
         render(reel.world, playback.local, settings, false, online, reel)
-        mixReplay(reel)
+        if (playback.save) {
+          playback.save = false
+          photo()
+        }
+        if (!reel.still) mixReplay(reel)
       }
     } else if (session.world && !session.paused) {
       const split = session.local.length === 2
