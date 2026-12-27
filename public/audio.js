@@ -1,9 +1,11 @@
 import { arrange, fanfare, fanfareSteps, reprise, replaySteps } from './score.js'
 import { flyoverTicks, hz } from './track.js'
 import { motionLength, showLength } from './replay.js'
+import { resultBoard } from './contest-results.js'
 import { recording, stage, target } from './soundstage.js'
 import { mixLevels, soundEnabled } from './sound-options.js'
 import { raceSound } from './soundscape.js'
+import { createRaceCues } from './race-cues.js'
 import { createFoley } from './foley.js'
 import { engineRecording } from './engine.js'
 import { strikePath } from './recordings.js'
@@ -42,6 +44,7 @@ export function createAudio({ window, signal, random = fromSeed(newSeed()) }) {
     podium = 0,
     root = 0,
     third = 4
+  const raceCues = createRaceCues(cue)
   const fxStamps = new WeakMap(),
     cooldown = new Map()
 
@@ -261,6 +264,7 @@ export function createAudio({ window, signal, random = fromSeed(newSeed()) }) {
     if (w.event !== previousEvent && w.event !== -1) cue('event')
     previousEvent = w.event
     const scene = road.drive(w, local, race && !w.lesson?.waiting)
+    if (race && levels.effects) raceCues(w, local)
     if (levels.effects || levels.item) {
       for (let seat = 0; seat < local.length; seat++) {
         const p = w.players[local[seat]]
@@ -308,16 +312,12 @@ export function createAudio({ window, signal, random = fromSeed(newSeed()) }) {
     score(menuSeed, 0, 0, -1, lobby)
   }
 
-  function mixPodium(w, local) {
+  function mixPodium(w, local, cup) {
     if (!active() || !musicOn()) return
     // Leave room for the last chord before the podium encore. Brass
     // carries a victory march and sax takes the consolation tune.
     if (!podium) {
-      const winner = w.players[w.cupWinner] ?? w.players.reduce(
-        (best, p) => (p.finish && (!best || p.finish < best.finish) ? p : best),
-        null
-      )
-      podium = winner && local.includes(winner.id) ? 2 : 1
+      podium = resultBoard(w, local, cup).won ? 2 : 1
       nextBeat = ctx.currentTime + 0.97
     }
     if (nextBeat > ctx.currentTime + lookAhead) return

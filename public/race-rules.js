@@ -1,10 +1,33 @@
 import * as words from './dictionary.js'
 import { labels, tr } from './i18n.js'
 import { indexSections } from './math.js'
+import { hz } from './chassis.js'
+import { contestTuning } from './contest.js'
+
+export const minimumLaps = options => options?.format === 'echo' ? 2 : 1
+
+export const raceFormats = {
+  classic: [words.rulesClassicDirection, words.formatClassicTip],
+  elimination: [words.formatElimination, words.formatEliminationTip],
+  potato: [words.formatPotato, words.formatPotatoTip],
+  heist: [words.formatHeist, words.formatHeistTip],
+  leapfrog: [words.formatLeapfrog, words.formatLeapfrogTip],
+  echo: [words.formatEcho, words.formatEchoTip],
+  chaos: [words.formatChaos, words.formatChaosTip],
+}
 
 // Each row owns its wire values, display order and default (the first entry).
 // Only active overrides cross the network or survive in a saved race setup.
 export const raceFields = [
+  {
+    key: 'format', get title() { return tr(words.formatTitle) },
+    parameters: {
+      elimination: contestTuning.eliminationTicks / hz,
+      potato: contestTuning.potatoTicks / hz,
+      echo: minimumLaps({ format: 'echo' }),
+    },
+    values: { ...raceFormats },
+  },
   {
     key: 'route', get title() { return tr(words.rulesLayout) },
     values: {
@@ -85,9 +108,17 @@ export const raceFields = [
   },
 ].map(field => {
   field.choices = Object.keys(field.values)
-  for (const key of field.choices) field.values[key] = labels(field.values[key])
+  for (const key of field.choices) {
+    const parameter = field.parameters?.[key]
+    field.values[key] = labels(field.values[key], parameter ? word => tr(word, parameter) : undefined)
+  }
   return field
 })
+
+export const formatField = raceFields.find(field => field.key === 'format')
+const formatText = options => formatField.values[options?.format] ?? formatField.values[formatField.choices[0]]
+export const formatName = options => formatText(options)[0]
+export const formatTip = options => formatText(options)[1]
 
 export function raceOverrides(input) {
   const overrides = {}

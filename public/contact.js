@@ -1,5 +1,7 @@
 import { clamp, forwardSpeed, hoverHeight, hz, kartSpecs, roadHalfWidth } from './track.js'
 import { glacier, samePath, water } from './branches.js'
+import { mutationScale } from './impact.js'
+import { passCargo } from './contest.js'
 import { bermHeight, skiDepth } from './glacier.js'
 
 export const mass = (p) => kartSpecs[p.car].mass
@@ -48,13 +50,14 @@ function capacity(p, forward, nx, nz, limit) {
   return nz < 0 ? Math.min(room, -forward / nz) : room
 }
 
+const hardContact = 2.9
 function deflect(m, forward, nx, nz, delta, remaining, limit, tick, closing) {
   const { p } = m
   p.lateral += (nx * delta) / roadHalfWidth
   p.v = Math.min(limit, Math.hypot(p.lateral * roadHalfWidth, forward + nz * delta))
-  m.x += (nx * delta * remaining) / (roadHalfWidth * hz)
+  m.x += (nx * delta * remaining) / (roadHalfWidth * hz * (m.surfaceScale ?? 1))
   m.distance = Math.max(0, m.distance + nz * delta * remaining * m.stride)
-  if (closing > 2.9 && (!p.contact || tick - p.contact > 24)) {
+  if (closing > hardContact && (!p.contact || tick - p.contact > 24)) {
     p.contact = tick
     const kick = clamp(delta * 0.18, -1.5, 1.5)
     p.rollRate += nx * kick
@@ -71,27 +74,28 @@ const height = 1.32
 // beyond it still has to reach the route's edge handling.
 const available = (x, target) => clamp(target, Math.min(x, -1), Math.max(x, 1))
 
-function pair(u, v, tick, limit, end) {
+function pair(u, v, tick, limit, end, w, size) {
   const a = u.p,
     b = v.p
   const gap = a.d - b.d
   if (!samePath(a, b)) return
+  if (w?.track?.world === 'nested') size = (mutationScale(w, a) + mutationScale(w, b)) * 0.5
   const bank = a.route === glacier && u.fork && v.fork
     ? bermHeight(u.fork, a.d, a.x) - bermHeight(v.fork, b.d, b.x) : 0
-  const lift = (hoverHeight(a) - hoverHeight(b) + (a.altitude??0) - (b.altitude??0) + bank) / height
+  const lift = (hoverHeight(a) - hoverHeight(b) + (a.altitude??0) - (b.altitude??0) + bank) / (height * size)
   if (Math.abs(lift) >= 1) return
 
   // Sweep relative motion through an ellipsoid in the local road frame.
   // Narrowing lanes change the metres per unit of steering travel.
   const fork = u.path && v.path
-  const scale = fork ? (u.path.scale + v.path.scale) * 0.5 : 1
+  const scale = fork ? (u.path.scale + v.path.scale) * 0.5 : ((u.surfaceScale ?? 1) + (v.surfaceScale ?? 1)) * 0.5
   const unit = scale * roadHalfWidth
   const depth = fork ? (u.path.stretch + v.path.stretch) * 0.5 : 1
   const x = (a.x - b.x) * unit
   const z = gap * depth
   const dx = (u.x - v.x) * unit - x
   const dz = (u.distance - v.distance) * depth
-  const radiusSquared = width * width * (1 - lift * lift)
+  const radiusSquared = (width * size) ** 2 * (1 - lift * lift)
   const outside = x * x + z * z - radiusSquared
   let t = 0
   if (outside > 0) {
@@ -113,6 +117,10 @@ function pair(u, v, tick, limit, end) {
   const av = forwardSpeed(a),
     bv = forwardSpeed(b)
   const closing = (b.lateral - a.lateral) * roadHalfWidth * nx + (bv - av) * nz
+  // Trading cargo needs an approaching bumper. Parked neighbours and
+  // resting contact on a rail cannot swap automatically when a lock expires.
+  if (w?.contest?.carrier >= 0 && closing > 0.5)
+    passCargo(w, a, b, a.d + t * u.distance, b.d + t * v.distance)
   let changed = false
   if (closing > 1e-5) {
     const impulse = Math.min(
@@ -122,6 +130,10 @@ function pair(u, v, tick, limit, end) {
     )
     if (impulse > 0) {
       changed = true
+      // The suspension suppresses kicks on consecutive hits. Still mark
+      // both physical participants so neither is a shockwave bystander.
+      if (w?.contest?.rule === 'pulse' && closing > hardContact)
+        w.contest.bumpers |= (1 << a.id) | (1 << b.id)
       deflect(u, av, nx, nz, impulse / ma, 1 - t, limit, tick, closing)
       deflect(v, bv, nx, nz, -impulse / mb, 1 - t, limit, tick, closing)
     }
@@ -152,7 +164,7 @@ function pair(u, v, tick, limit, end) {
 
 // Resolve in track order, independent of seat and driver type. A hit in a
 // pack can create a new contact with the next kart within the same tick.
-export function contacts(moves, tick, limit, end = Infinity) {
+export function contacts(moves, tick, limit, end = Infinity, w) {
   if (moves.length < 2) return
   // A stable insertion sort keeps this small grid in place and moves
   // any inactive seats to the end without allocating a sort buffer.
@@ -167,6 +179,8 @@ export function contacts(moves, tick, limit, end = Infinity) {
     }
     moves[j] = move
   }
+  const size = mutationScale(w)
+  const span = width * size
   let n = moves.length
   while (n && !moves[n - 1]) n--
   for (let pass = 0; pass < n; pass++) {
@@ -175,8 +189,8 @@ export function contacts(moves, tick, limit, end = Infinity) {
       const a = moves[i]
       for (let j = i - 1; j >= 0; j--) {
         const b = moves[j]
-        if (b.p.d - a.p.d > width + a.distance) break
-        if (pair(a, b, tick, limit, end)) changed = true
+        if (b.p.d - a.p.d > span + a.distance) break
+        if (pair(a, b, tick, limit, end, w, size)) changed = true
       }
     }
     if (!changed || n === 2) break

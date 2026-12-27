@@ -1,3 +1,5 @@
+import { damage, mutation, mutationScale, mutationStrength } from './impact.js'
+import { raceGear } from './contest-gear.js'
 import { sway } from './fizz.js'
 import {signatures,rate} from './joints.js'
 import {trickPose} from './tricks.js'
@@ -102,7 +104,7 @@ const groovedTread=[...tread.slice(0,4)]
 for(const rib of [-.46,0,.46])groovedTread.push([rib-.047,1,0,1],[rib-.025,.961,.87,.33,inset],[rib+.025,.961,-.87,.33,inset],[rib+.047,1,0,1])
 groovedTread.push(...tread.slice(4))
 
-function wheel({ spokes, strip, uv, rings }, quad, point, axis, car, side, front, travel, steer, detail, roadX, along, across, lift, far) {
+function wheel({ spokes, strip, uv, rings }, quad, point, axis, car, side, front, travel, steer, detail, roadX, along, across, lift, far, scale, bent) {
   const x = side * (front ? frontTrack : rearTrack)
   const z = front ? frontAxle(car) : rearAxle
   const radius = wheelRadius(car, front), width = wheelWidth(car, front)
@@ -111,11 +113,12 @@ function wheel({ spokes, strip, uv, rings }, quad, point, axis, car, side, front
   // The immutable ring feeds every tread layer in a tight loop.
   const circle = rings[steps] ??= Float64Array.from(rim(steps).flat())
   const spin = travel / radius
-  const angle = front ? steer * (0.414 + side * steer * 0.064) : 0
+  const shimmy = bent ? side * (.12 + .074 * Math.sin(spin)) : 0
+  const angle = (front ? steer * (0.414 + side * steer * 0.064) : 0) + shimmy
   const s = Math.sin(angle),
     c = Math.cos(angle)
   const hub = hubHeight(radius)
-  const kerb = Math.max(0, contactHeight(roadX, x, z, along, across) - lift)
+  const kerb = Math.max(0, contactHeight(roadX, x * scale, z * scale, along, across) - lift) / scale
   const project = (left, tilt, v, w) =>
     point(left + s * w, kerb + Math.max(0, hub + v), z + w * c - tilt)
   const local = (u, v, w) => project(x + u * c, u * s, v, w)
@@ -1269,7 +1272,8 @@ function canopy(quad, body, k, detail, t) {
 // Sweep the centre back with the wings and lift it with the ski mounts.
 function shield(grid, quad, body, axis, q, grade, span, ski, sweep, steps) {
   const height = 2.62, width = height + span, depth = 2.92 + .65 * ski
-  const bank = q.slope * q.c - grade * q.s, slope = q.slope * q.s + grade * q.c
+  const bank = q.axes ? 0 : q.slope * q.c - grade * q.s
+  const slope = q.axes ? 0 : q.slope * q.s + grade * q.c
   const circle = rim(steps)
   // Negative V distinguishes the shield from the cockpit glass. U is
   // signed incidence and crosses zero at the rim from every bearing.
@@ -1646,7 +1650,7 @@ export function createVehicle(reaction = createReaction()) {
 
 function vehicle(
   reaction, bodies, grid, loft, tyre, exhaust,
-  { quad, billboard, driver, vectors },
+  { quad, billboard: light, driver, vectors },
   { frame, at, compact, power = 0,studio=false },
   p,
   self,
@@ -1654,9 +1658,20 @@ function vehicle(
   seams,
   id,
   racers,
-  track
+  track,
+  state
 ) {
   const { car, d, skin } = p
+  const scale = mutationScale(state, p)
+  const billboard = scale === 1 ? light : (pos, w, h, uv, color, alpha, material, angle) =>
+    light(pos, w * scale, h * scale, uv, color, alpha, material, angle)
+  const part = p.echo ? undefined : damage(state, p)
+  const bentSide = part === 'left' ? -1 : part === 'right' ? 1 : 0
+  const form = mutation(state)?.kind
+  const strength = form ? mutationStrength(state) : 0
+  const contest = state?.contest
+  const cargo = !p.echo && contest && contest.carrier === p.id ? state.format : undefined
+  const tow = contest?.tow[p.id]
   const q = frame(d)
   const x = p.x * roadHalfWidth
   const deploy = p.route === sky || p.route === water || p.route === glacier ? p.deploy || 0 : 0
@@ -1673,7 +1688,7 @@ function vehicle(
     ? deploy * (1 - smooth((falling - 0.14) / 0.58)) * (1 - smooth((returning - 0.48) / 0.51))
     : deploy
   const rise =
-    hoverHeight(p) -
+    (p.echo?.altitude ?? hoverHeight(p)) -
     8.74 * falling ** 2 +
     returning * returning * 2.94 -
     0.23 * Math.sin(returning * twoPi) * returning
@@ -1691,7 +1706,7 @@ function vehicle(
   const drive = pose.ride
   const along = Math.cos(turn),
     across = Math.sin(turn)
-  const grade = q.grade ?? (at(d + 1, x)[1] - at(d - 1, x)[1]) * 0.5
+  const grade = q.axes ? 0 : q.grade ?? (at(d + 1, x)[1] - at(d - 1, x)[1]) * 0.5
   const s = Math.sin(yaw),
     c = Math.cos(yaw)
   const bob = p.heave +
@@ -1699,16 +1714,33 @@ function vehicle(
     0.021 * impact * (1 + Math.cos(t * 1.38)) +
     (0.013 - 0.009 * drive) * Math.sin(t * 0.12 + p.id)
   let cursor = 0
-  const axle = (u, v, w) => {
+  // Tilt the entire kart into the local road frame, including suspension,
+  // driver bones, shield and lighting normals. Its yaw stays in the deck.
+  const orient = q.axes && ((u, v, w) => {
+    const [right, up, forward] = q.axes
+    const lateral = u * along + w * across, depth = w * along - u * across
+    const result = vectorAt(vectors, cursor++)
+    for (let i = 0; i < 3; i++) result[i] = right[i] * lateral + up[i] * v + forward[i] * depth
+    return result
+  })
+  const axle = orient || ((u, v, w) => {
     const n = vectorAt(vectors, cursor++)
     n[0] = u * c + w * s
     n[1] = v
     n[2] = w * c - u * s
     return n
-  }
-  const axleHeight = origin[1] + rise + (q.bankLift ?? 0) + flick * 0.083
+  })
+  const liftOff = rise + (q.bankLift ?? 0) + flick * .083
+  const axleHeight = origin[1] + liftOff
   const bodyHeight = stunt.rise + 0.52 + chassisLift(car) + bob + .11 * ski
-  const point = (u, v, w) => {
+  const point = orient ? (u, v, w) => {
+    const result = orient(u * scale, v * scale + liftOff, w * scale)
+    for (let i = 0; i < 3; i++) result[i] += origin[i]
+    return result
+  } : (u, v, w) => {
+    u *= scale
+    v *= scale
+    w *= scale
     const result = vectorAt(vectors, cursor++)
     result[0] = origin[0] + c * u + s * w
     result[1] = axleHeight + v - q.slope * (u * along + w * across) + grade * (w * along - u * across)
@@ -1739,6 +1771,8 @@ function vehicle(
     return axle(u * cr - v * sr, h * cp + w * sp, w * cp - h * sp)
   }
   const shadow = (u, v) => {
+    u *= scale
+    v *= scale
     const lateral = x + u * along + v * across
     return at(d + v * along - u * across, lateral, 0.073 + (ski ? 0 : curbHeight(lateral)))
   }
@@ -1798,6 +1832,13 @@ function vehicle(
     }
     if (dive && !far) canopy(quad, body, shift, detail, t)
   }
+  // On land, fold the hydrofoils away and lift the ducted fans over
+  // the tyres. Retract the fans as the route-specific hull takes over.
+  const pods = form === 'amphibious' ? strength * (1 - smooth(deploy * 2)) : 0
+  if (pods > .01) for (const side of sides) {
+    const pod = (u, v, z) => body(u + side * .34 * pods, v + .82 * pods, z)
+    pump(loft, quad, billboard, pod, axis, p, pods, t, side, detail, true, 0, far)
+  }
   const fold = ski ? skiFold(ski) : smooth(deploy / 0.74)
   const axles = [hubPoint, hubAxis]
   // The skis take the load before the wheels roll inboard. The
@@ -1824,7 +1865,9 @@ function vehicle(
           along,
           across,
           lift,
-          far
+          far,
+          scale,
+          side === bentSide
         )
       }
     }
@@ -1939,6 +1982,13 @@ function vehicle(
   // Every view uses the same joints, from visor glints to tyre contact.
   const resolution = self && !compact ? 2 : self || q.z < 23 ? 1 : 0
   driver?.(body,p,t,pose,resolution)
+  if (cargo || part || tow > 0 || form === 'weightless' || form === 'magnetic' || p.echo) {
+    cursor = 0
+    raceGear({
+      quad, billboard, loft, body, point, axis, far, detail, scale,
+      cargo, part, bentSide, form, strength, tow, paint:paint[car], trim:trim[car],
+    }, state, p, t)
+  }
   if (!far && !p.jump && !deploy && (p.brake > 0.1 || p.slide > 0.1) && p.terrain === -1) {
     // A short tyre trace projects the direction of travel onto the pavement.
     const darkness = drive * Math.max(p.brake * 0.38, p.slide * 0.36)
@@ -1946,8 +1996,8 @@ function vehicle(
       const offset = side * rearTrack
       const mark = (r, l) =>
         at(
-          d + rearAxle * along - offset * across - l,
-          x + offset * along + rearAxle * across + r - (l * p.lateral * roadHalfWidth) / Math.max(12, p.v),
+          d + (rearAxle * along - offset * across) * scale - l,
+          x + (offset * along + rearAxle * across + r) * scale - (l * p.lateral * roadHalfWidth) / Math.max(12, p.v),
           0.053
         )
       for (let j = 0; j < 4; j++) {
@@ -2104,9 +2154,9 @@ function vehicle(
   }
   if (p.shield) {
     cursor = 0
-    const span = ski ? shift : 2.04 * shift + 1.22 * glide
+    const span = Math.max(.66 * pods, ski ? shift : 2.04 * shift + 1.22 * glide)
     shield(grid, quad, linkage(body, hubPoint, ski), linkage(axis, hubAxis, ski),
       q, grade, span, ski, wing + dive, self ? 36 : far ? 16 : 20)
   }
-  return rise + (skin===1?3.99:3.46)
+  return rise + (skin===1?3.99:3.46) * scale
 }

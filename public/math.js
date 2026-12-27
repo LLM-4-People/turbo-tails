@@ -110,3 +110,10 @@ export function smooth(t){
   t=clamp(t,0,1)
   return t*t*(3-2*t)
 }
+
+export function colorMix(base, paint, k) {
+  if (k === 1) return paint
+  if (!k) return base
+  return mix(base >> 16, paint >> 16, k) << 16 |
+    mix(base >> 8 & 255, paint >> 8 & 255, k) << 8 | mix(base & 255, paint & 255, k)
+}

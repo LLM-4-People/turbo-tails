@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { cars, circuits, pilots } from '../public/track.js'
-import { circuitNames, courseFacts } from '../public/playlist.js'
+import { circuitNames, courseFacts, mapClass } from '../public/playlist.js'
 
 // Exercise real UI events and the actual render loop, including a course
 // sprite sheet that arrives after the player has moved to a later choice.
@@ -96,6 +96,10 @@ export async function selectionBrowser({ page, go, wait }) {
     }
     await go(p, 'browse-circuit')
     assert.deepEqual(await p.locator('.model b').allTextContents(), circuitNames)
+    assert.deepEqual(await p.locator('.model .miniature').evaluateAll(cards =>
+      cards.map(card => [...card.classList].find(name => name.startsWith('map')))),
+      circuitNames.map((_, index) => mapClass(index)))
+    assert.equal(mapClass(-1), 'map-random')
     await go(p, 'forecast-4')
     const { peak, previews } = await p.evaluate(() => {
       const cards = document.querySelectorAll('.model')
@@ -122,13 +126,14 @@ export async function selectionBrowser({ page, go, wait }) {
     const lastCourse = 'pick-circuit-' + (circuits.length - 1)
     await p.locator(`[data-go="${lastCourse}"]`).focus()
     const landscape = p.viewportSize()
-    for (const viewport of [landscape, { width: 320, height: 568 }]) {
+    for (const viewport of [landscape, { width: 568, height: 320 }, { width: 320, height: 568 }]) {
       if (viewport !== landscape) await p.setViewportSize(viewport)
       const hidden = await p.locator('.exhibit button').evaluateAll(buttons => buttons
         .filter(button => {
           const { x, y, width, height } = button.getBoundingClientRect()
           const target = document.elementFromPoint(x + width / 2, y + height / 2)
-          return target?.closest('button') !== button
+          return target?.closest('button') !== button ||
+            (button.matches('.model') && (width < 32 || height < 30))
         })
         .map(button => button.dataset.go))
       assert.deepEqual(hidden, [], 'Reachable course and forecast buttons at ' + viewport.width)

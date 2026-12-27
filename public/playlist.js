@@ -3,6 +3,8 @@ import { circuitDifficulty, circuitLength, circuitRadius, turnStyle } from './ca
 import { cupLimit, pointsFor, playlist } from './cup.js'
 import { shuffle } from './math.js'
 import { hasRaceRules } from './race-editor.js'
+import { formatName } from './race-rules.js'
+import { landmarkCanvas } from './map-preview.js'
 import * as words from './dictionary.js'
 import { decimal, tr } from './i18n.js'
 
@@ -10,6 +12,7 @@ export const circuitNames = Object.defineProperty([...circuits], circuits.length
   enumerable: true,
   get() { return tr(words.random) },
 })
+export const mapClass = id => id < 0 || id >= circuits.length ? 'map-random' : 'map' + id
 const number = (i) => String(i + 1).padStart(2, '0')
 const courseName = (id) => circuitNames.at(id)
 
@@ -36,8 +39,8 @@ export function courseFacts(id, laps) {
   }
 }
 
-export function pointsTable(size) {
-  const points = pointsFor(size)
+export function pointsTable(size, format) {
+  const points = pointsFor(size, format)
   return `<table class="cup-points" aria-label="${tr(words.mapPointsByPosition)}">
     <tr><th scope="row">${tr(words.mapPosition)}</th>${points.map((_, i) => `<th scope="col">${i + 1}</th>`).join('')}</tr>
     <tr><th scope="row">${tr(words.mapPointsShort)}</th>${points.map((n) => `<td>${n}</td>`).join('')}</tr>
@@ -57,6 +60,8 @@ export function courseTools(options, chart, button) {
   const count = options.playlist?.length
   const label = count ? tr(words.mapCupSize, count) : tr(words.cup)
   const custom = hasRaceRules(options)
+  const title = tr(words.formatTitle)
+  const format = formatName(options)
   const tool = (name, label, symbol, active, hint) => button(
     name, label, symbol, 'soft' + (active ? ' on' : ''), `aria-haspopup="dialog" aria-label="${hint}"`
   )
@@ -64,6 +69,7 @@ export function courseTools(options, chart, button) {
     <div class="course-actions">
     ${tool('playlist', label, 'trophy', count, count ? label : tr(words.mapCreateCup))}
     ${tool('rules', tr(words.rules), 'gear-six', custom, custom ? tr(words.customRules) : tr(words.raceRules))}
+    ${tool('format', `<span>${title}</span><strong>${format}</strong>`, '', options.format, title + ' · ' + format)}
     </div></div>`
 }
 
@@ -93,7 +99,7 @@ export function cupEditor(options, chart, { modal, dialog, button, action, highl
           ${button('playlist-shuffle', '<span></span>', 'arrow-clockwise', 'soft')}
         </div>
         <ol class="stops"></ol>
-        ${pointsTable(options.racers)}
+        ${pointsTable(options.racers, options.format)}
         <div class="program-actions" data-nav>
           ${button('playlist-single', tr(words.mapSingleRace), 'flag-checkered')}
           ${action('playlist-save', tr(words.confirm), 'check')}
@@ -130,8 +136,10 @@ export function cupEditor(options, chart, { modal, dialog, button, action, highl
     lastPreview = state
     const index = mod(candidate, circuitNames.length)
     const facts = courseFacts(candidate, options.laps)
-    view.innerHTML = `<div class="gallery-view"><div class="cyclorama map${index}"></div></div>
-      ${chart(candidate)}
+    const landmark = landmarkCanvas(candidate)
+    const map = chart(candidate)
+    view.innerHTML = `<div class="gallery-view"><div class="cyclorama ${mapClass(candidate)}"></div></div>
+      ${landmark ? `<div class="proposal-map">${landmark}${map}</div>` : map}
       <span>${editing < 0 ? tr(words.tracks) : tr(words.mapReplaceRace, editing + 1)} · ${number(index)} / ${number(circuitNames.length - 1)}</span>
       <strong>${courseName(candidate)}</strong>
       ${facts ? `<small class="course-grade">${facts.profile}<br>${facts.distances}</small>` : ''}
@@ -148,7 +156,7 @@ export function cupEditor(options, chart, { modal, dialog, button, action, highl
     stops.innerHTML = courses
       .map(
         (id, i) =>
-          `<li data-nav class="map${mod(id, circuitNames.length)}">
+          `<li data-nav class="${mapClass(id)}">
         ${button(
           `playlist-edit-${i}`,
           `<b>${number(i)}</b><span>${courseName(id)}</span>`,

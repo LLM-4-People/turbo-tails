@@ -27,9 +27,16 @@ import { frozenLane, iceDepth } from './glacier.js'
 import { inTransit } from './altitude.js'
 import { protectedDriver, warningAt } from './perils.js'
 import { targets } from './challenges.js'
+import { damage, mutation, mutationScale } from './impact.js'
+import { pigmentGrip } from './play-craft.js'
+import { coreSpeed, spaceLine } from './play-space.js'
+import { nearSite } from './world-state.js'
+import { shortcutStatus } from './shortcut.js'
+import { openView, visibleWorldTargets } from './worlds.js'
+import { echoToFollow, formation, friendlyFire, intent, lineWidth, pulseTarget, sprint } from './tactics.js'
 import { gapAt, rampLength, requiredSpeed } from './gaps.js'
 import {botTrick} from './tricks.js'
-import { bottleTarget, incomingBottle, tossTicks } from './fizz.js'
+import { bottleTarget, incomingBottle, stormRange, tossTicks } from './fizz.js'
 import { conditions, roadConditions, fire, frost, frontAt, weatherDepth, weatherPatch } from './weather.js'
 
 export const hazard = (type) =>
@@ -82,6 +89,14 @@ const planningInterval = [15, 9, 6]
 const driftThreshold = [1.16, 1.08, 0.98]
 const reactionTicks = [155, 56, 17]
 const exposureLimit = [50, 28, 12]
+
+function siteReward(role,jumper,style) {
+  if (role === 'shortcut') return 3.7
+  if (role === 'boost') return 2.8
+  if (role === 'jump') return jumper ? 3.2 : 1.6
+  // Some drivers like to play the switches. Others leave them alone.
+  return 0.95 + style
+}
 
 function steeringCost(cost, need, reach) {
   return cost + 0.58 * need + 40 * sq(Math.max(0, need - reach))
@@ -147,14 +162,19 @@ function entrance(world, p, fork, range, pilot, kart, jumper) {
   const line = (p.x + p.lateral * 0.15) * fork.side
   if (toGate < speed * 0.33 && Math.abs(line) > 0.16) return Math.sign(line) * 0.5 * fork.side
 
-  let traffic = 0
+  const access = world.track.world && shortcutStatus(world,fork)
+  if (access && (access.closed || access.closing)) return -.5 * fork.side
+  let traffic = 0, queue = 0
   for (const r of world.players) {
     // The lane a rival has just entered is visible at the mouth.
     // Ignore traffic once it disappears around the divider.
     if (!near(r, p, range) || r.d > fork.start + 18) continue
     const side = Math.sign(r.route) || clamp(r.x * fork.side * 2.2, -1, 1)
+    if (access && !r.route && r.d > p.d && side > .4) queue++
     traffic += side * (1 - 0.5 * (r.d - p.d) / range)
   }
+  // Count only drivers visibly lining up for the marked shortcut.
+  if (access && queue >= access.remaining) return -.5 * fork.side
   const saved = Math.round(routeLength(fork, scenic)) - Math.round(routeLength(fork, express))
   const protectedRun = p.shield > arrivalTicks(toGate, speed) || p.item === 2 || p.item === 6
   const inventory = fork.noBoxes ? 0 : p.reserve ? 0.34 : p.item ? 0.1 : -0.26
@@ -163,8 +183,8 @@ function entrance(world, p, fork, range, pilot, kart, jumper) {
   const tough = pilot.stunTicks < pilotDefaults.stunTicks || kart.impactSpeed > kartDefaults.impactSpeed
   const affinity = pilot.padTicks > pilotDefaults.padTicks ? -0.55 : tough || (cutRamp(fork) && jumper) ? 0.32 : 0
   const risk = cutBridge(fork) && !protectedRun ? 0.24 : 0
-  const sprint = fork === world.track.forks.at(-1) ? world.level * 0.1 : 0
-  const score = 0.84 * p.style + 0.13 * world.level + inventory + affinity + sprint +
+  const finalGate = fork === world.track.forks.at(-1) ? world.level * 0.1 : 0
+  const score = 0.84 * p.style + 0.13 * world.level + inventory + affinity + finalGate +
     (saved - 70) / 105 + (protectedRun ? 0.34 : 0) - risk + 0.23 * line - 0.62 * traffic
   return (score > 0 ? 0.5 : -0.5) * fork.side
 }
@@ -175,6 +195,16 @@ function chaseJet(w,p,f) {
   if (p.route !== sky || !f || p.stream >= streamGoal) return false
   const confident=p.style+.45*w.level+w.pace/1000>.28
   return (confident || p.stream>=streamGoal*.85) && streamActive(f,p.d+streamGoal-p.stream)
+}
+
+function observe(traffic,index,r,role,d,speed) {
+  const ahead = (traffic[index] ??= {})
+  ahead.x = r.x
+  ahead.closing = role === 'echo' ? 0 : r.v - speed
+  ahead.draft = role !== 'echo' && speed < r.v + 4
+  ahead.gap = r.d - d
+  ahead.role = role
+  ahead.width = lineWidth(role)
 }
 
 // Re-plan a sequence of reachable lines over the next 2 seconds. Travel cost
@@ -208,6 +238,7 @@ export function planLine(world, p, air=conditions(world.track,p.d,world.tick,p.x
   const avoidRamp = landing &&
     (jumpTicks(world, p) - 3) * forwardSpeed(p) < hz * routeLength(fork, express, ramp.d, landing.d)
   targets(world, p, horizon, plan.consider)
+  if (world.track.world) visibleWorldTargets(world, p, horizon, plan.consider)
   // Keep one steering decision for objects less than four metres apart.
   // Fill gaps with regular samples at least ten metres from any decision.
   let count = 0, i = 0, sample = Math.min(18, 0.8 * horizon)
@@ -229,12 +260,19 @@ export function planLine(world, p, air=conditions(world.track,p.d,world.tick,p.x
   let rivals = 0
   for (const r of world.players) {
     if (!visible(r, p, range)) continue
-    const ahead = (traffic[rivals++] ??= { x: 0, closing: 0, gap: 0, draft: false })
-    ahead.x = r.x
-    ahead.closing = r.v - speed
-    ahead.draft = speed < r.v + 4
-    ahead.gap = r.d - p.d
+    const role = world.contest ? intent(world,p,r) : ''
+    observe(traffic,rivals++,r,role,p.d,speed)
   }
+  if (world.contest?.rule === 'pulse') pulseTarget(world,p,traffic,rivals)
+  if (world.format === 'echo') {
+    const ghost = echoToFollow(world,p,range)
+    if (ghost) observe(traffic,rivals++,ghost,'echo',p.d,speed)
+  }
+  const repair = world.living && damage(world,p)
+  const form = world.living && mutation(world)?.kind
+  const scale = world.living ? mutationScale(world,p) : 1
+  const terrain = !p.route && world.track.sites && world.track.world
+  const paint = terrain === 'paint'
   const weight = charging || choice !== null ? 5 : 0.55
   const reward = (pickupValue[world.level] * world.pace) / 700
   const reach = draftReach(world, p)
@@ -268,6 +306,8 @@ export function planLine(world, p, air=conditions(world.track,p.d,world.tick,p.x
     const front = !p.route && frontAt(world.track, d)
     const patch = front && (front.type === frost || front.type === fire) && weatherPatch(world.track, front, d)
     const surface = p.route ? null : terrainLine(world.track, d, world.tick)
+    const open = terrain && openView(world.track,p.d,distance)
+    const current = open ? spaceLine(world,d) : null
     for (let laneIndex = 0; laneIndex < lanes.length; laneIndex++) {
       const x = lanes[laneIndex]
       let penalty = weight * sq(x - aim) + 0.05 * sq(x - p.line)
@@ -278,13 +318,15 @@ export function planLine(world, p, air=conditions(world.track,p.d,world.tick,p.x
         const risk = kart.iceTyres ? 0 : Math.abs(bend) * (0.92 - 0.25 * world.level)
         if (margin >= 0) penalty += risk - (p.boost > t * hz ? 0.98 : 0.71) - 0.4 * margin
       }
+      if (current != null) penalty += 2.3 * sq(current - x)
+      if (open && paint) penalty += 3 * (1 - pigmentGrip(world,d,x,p.id))
       if(warning) penalty+=26*sq(Math.max(0,x*warning.side+.38))
       if (edge) penalty += 12 * sq(Math.max(0, x * edge - 0.32))
       const lane = patch && weatherDepth(patch, x) >= 0
       const ground = lane && front.type === frost ? 2 : terrainAt(world.track, d, x, world.tick, surface)
       if(lane && front.type===fire)penalty-=1.12
       if (ground === 1 && !kart.sandProof && p.boost < t * hz) penalty += 2.9
-      if (ground === 0) penalty += surfs(world) ? -0.33 : pilot.hydrofoil ? 0 : 0.7
+      if (ground === 0) penalty += form === 'amphibious' ? -1.45 : surfs(world) ? -0.33 : pilot.hydrofoil ? 0 : 0.7
       if (ground === 2) penalty += p.boost > t * hz ? -0.38 : kart.iceTyres ? 0.1 : 0.58
       penalties[laneIndex] = penalty
     }
@@ -292,24 +334,29 @@ export function planLine(world, p, air=conditions(world.track,p.d,world.tick,p.x
     // Protection and magnetism can expire between two objects in one row.
     for (let j = first; j < end; j++) {
       const o = objects[j]
-      const danger = hazard(o.type) || (avoidRamp && o === ramp)
+      const danger = hazard(o.type) || o.role === 'danger' || (avoidRamp && o === ramp)
       let radius = 0.17, value = reward, precision = false
       if (danger) {
         const ticks = arrivalTicks(o.d === d ? metres : routeLength(fork, road, p.d, o.d), speed)
         // A jump skips the ramp. A shield has to last through the landing gate.
         const hit = o === ramp ? arrivalTicks(routeLength(fork, road, p.d, landing.d), speed) : ticks
-        if (p.shield > hit || p.jump > ticks) continue
-        radius = road ? 0.34 : 0.27
+        if (!o.role && (p.shield > hit || p.jump > ticks)) continue
+        radius = o.role ? o.radius + .06 : road ? 0.34 : 0.27
         value = -10
+      } else if (o.type === 'site') {
+        radius = o.radius
+        value = siteReward(o.role,jumper,p.style)
+        precision = true
       } else if (o.type === 'ring') value = 1.2 + world.level * 0.9 + p.style
       else if (o.type === 'box') {
-        if (p.magnet && p.magnet > arrivalTicks(routeLength(fork, road, p.d, o.d - magnetReach), speed)) continue
+        if (form === 'magnetic' || p.magnet && p.magnet > arrivalTicks(routeLength(fork, road, p.d, o.d - magnetReach), speed)) continue
         value = p.spare ? 0.85 : p.item ? 2.1 : 3.8
       } else if (ribbon && o.type === 'ramp' && (jumper || p.style > 0.6)) value += 3.2
       else if (road === scenic) {
         value += o.type === 'star' ? 1.6 : 0.35
         precision = true
       }
+      if (repair && (o.type === 'box' || o.type === 'boost')) value += 2.8
       for (let k = 0; k < lanes.length; k++) {
         const miss = Math.abs(lanes[k] - o.x)
         if (miss < radius) penalties[k] -= precision ? value - 3 * sq(miss) : value
@@ -318,10 +365,12 @@ export function planLine(world, p, air=conditions(world.track,p.d,world.tick,p.x
     for (let j = 0; j < rivals; j++) {
       const r = traffic[j]
       const gap = r.gap + r.closing * t
-      const effect = Math.abs(gap) < 4 ? 2.7 : gap > 5 && gap < reach - 1 && r.draft ? -0.49 : 0
+      const normal = Math.abs(gap) < 4 ? 2.7 : gap > 5 && gap < reach - 1 && r.draft ? -0.49 : 0
+      const effect = r.role ? formation(world,r.role,gap,t,normal) : normal
       if (!effect) continue
+      const width = effect > 0 ? r.width * scale : r.width
       for (let k = 0; k < lanes.length; k++) {
-        if (Math.abs(lanes[k] - r.x) < 0.28) penalties[k] += effect
+        if (Math.abs(lanes[k] - r.x) < width) penalties[k] += effect
       }
     }
     for (let k = 0; k < lanes.length; k++) next.cost[k] += penalties[k] / (1 + 0.7 * t)
@@ -334,7 +383,8 @@ export function planLine(world, p, air=conditions(world.track,p.d,world.tick,p.x
   return paths.first[best]
 }
 
-function useItem(w, p, turn, range, gap) {
+function useItem(w, p, turn, range, gap, pushing, core) {
+  if (w.format === 'leapfrog' && friendlyFire(w,p,range)) return false
   // A rising damage gauge is visible in every seat. React only after
   // the normal item delay, and spend a defence the driver already owns.
   const guard = p.item === 2 || p.item === 6
@@ -358,27 +408,30 @@ function useItem(w, p, turn, range, gap) {
     if (remaining && tossTicks - remaining >= 2 * planningInterval[w.level] &&
         Math.max(p.jump, p.shield, Math.abs(p.immune)) <= remaining) return true
   }
-  if (p.item === 1) return p.boost < 8 && (Math.abs(turn) < 0.55 || w.end - p.d < 145)
+  // The planetary entrance requires wheel contact. Save a jump for
+  // after the launch, unless it was already needed to dodge a warning.
+  if (core && jump) return false
+  if (p.item === 1) return p.boost < 8 && (Math.abs(turn) < (pushing ? .84 : .55) || w.end - p.d < 145)
   if (p.item === 3) return w.players.some((r) => visible(r, p, range))
   if (p.item === 4 || p.item === 10) return Math.abs(turn) > 0.5
   if (p.item === 5 && p.v > 24 && p.boost < 5 && !p.jump && Math.abs(turn) < 0.7) return true
   if (p.item === 6 && p.boost < 12) return true
   if (p.item === 7) return p.magnet < hz
-  if (p.item === 8) return w.players.some((r) => visible(r, p, range) && r.d - p.d < 48)
+  if (p.item === 8) return w.players.some((r) => near(r, p, range) && stormRange(p,r))
   if (p.item === 9 && !p.jump && p.v > 24 && Math.abs(turn) < 0.5) return true
   if (p.item === 11) return !p.jump && (p.v < 38 || Math.abs(turn) < 0.7)
   if (p.item === 12) return p.boost < 15 && !p.jump
   if (p.item === tournis) return !p.target && (w.tick - p.activeSince > 4 * hz || !!bottleTarget(w, p, range))
   if (p.item === 2 && w.players.some((r) => visible(r, p, range) && r.d - p.d < 30)) return true
   let danger = false
-  visibleObjects(
-    w,
-    p,
-    (o) => {
-      if ((o.route??0)===p.route && o.d > p.d && hazard(o.type) && o.owner !== p.id && Math.abs(o.x - p.x) < 0.35) danger = true
-    },
-    Math.min(27,range)
-  )
+  const horizon = Math.min(27,range)
+  const check = o => {
+    if ((o.route ?? 0) !== p.route || o.d <= p.d || o.owner === p.id) return
+    const margin = o.role === 'danger' ? o.radius + .06 : hazard(o.type) ? .35 : 0
+    if (Math.abs(o.x - p.x) < margin) danger = true
+  }
+  visibleObjects(w,p,check,horizon)
+  if (!danger && w.track.world) visibleWorldTargets(w,p,horizon,check)
   return danger
 }
 
@@ -417,9 +470,11 @@ export function botInput(w, p, air, out = {}, seat) {
   // Sight only affects planning, item use and a visible takeoff. Grip
   // and wind still apply every tick, even between decisions.
   const approach = gapAt(w.track, p.d, 58)
+  const site = w.track.world === 'orbit' && !p.route && nearSite(w.track,p.d)
+  const toCore = site?.kind === 'core' ? site.d - p.d : 0
   const ready = p.item && !p.stun &&
     w.tick - p.activeSince > reactionTicks[w.level] * (1.3 - 0.6 * skill)
-  air ??= planning || ready || approach
+  air ??= planning || ready || approach || toCore > 0
     ? conditions(w.track, p.d, w.tick, p.x, p.dazzle)
     : roadConditions(w.track, p.d, w.tick, p.x)
   // The kart reaches the ramp independently of how far its pilot sees.
@@ -435,9 +490,10 @@ export function botInput(w, p, air, out = {}, seat) {
   const turn = turnAt(w.track, p.d + 4, p.route, seat?.sample)
   const sliding = p.route === glacier && !p.jump && p.terrain === 2
   const catchSlide = sliding && Math.abs(p.x + 0.31 * p.lateral) > 0.82 && p.x * p.lateral > 0
+  const driftPerk = w.contest?.rule === 'spring' || w.contest?.rule === 'overcharge'
   const drift =
     (p.terrain === 0 && surfs(w)) ||
-    ((Math.abs(turn) > driftThreshold[w.level] - skill * 0.55 ||
+    ((Math.abs(turn) > driftThreshold[w.level] - skill * 0.55 - (driftPerk ? .29 : 0) ||
       (sliding && w.level > 0 && (p.charge || Math.abs(p.lateral) > 0.42))) &&
       p.v > 30 &&
       p.charge < 0.95 &&
@@ -452,7 +508,9 @@ export function botInput(w, p, air, out = {}, seat) {
       ? clamp((err * 6.3 + pull * 0.32) / 1.32, -1, 1)
       : clamp((err * 6.3 + pull) / turnRate(p.car, p.slide, p.brake, wet), -1, 1)
   // Ease off for learners and leave room to gain time through clean corners.
+  const pushing = w.contest && sprint(w,p)
   const target =
+    (pushing ? 3.8 : 0) +
     Math.max(20, 19.5 + 29 * skill + Math.min(0, skill - 0.42) * 7) +
     (w.level - 1) +
     p.style * 1.8 +
@@ -460,11 +518,12 @@ export function botInput(w, p, air, out = {}, seat) {
   const gap = approach && approach.start <= p.d + air.range ? approach : null
   // Drivers can anticipate a visible lip but have to reach it on their
   // own throttle. A curve or an impact can still cost them the jump.
-  const takeoff=gap?(requiredSpeed(gap)+6)/powerScale[w.power]:0
+  const core = toCore > 0 && toCore <= air.range && openView(w.track,p.d,toCore)
+  const takeoff = gap ? (requiredSpeed(gap) + 6) / powerScale[w.power] : core ? coreSpeed + 6 : 0
   out.steer = steer
   out.brake = path ? p.trim < 0 : catchSlide
   out.drift = path ? p.trim > 0 : p.jump ? botTrick(w, p) : !catchSlide && drift
   out.gas = Math.min(1, Math.max(target, takeoff) / topSpeed[p.car])
-  out.use = !!ready && useItem(w, p, turn, air.range, gap)
+  out.use = !!ready && useItem(w, p, turn, air.range, gap, pushing, core)
   return out
 }

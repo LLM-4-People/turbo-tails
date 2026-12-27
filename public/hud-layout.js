@@ -29,7 +29,7 @@ export function cueWidth({ W, belt, narrow }, k, y) {
 // seats while the viewport, controls and HUD preferences are stable.
 export function createHudLayout(window, signal) {
   const { document } = window
-  let area
+  let area, cameraButton
   // A half turn can move the cutout to the other side at the same size.
   const invalidate = () => { area = undefined }
   const orientation = window.screen?.orientation
@@ -39,17 +39,18 @@ export function createHudLayout(window, signal) {
   return (width, slot, touch, settings, lesson) => {
     const panel = touch && document.getElementById('touch')
     const visible = panel && !panel.hidden
+    // An eliminated driver can still orbit the camera with pedals hidden.
+    const camera = touch && !lesson && !(cameraButton ??= document.querySelector('#tools [data-go=camera]')).hidden
     const { hudScale, mapScale, minimap } = settings
     const { innerWidth: w, innerHeight: h } = window
     if (!area || area.w !== w || area.h !== h || area.width !== width ||
-        area.visible !== visible || area.lesson !== !!lesson || area.hudScale !== hudScale ||
+        area.visible !== visible || area.camera !== camera || area.lesson !== !!lesson || area.hudScale !== hudScale ||
         area.mapScale !== mapScale || area.minimap !== minimap) {
-      const camera = visible && !lesson
-      const tools = document.querySelector(camera ? '#tools [data-go=camera]' : '[data-go=pause]').getBoundingClientRect()
+      const tools = (camera ? cameraButton : document.querySelector('[data-go=pause]')).getBoundingClientRect()
       const style = window.getComputedStyle(document.documentElement)
       const inset = edge => parseFloat(style.getPropertyValue('--inset-' + edge)) || 0
       area = {
-        w, h, width, visible, lesson: !!lesson, hudScale, mapScale, minimap, seats: [],
+        w, h, width, visible, camera, lesson: !!lesson, hudScale, mapScale, minimap, seats: [],
         left: inset('left'),
         right: inset('right'),
         top: inset('top'),

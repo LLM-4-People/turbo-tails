@@ -43,19 +43,30 @@
 .map0,
 .map3,
 .map6,
-.map9 {
+.map9,
+.map14,
+.map18,
+.map22 {
   --view: 0%;
 }
 .map1,
 .map4,
 .map7,
-.map10 {
+.map10,
+.map12,
+.map17,
+.map20 {
   --view: 50%;
 }
 .map2,
 .map5,
 .map8,
-.map11 {
+.map11,
+.map13,
+.map15,
+.map16,
+.map19,
+.map21 {
   --view: 100%;
 }
 .map0,
@@ -121,7 +132,53 @@
     radial-gradient(circle at 19% 67%, #f7ffb2 0.1%, #d2ff7577 0.47%, transparent 1.35%),
     linear-gradient(164deg, #481076ac, #7824b453 51%, #271a79af), var(--vistas);
 }
+/* The new tracks share the landscape strips, with the same atmosphere
+   behind the live landmark, race wipe, cup list and podium. */
 .map12 {
+  --tone: #ffa975;
+  --panorama: linear-gradient(145deg, #c74878, #ffda8c91 42%, #55dcd789), var(--horizon);
+}
+.map13 {
+  --tone: #bd9aff;
+  --panorama: linear-gradient(158deg, #131550 16%, #563789ba 47%, #14779192), var(--horizon);
+}
+.map14 {
+  --tone: #73efcf;
+  --panorama: linear-gradient(163deg, #1558729c, #62ede850 51%, #ffc361aa 82%), var(--horizon);
+}
+.map15 {
+  --tone: #ff8def;
+  --panorama: linear-gradient(115deg, #de3184dc, #fe937188 40%, #428affbd 61%, #03ceb6af), var(--vistas);
+}
+.map16 {
+  --tone: #ff77a2;
+  --panorama: linear-gradient(137deg, #45168acd 25%, #e50c6fa6 60%, #fe9541b5), var(--horizon);
+}
+.map17 {
+  --tone: #ffcc6d;
+  --panorama: linear-gradient(120deg, #19266ab0 20%, #ffb06c84 48%, #5fe1fc7a 53%, #392363ce), var(--horizon);
+}
+.map18 {
+  --tone: #60edff;
+  --panorama: linear-gradient(145deg, #1b308fcc, #08708791 38%, #5f267cb0 60%, #dd2740bb), var(--vistas);
+}
+.map19 {
+  --tone: #ff9871;
+  --panorama: linear-gradient(178deg, #47268894 14%, #ff68655e 41%, #28327165 64%), var(--horizon);
+}
+.map20 {
+  --tone: #ffb34e;
+  --panorama: linear-gradient(156deg, #512c63b5, #ffab4477 48%, #944231c5), var(--vistas);
+}
+.map21 {
+  --tone: #cbff76;
+  --panorama: linear-gradient(154deg, #07755d91, #dff43553 55%, #139144a6), var(--vistas);
+}
+.map22 {
+  --tone: #71d2ff;
+  --panorama: linear-gradient(154deg, #267ad4b3, #64f8c445 43%, #894bcd8c 75%), var(--horizon);
+}
+.map-random {
   --tone: #ffcb3a;
   --panorama: linear-gradient(120deg, #404695, #158cca);
 }
@@ -597,6 +654,27 @@ dialog[data-screen='results'] {
   width:min(83cqw,79cqh);
   bottom:16%;
 }
+.partners .champion {
+  width: min(54cqw, 67cqh);
+  bottom: 22%;
+  left: calc(50% - min(22cqw, 32cqh));
+}
+.partners .champion + .champion {
+  left: calc(50% + min(22cqw, 32cqh));
+}
+.partners:has(:nth-child(3).champion) .champion {
+  width: min(41cqw, 60cqh);
+  left: calc(50% - min(30cqw, 42cqh));
+  bottom: 30%;
+}
+.partners .champion:nth-child(2):not(:last-child) {
+  left: 50%;
+  bottom: 23%;
+  z-index: 4;
+}
+.partners .champion:nth-child(3):last-child {
+  left: calc(50% + min(30cqw, 42cqh));
+}
 .companion {
   mask-image: linear-gradient(black 86%, transparent);
   bottom: 17%;
@@ -781,13 +859,13 @@ dialog[data-screen='results'] {
   text-align: center;
   color: var(--metal, #d1e4ff);
 }
-.standing:nth-child(2) {
+.standing[data-rank='1'] {
   --metal: var(--sun);
 }
-.standing:nth-child(3) {
+.standing[data-rank='2'] {
   --metal: #dcefff;
 }
-.standing:nth-child(4) {
+.standing[data-rank='3'] {
   --metal: #ffb277;
 }
 .standing .avatar {
@@ -802,6 +880,15 @@ dialog[data-screen='results'] {
   font-size: 0.66em;
   color: #c2ddff;
   font-weight: 560;
+}
+/* The second line identifies a partner even when the two rows land on
+   different pages. Keep both lines within the height of the portrait. */
+.teamRanks .standing span {
+  line-height: 1.08;
+}
+.teamRanks .standing small {
+  display: block;
+  font-size: max(0.66em, 9px);
 }
 .standing time {
   grid-column: 5;
@@ -849,7 +936,7 @@ dialog[data-screen='results'] {
   background: #102655;
   color: white;
 }
-.standing.mine:nth-child(2) {
+.standing.mine[data-rank='1'] {
   background: linear-gradient(120deg, #fff7ae -3%, #ffcf23 57%, #ffac1d);
   box-shadow:
     inset 0 0 0 1.5px #fff2ca,

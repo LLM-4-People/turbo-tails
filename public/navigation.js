@@ -96,9 +96,11 @@ function menuRows(screen, buttons) {
       select('footer button'),
     ].filter((row) => row.length)
   if (screen === 'setup' || screen === 'race-rules') {
+    if (screen === 'race-rules' && buttons.some(button => button.matches('.format-option')))
+      return [select('.carousel button'), ...paintedRows(select('.format-option')), select('footer button')]
     // Group the pointer arrows with their value, including when focus
     // transfers from an arrow back to the controller.
-    const owner = screen === 'setup' ? '.group,.commit' : '.carousel,footer'
+    const owner = screen === 'setup' ? '.group,.commit,[data-go=format]' : '.carousel,footer'
     const groups = new Map([[null, []]])
     for (const b of buttons) {
       const key = b.closest(owner)
@@ -142,7 +144,8 @@ export function destination(screen, buttons, current, direction) {
   if ((horizontal && row.length > 1) || rows.length === 1)
     return row[mod(row.indexOf(current) + step, row.length)]
   const next = rows[mod(i + step, rows.length)]
-  if (screen === 'race-rules') return next.find((b) => b.matches('.action,.browse')) || next[0]
+  if (screen === 'race-rules' && !next[0].matches('.format-option'))
+    return next.find((b) => b.matches('.action,.browse')) || next[0]
   if (screen === 'room' || screen === 'pair') {
     const chosen = next.find((b) => b.matches('.pitTab[aria-pressed=true],.pair-choice[aria-pressed=true],[data-primary]'))
     if (chosen) return chosen

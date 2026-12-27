@@ -40,7 +40,7 @@ async function fixture(t, options = {}, factory) {
 
 test('only the exact report schema enters the sink, once and in canonical order', async t => {
   const { entries, post } = await fixture(t)
-  const sample = { ...newReport(), mode: 'online', seconds: 92, padDrops: 1 }
+  const sample = { ...newReport(), mode: 'online', format: 'potato', circuit: reportSchema.circuit, seconds: 92, padDrops: 1 }
   const reversed = JSON.stringify(Object.fromEntries(Object.entries(sample).reverse()))
   assert.equal(await post([reversed.slice(0, 12), reversed.slice(12).padEnd(reportBytes - 12)], {
     'content-type': json + '; charset=UTF-8', 'sec-fetch-site': 'same-origin',
@@ -61,15 +61,42 @@ test('only the exact report schema enters the sink, once and in canonical order'
 
 test('older clients keep their exact schema and cannot mix fields between versions', async t => {
   const { entries, post } = await fixture(t)
-  const old = newReport(1)
-  old.frames = 210
-  old.slowFrames = 12
+  const old = { ...newReport(1), circuit: 11, frames: 210, slowFrames: 12 }
+  const timed = { ...newReport(2), circuit: 11, frames: 210, measuredFrames: 200 }
   const send = record => post(JSON.stringify(record))
-  assert.equal(await send(old), 204)
+  for (const sample of [old, timed]) {
+    assert.equal(await send(sample), 204)
+    assert.equal(await send({ ...sample, format: 'classic' }), 400)
+    assert.equal(await send({ ...sample, circuit: 12 }), 400)
+    assert.equal(await send({ ...newReport(), version: sample.version }), 400)
+  }
   assert.equal(await send({ ...old, measuredFrames: 0 }), 400)
   assert.equal(await send({ ...old, version: 2 }), 400)
-  assert.equal(await send({ ...newReport(), version: 1 }), 400)
-  assert.deepEqual(entries, [{ turboTails: old, build: 'development' }])
+  assert.equal(await send({ ...timed, version: 3 }), 400)
+  assert.equal(await send({ ...timed, measuredFrames: 211 }), 400)
+  assert.deepEqual(entries, [old, timed].map(turboTails => ({ turboTails, build: 'development' })))
+})
+
+test('only tutorials omit competition rules in the current version', () => {
+  for (const version of [1, 2]) {
+    const historical = { ...newReport(version), mode: 'tutorial' }
+    assert.ok(validReport(historical))
+    assert.equal(validReport({ ...historical, format: null }), false)
+  }
+  const tutorial = { ...newReport(), mode: 'tutorial' }
+  assert.equal(validReport(tutorial), false)
+  assert.ok(validReport({ ...tutorial, format: null }))
+  for (const mode of ['solo', 'split', 'online'])
+    assert.equal(validReport({ ...newReport(), mode, format: null }), false)
+})
+
+test('only named race formats fit the current schema and every record fits the byte budget', () => {
+  for (const format of ['split', 'Private text', ['potato'], 0, '__proto__'])
+    assert.equal(validReport({ ...newReport(), format }), false)
+  assert.equal(validReport({ ...newReport(), circuit: reportSchema.circuit + 1 }), false)
+  const longest = Object.fromEntries(Object.entries(reportSchema).map(([key, limit]) =>
+    [key, Array.isArray(limit) ? limit.toSorted((a, b) => String(b).length - String(a).length)[0] : limit]))
+  assert.ok(Buffer.byteLength(JSON.stringify(longest)) <= reportBytes)
 })
 
 test('timing counters are bounded by the frames and updates they describe', () => {

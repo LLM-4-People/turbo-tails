@@ -10,6 +10,7 @@ import { bodyFrame, joints, seatFrame } from './joints.js'
 import { resizeCanvas } from './programs.js'
 import { covered } from './raster.js'
 import { faceAxis, particlePlane } from './mesh.js'
+import { unpainted } from './world-art.js'
 import { skyParade } from './procession.js'
 
 const { size: atlasSize, roadsideX, iconRow, roadside } = atlasLayout
@@ -116,12 +117,14 @@ function pavement(buffer, art, m, road, color) {
   c.resetTransform()
   c.globalAlpha = 1
   const size = art.surfaces.width / 3
-  const index = m < 9 ? m : [0, 7, 3, 8][m - 9]
+  const deck = buffer.theme && (road || m === 6)
+  const index = deck && buffer.theme !== 'garden' ? 0 : m < 9 ? m : [0, 7, 3, 8][m - 9]
   const inset = 0.024 * size,
     width = size - 2 * inset
   c.fillStyle = '#' + color.toString(16).padStart(6, '0')
   c.fillRect(0, 0, 256, 512)
-  if (road) c.globalAlpha = m === 0 || m === 2 ? 0.39 : 0.64
+  if (deck) c.globalAlpha = road ? .26 : buffer.theme === 'garden' ? .51 : .17
+  else if (road) c.globalAlpha = m === 0 || m === 2 ? 0.39 : 0.64
   else if (m === 12) c.globalAlpha = 0.53
   else if (m >= 9) c.globalAlpha = 0.22
   else if (course === 11 || (course === 7 && m === 5)) c.globalAlpha = 0.32
@@ -139,6 +142,21 @@ function pavement(buffer, art, m, road, color) {
       256,
       256
     )
+  }
+  if (deck) {
+    c.resetTransform()
+    const theme = buffer.theme
+    if (theme === 'tiny' && !road) {
+      c.fillStyle = '#fff6ce'
+      c.globalAlpha = .71
+      for (let i = 0; i < 8; i++) c.fillRect((i%2)*128,64*i,128,64)
+    } else if (theme !== 'garden') {
+      c.fillStyle = '#' + art.daylight[course].trim.toString(16).padStart(6, '0')
+      c.globalAlpha = road ? .14 : .22
+      const spacing = theme === 'park' ? 32 : 128
+      for (let i = 0; i < 512; i += spacing) c.fillRect(0,i,256,2)
+      if (theme !== 'vinyl') c.fillRect(124,0,2,512)
+    }
   }
   if (road) {
     c.resetTransform()
@@ -168,10 +186,12 @@ function softwareScene(buffer, w, p, viewport, horizon, world, art, t, air, came
   prepare(buffer, art)
   const { document, studio, atlas, sheets, vectors, source, clipped, points: boundary, bill, ink, rgba } = buffer
   const { cast, raster, rasterFrame, raceShell } = studio
+  const paper = unpainted(w)
   const course = w.track.circuit
   if (buffer.course !== course) {
     buffer.roadTiles.length = buffer.terrain.length = 0
     buffer.course = course
+    buffer.theme = w.track.world
   }
   const { id } = w.track
   const { lens, immersion, bank: roll = 0 } = world
@@ -297,6 +317,12 @@ function softwareScene(buffer, w, p, viewport, horizon, world, art, t, air, came
             if (ice ? Math.abs(dx) > radius * z + v * spread : dx * side > 0) data = fringe
           }
           packed[i] = data[pavementIndex(u * k, v * k, data === marked)]
+          if (paper) {
+            // Keep the texture cache intact as colour returns over the lap.
+            const j = i * 4
+            const y = .2126 * pixels[j] + .7152 * pixels[j+1] + .0722 * pixels[j+2]
+            for (let h = j; h < j + 3; h++) pixels[h] += (y - pixels[h]) * paper
+          }
           depth[i] = z
         }
         continue
@@ -535,6 +561,12 @@ function softwareScene(buffer, w, p, viewport, horizon, world, art, t, air, came
     let faceR = (color >> 16) * gain
     let faceG = ((color >> 8) & 255) * gain
     let faceB = (color & 255) * gain
+    if (paper && m === -11) {
+      const y = .2126 * faceR + .7152 * faceG + .0722 * faceB
+      faceR += (y - faceR) * paper
+      faceG += (y - faceG) * paper
+      faceB += (y - faceB) * paper
+    }
     if (m === -64 && immersion) {
       faceR += (0.41 * faceR - faceR) * immersion
       faceG += (78 - 0.66 * faceG) * immersion
@@ -643,7 +675,7 @@ function softwareScene(buffer, w, p, viewport, horizon, world, art, t, air, came
   world.power = w.power
   world.sideLimit = (viewport * 0.54) / lens
   world.layout = environment(w.track, w.seed)
-  skyParade(quad, world, w, camera.turn, t, 1 - Math.max(air, immersion))
+  if (!w.track.world) skyParade(quad, world, w, camera.turn, t, 1 - Math.max(air, immersion))
   surroundings(draw, world, w, p, t, clamp(1 - Math.max(air, immersion) / 0.3, 0, 1))
   trackside = false
   const labels = drawActors(draw, world, w, p, t, camera, viewport, horizon, roll)
@@ -654,5 +686,5 @@ function softwareScene(buffer, w, p, viewport, horizon, world, art, t, air, came
     while (i >= 0 && pixels[i] === 255) i -= 4
   const sky = (Math.floor(i / (4 * width)) + 3) * 720 / height
   ctx.putImageData(frame, 0, 0)
-  return { surface, labels, sky }
+  return { surface, labels, sky, paper }
 }

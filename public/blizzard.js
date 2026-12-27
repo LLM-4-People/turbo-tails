@@ -1,3 +1,4 @@
+import { daylight } from './vista.js'
 import { channel, depth, glacier, roadHalfWidth } from './branches.js'
 import { bankLevel, bankLip, outerShore, projectedStrip, visibility } from './environment.js'
 import { bermHeight, bermStart, frozenLane, skiDepth } from './glacier.js'
@@ -27,7 +28,7 @@ const basins = [
   [0x49275a, 0x967fff, 0xff982f, 4, 22],
   [0x28387e, 0x65dab7, 0xc2ff5c, 3, 16],
 ]
-const basin = track => basins[track.circuit ?? track.id]
+const basin = ({ circuit, id }) => basins[circuit ?? id] ?? daylight[circuit].ice
 const temperate = [0, 0, 0]
 export function glacierSky(track, f, d) {
   if (f?.kind !== glacier) return temperate

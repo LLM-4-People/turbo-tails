@@ -43,6 +43,20 @@ test('a pursuer can pass over or beside the driver without fading', () => {
   }
 })
 
+test('a close pursuer clears the player silhouette without losing unobstructed side passes', () => {
+  // Contact centres from the Tiny Trouble opening at tick 79, in metres.
+  const driver = [-.3574, -6.25, 11.5046]
+  const rival = [1.9729, -6.25, 9.1508]
+  const overlap = racerVisibility(driver, rival)
+  assert.ok(overlap > 0 && overlap < .2)
+  assert.equal(racerVisibility(driver, rival, .72, .72), 1)
+  assert.ok(racerVisibility(driver, rival, 1.32, 1.32) < overlap)
+  for (const side of [-1, 1]) {
+    const clear = [driver[0] + side * 3.1, rival[1], rival[2]]
+    assert.equal(racerVisibility(driver, clear), 1)
+  }
+})
+
 test('nameplates remain above side-by-side rivals and respect visibility and route changes', () => {
   const p = { d: 45, route: 1 }
   const r = { ...p }

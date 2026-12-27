@@ -27,6 +27,7 @@ import { frontAt, weatherTypes, sandstorm, fire } from './weather.js'
 import { gapAt, requiredSpeed } from './gaps.js'
 import { protectedDriver, warningAt, warningLead } from './perils.js'
 import { fillSymbol as fill, passages, routeChoices, routeColor } from './route-map.js'
+import { shortcutStatus } from './shortcut.js'
 
 const rain =
   'M-11 2A7 7 0 1 1-9-12A10 10 0 0 1 10-9A6 6 0 0 1 11 2ZM-9 5H-5L-9 13H-13ZM0 5H4L0 16H-5ZM9 5H13L9 13H5Z'
@@ -66,11 +67,12 @@ function badge(c, pens, x, hue, shape) {
   c.restore()
 }
 
-function directions(c, pens, fork, p, compact = false) {
+function directions(c, pens, fork, p, detour, compact = false) {
   const { label, gradient, ink } = pens
   // Match the actual gate, including its choice for a centred kart.
-  const lane = gateSide(p.x, fork.side)
+  const lane = detour ? -fork.side : gateSide(p.x, fork.side)
   for (const { side, short, color: hue, marker, distance, detail, brief } of routeChoices(fork)) {
+    if (short && detour) continue
     const lit = side === lane
     const dark = short ? '#ff9621' : '#08afef'
     const face = lit ? ink : hue
@@ -288,6 +290,7 @@ export function routeCard(c, w, p, header, H, W, touch, pens, slot = 0, pad) {
   const lead = forecast && !danger && !jump ? pace * approach : fullLead
   const choose = !p.route && fork && p.d < fork.start && fork.start - p.d <= lead
     && Math.floor(p.d / track.length) === Math.floor(fork.start / track.length)
+  const detour = choose && shortcutStatus(w, fork)?.remaining === 0
   if (!p.rescue && !choose && !learn && !stream && !frozen && !jump && !danger && !forecast) return null
   const scale = W < 1000 ? clamp(H / 790, 1, Math.min(1.26, W / 500)) : clamp((W - 624) / 444, 0.83, 1.05)
   c.save()
@@ -323,7 +326,7 @@ export function routeCard(c, w, p, header, H, W, touch, pens, slot = 0, pad) {
     label(c, tr(words.meters, Math.ceil(distance)), 106, 0, 29, ink, 'center', 0, true, 100)
   } else if (choose) {
     enter((p.d + lead - fork.start) / 14)
-    directions(c, pens, fork, p)
+    directions(c, pens, fork, p, detour)
   } else if (learn) {
     enter((p.d + voyageLead - voyage.start) / 14)
     controls(c, pens, voyage, p.d, touch, slot, pad)
@@ -356,7 +359,7 @@ export function routeCard(c, w, p, header, H, W, touch, pens, slot = 0, pad) {
   // Keep the two choices below it until the full arrows can take over.
   if (choose && !p.rescue && (jump || danger)) {
     c.translate(0, 51)
-    directions(c, pens, fork, p, true)
+    directions(c, pens, fork, p, detour, true)
     height += 36
   }
   c.restore()

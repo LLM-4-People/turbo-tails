@@ -4,7 +4,7 @@ import { packetView, floatBytes } from './binary.js'
 
 // Bump both encodings together whenever the same seed and inputs would
 // simulate differently. A stale tab must never predict the wrong road.
-export const raceProtocol = 'turbo-tails.v4'
+export const raceProtocol = 'turbo-tails.v5'
 export const textProtocol = raceProtocol + '.json'
 
 // Frequent effects take one byte. Unknown strings are
@@ -35,6 +35,16 @@ const parked = 192
 const { initial, codec, optional, finish, dazzle } = kartLayout(timer, counter, position, effect)
 const immediate = 192, escape = 255
 const ageLimit = (escape - immediate) << 8
+
+// World interactions and objectives are independent, optional integer
+// vectors. Bound each before allocation, including on the JSON transport.
+const vectorLimit = 4096
+const hasLiving = 1, hasMode = 2, trapShift = 2
+function checkVector(values) {
+  if (!Array.isArray(values) || values.length > vectorLimit) throw new RangeError('Invalid vector size')
+  for (const value of values)
+    if (!Number.isSafeInteger(value)) throw new RangeError('Invalid vector value')
+}
 
 class Writer {
   constructor() {
@@ -75,11 +85,11 @@ class Writer {
   // Use a signed varint only if reversing it gives exactly the input.
   // Photo finishes, unsnapped prize physics and large input sequence
   // numbers can all take the full float64 escape without rounding.
-  value(x, scale = 1) {
+  value(x, scale = 1, offset = 0) {
     if (typeof x === 'number') {
       if (Object.is(x, -0)) return this.byte(1)
-      const n = Math.round(x * scale)
-      if (n / scale === x && Math.abs(n) < 0x40000000)
+      const n = Math.round((x - offset) * scale)
+      if (n / scale + offset === x && Math.abs(n) < 0x40000000)
         return this.uint(4 + ((n << 1) ^ (n >> 31)))
       this.byte(0)
       this.float(x)
@@ -95,6 +105,22 @@ class Writer {
     if (this.offset + floatBytes > this.data.length) this.grow()
     this.view.setFloat64(this.offset, x)
     this.offset += floatBytes
+  }
+  // A full frame skips zero runs. Linked frames skip unchanged runs, then
+  // send small increments for moving Echo poses or ticking objectives.
+  vector(values, prior) {
+    checkVector(values)
+    const linked = Array.isArray(prior) && prior.length === values.length
+    this.uint(values.length * 2 + Number(linked))
+    let i = 0
+    while (i < values.length) {
+      const same = Object.is(values[i], linked ? prior[i] : 0)
+      let end = i + 1
+      while (end < values.length && Object.is(values[end], linked ? prior[end] : 0) === same) end++
+      this.uint((end - i - 1) * 2 + Number(!same))
+      if (same) i = end
+      else for (; i < end; i++) this.value(values[i], 1, linked ? prior[i] : 0)
+    }
   }
   record(object, previous, priorMask) {
     let mask = 0
@@ -248,19 +274,38 @@ class Reader {
     for (let i = this.uint(); i; i--) s += String.fromCharCode(this.uint())
     return s
   }
-  value(scale = 1) {
+  value(scale = 1, offset) {
     const tag = this.uint()
     if (!tag) return this.float()
     if (tag === 1) return -0
+    if (offset !== undefined && tag < 4) throw new RangeError('Invalid vector tag')
     if (tag === 2) return this.text()
     if (tag === 3) return this.record()
     const n = tag - 4
-    return ((n >>> 1) ^ -(n & 1)) / scale
+    return ((n >>> 1) ^ -(n & 1)) / scale + (offset ?? 0)
   }
   float() {
     const x = this.view.getFloat64(this.offset)
     this.offset += floatBytes
     return x
+  }
+  vector(prior) {
+    const tag = this.uint()
+    const size = tag >>> 1
+    const linked = tag & 1
+    if (size > vectorLimit || (linked && (!Array.isArray(prior) || prior.length !== size)))
+      throw new RangeError('Invalid vector base')
+    const values = linked ? prior.slice() : Array(size).fill(0)
+    let i = 0
+    while (i < size) {
+      const run = this.uint()
+      const end = i + 1 + (run >>> 1)
+      if (end > size) throw new RangeError('Invalid vector run')
+      if (run & 1) for (; i < end; i++) values[i] = this.value(1, values[i])
+      else i = end
+    }
+    checkVector(values)
+    return values
   }
   record(previous) {
     const code = this.uint()
@@ -350,10 +395,10 @@ const seatMask = hasBall - 1
 // outlive the next frame while one or more sockets drain.
 export function createStateEncoder() {
   const writer = new Writer()
-  return (state, since) => encodeState(writer, state, since)
+  return (state, since, prior) => encodeState(writer, state, since, prior)
 }
 
-function encodeState(w, state, since) {
+function encodeState(w, state, since, prior) {
   const { cars, tick, pace, nextBall, deadline, done, ball, traps, ack } = state
   if (cars.length > seatMask || !cars.length) throw new RangeError('Invalid race size')
   w.offset = 0
@@ -390,9 +435,14 @@ function encodeState(w, state, since) {
     start = traps.length
     while (start && traps[start - 1].expires - trapTicks(traps[start - 1].type) > since) start--
   }
-  w.uint(traps.length - start)
+  const living = state.living !== undefined
+  const mode = state.mode !== undefined
+  w.uint(((traps.length - start) << trapShift) | (living ? hasLiving : 0) | (mode ? hasMode : 0))
   let priorMask
   for (let i = start; i < traps.length; i++) priorMask = w.record(traps[i], traps[i - 1], priorMask)
+  const base = linked && prior?.tick === since ? prior : null
+  if (living) w.vector(state.living, base?.living)
+  if (mode) w.vector(state.mode, base?.mode)
   return w.data.slice(0, w.offset)
 }
 
@@ -424,15 +474,25 @@ export function decodeState(data, previous) {
   for (let i = 0; i < count; i++) cars.push(r.car(tick, i ? cars[i - 1] : initial, elapsed && previous.cars[i]))
   const ball = flags & hasBall ? r.record() : null
   const traps = elapsed && previous.traps.length ? activeTraps(previous.traps, tick) : []
-  for (let i = r.uint(); i; i--) traps.push(r.record(traps[traps.length - 1]))
-  if (r.offset !== r.view.byteLength) throw new RangeError('Trailing state data')
+  const extra = r.uint()
+  for (let i = extra >>> trapShift; i; i--) traps.push(r.record(traps[traps.length - 1]))
   const state = { type: 'state', tick, pace, ball, nextBall, traps, deadline, done: !!(flags & finished), cars }
   if (ack) state.ack = ack
+  const base = elapsed ? previous : null
+  if (extra & hasLiving) state.living = r.vector(base?.living)
+  if (extra & hasMode) state.mode = r.vector(base?.mode)
+  if (r.offset !== r.view.byteLength) throw new RangeError('Trailing state data')
   return state
 }
 
 export function readPacket(data, binary = typeof data !== 'string', previous) {
-  return binary ? decodeState(data, previous) : JSON.parse(data)
+  if (binary) return decodeState(data, previous)
+  const packet = JSON.parse(data)
+  if (packet?.type === 'state') {
+    if (packet.living !== undefined) checkVector(packet.living)
+    if (packet.mode !== undefined) checkVector(packet.mode)
+  }
+  return packet
 }
 
 // Own the reference within one ordered socket. New connections and new

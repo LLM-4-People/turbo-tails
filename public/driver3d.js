@@ -194,11 +194,20 @@ export function players(gl, loc, cast, raceShell) {
   const saved=new WeakMap()
   function buffer(mesh){
     const existing=saved.get(mesh)
-    if(existing)return existing
+    if(existing){
+      if(mesh.streamVertices){
+        // Animated landmarks share one studio buffer. Replace only the
+        // live prefix and keep every static driver and kart resident.
+        gl.bindBuffer(gl.ARRAY_BUFFER,existing.vbo)
+        gl.bufferSubData(gl.ARRAY_BUFFER,0,mesh.vertices,0,mesh.streamVertices*vertexStride)
+      }
+      return existing
+    }
     const vao=gl.createVertexArray()
     gl.bindVertexArray(vao)
-    gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer())
-    gl.bufferData(gl.ARRAY_BUFFER,mesh.vertices,gl.STATIC_DRAW)
+    const vbo=gl.createBuffer()
+    gl.bindBuffer(gl.ARRAY_BUFFER,vbo)
+    gl.bufferData(gl.ARRAY_BUFFER,mesh.vertices,mesh.streamVertices?gl.DYNAMIC_DRAW:gl.STATIC_DRAW)
     const bytes = Float32Array.BYTES_PER_ELEMENT
     let offset = 0
     for (let i = 0; i < 3; i++) {
@@ -210,7 +219,7 @@ export function players(gl, loc, cast, raceShell) {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer())
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,meshIndices(mesh),gl.STATIC_DRAW)
     gl.bindVertexArray(null)
-    const item={vao,count:mesh.indexCount}
+    const item={vao,vbo,count:mesh.indexCount}
     saved.set(mesh,item)
     return item
   }
@@ -238,7 +247,7 @@ export function players(gl, loc, cast, raceShell) {
         gl.uniform1f(opacity,alpha)
         previous = alpha
       }
-      gl.drawElements(gl.TRIANGLES,mesh.count,gl.UNSIGNED_SHORT,0)
+      gl.drawElements(gl.TRIANGLES,asset?.streamVertices?asset.streamVertices*1.5:mesh.count,gl.UNSIGNED_SHORT,0)
     }
     if(clip)gl.uniform1i(clipLocation,false)
     gl.bindVertexArray(null)

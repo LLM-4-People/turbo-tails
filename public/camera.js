@@ -14,6 +14,7 @@ import { conditions } from './weather.js'
 import { visualDefaults } from './visual-options.js'
 import { instance } from './instance.js'
 import { vectorAt } from './mesh.js'
+import { coilView, coilLens, magneticRoad, orbitPoint, orbitRow } from './gravity.js'
 
 const lateral = (p, line) => p.x * roadHalfWidth * (line?.scale ?? 1) * recoveryPan(p)
 // Grade each corner by its location. A wider split needs a longer radius
@@ -36,7 +37,10 @@ export function cameraFor(track, p, settings = visualDefaults, seat) {
   const { length } = bend
   const angle = instance(track, angles, turnAngles)
   const heightAt = u => elevation(track, u)
-  const pitch = (heightAt(d + 16) - heightAt(d - 10)) / 26 + (line?.slope ?? 0) * .86
+  // A long grid can reach back into the previous lap's last hill. Land
+  // the crane level, then ease in the surveyed slope after the beam.
+  const grade = (heightAt(d + 16) - heightAt(d - 10)) / 26 + (line?.slope ?? 0) * .86
+  const pitch = d < 16 ? grade * smooth(d / 16) : grade
   // Add the arm's local heading to the panorama. Its tangent vanishes
   // at either mouth, so the skyline rejoins the main road in phase.
   const turn = angle[mod(Math.floor(d), length)] + Math.floor(d / length) * angle[length] +
@@ -100,6 +104,10 @@ export function raceView(w, p, camera, viewport, ascent, history, pool) {
   world.skyline = skyline
   world.horizon = rig?.horizon ?? skyline
   world.bank = world.bend * view.roll * world.cos + swayRoll * (camera.sway ?? 0)
+  if (world.coil) {
+    world.horizon = mix(world.horizon, 316, world.coil.tilt)
+    world.lens = coilLens(world, p, viewport)
+  }
   world.zoom = speed.zoom
   return world
 }
@@ -246,6 +254,8 @@ export function chaseFrame(view, width, focal, boom, skyline, ground, camera) {
 export function projector(w, p, camera, lens, viewport, rise, view, rig, pool) {
   view ??= stabilizeChase(chaseMotion(p), camera.chase?.movement)
   const { track } = w
+  const sphere = track.world === 'orbit'
+  const magnetic = track.world === 'magnetic'
   const { heightAt, pitch, line } = camera
   const { yaw = 0, sin = 0, cos = 1, orbit = false, weight = 0 } = rig ?? {}
   const base = heightAt(p.d) + (line?.y ?? 0) + (camera.deck ?? deckLift(track, p.d))
@@ -264,14 +274,22 @@ export function projector(w, p, camera, lens, viewport, rise, view, rig, pool) {
   // stays visible. Ease in below neutral and leave upward trim free.
   const sink = line?.wing && p.altitude < 0 ? p.altitude * smooth(-2 * p.altitude) : 0
   const follow = .79 + .21 * weight
-  const chase = height + (hoverHeight(p) + (line?.lift ?? 0)) * follow + sink * (1 - follow) +
+  const lift = (hoverHeight(p) + (line?.lift ?? 0)) * follow
+  const chase = height + lift + sink * (1 - follow) +
     radius / lens * 100 * rise * (1 - weight)
-  const eye = camera.flyover ? camera.flyover.eye + (chase - camera.flyover.eye) * (camera.flyover.land ?? 0) : chase
-  const center = cameraCenter(p, line, camera.exhibit, camera.replay, lens, viewport,
+  let eye = camera.flyover ? camera.flyover.eye + (chase - camera.flyover.eye) * (camera.flyover.land ?? 0) : chase
+  let center = cameraCenter(p, line, camera.exhibit, camera.replay, lens, viewport,
     camera.flyover && !camera.flyover.grid ? undefined : radius)
   // Keep the kart on the same depth plane throughout the transition.
   // Follow its original lateral framing until the orbit takes over.
-  const anchor = orbit ? (line?.center ?? 0) + (camera.lateral ?? lateral(p, line)) : center
+  let anchor = orbit ? (line?.center ?? 0) + (camera.lateral ?? lateral(p, line)) : center
+  const coil = magnetic && !camera.flyover && !camera.exhibit && coilView(track, p, eye, lift, center, anchor)
+  if (coil) {
+    anchor = coil.anchor
+    center = coil.center
+    eye = coil.eye
+    lens *= 1 - .17 * coil.tilt
+  }
   const bias = (anchor - center) * (1 - weight)
   const bankLimit = 10
   const banking = .094
@@ -313,6 +331,7 @@ export function projector(w, p, camera, lens, viewport, rise, view, rig, pool) {
       q.s = Math.sin(angle - yaw)
       q.c = Math.cos(angle - yaw)
       q.slope = curvature * banking
+      if (sphere) orbitRow(q, x, v, sin, cos)
       x += direction * Math.sin(a)
       z += direction * Math.cos(a)
       angle = clamp(angle + k, -1.29, 1.29)
@@ -333,6 +352,11 @@ export function projector(w, p, camera, lens, viewport, rise, view, rig, pool) {
     out.s = a.s + (b.s - a.s) * k
     out.c = a.c + (b.c - a.c) * k
     out.slope = a.slope + (b.slope - a.slope) * k
+    if (sphere) {
+      out.nx = mix(a.nx, b.nx, k)
+      out.ny = mix(a.ny, b.ny, k)
+      out.nz = mix(a.nz, b.nz, k)
+    }
     return out
   }
   // Wide mountains and the outer deck can exceed a bend's turning
@@ -357,7 +381,9 @@ export function projector(w, p, camera, lens, viewport, rise, view, rig, pool) {
   function point(q, x, y, out, banked) {
     const arm = x + (banked - x) * q.spread
     out[1] = q.y + y - banked * q.slope
-    return offset(q, x, arm, out)
+    offset(q, x, arm, out)
+    if (sphere) orbitPoint(q, out)
+    return out
   }
   function at(d, x, y = 0, out = vectorAt(vectors, cursor++)) {
     return point(sample(d), x, y, out, clamp(x, -bankLimit, bankLimit))
@@ -377,8 +403,10 @@ export function projector(w, p, camera, lens, viewport, rise, view, rig, pool) {
   const grade = pitch * .24
   const across = orbit ? -bank * cos - grade * sin : -bank
   const along = orbit ? grade * cos - bank * sin : grade
+  const coilRoad = magnetic ? magneticRoad(w, at) : undefined
   return {
-    ...bounds, at, vergeAt, frame, offset, bend, bankLimit, extra: line?.extra,
+    ...bounds, at: coilRoad?.at ?? at, vergeAt, frame, offset, bend, bankLimit, extra: line?.extra,
+    sphere, coilRoad, coil,
     lens, rear, radius, eye, yaw, sin, cos, orbit,
     plane: [-eye - along * radius - (bank + across) * bias, across, along],
     sea: -base - eye + shift - 1.56,

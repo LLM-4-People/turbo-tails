@@ -5,6 +5,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import manifest from '../package.json' with { type: 'json' }
+import { routes } from '../public/catalog.js'
+import { hz } from '../public/chassis.js'
+import { contestTuning } from '../public/contest.js'
+import * as words from '../public/dictionary.js'
+import { minimumLaps, raceFormats } from '../public/race-rules.js'
 import { documents, produceDocs } from '../scripts/docs.js'
 
 test('the README opens the Pages demo before offering the full server', () => {
@@ -19,6 +24,7 @@ test('the README opens the Pages demo before offering the full server', () => {
   assert.equal(action[1], demo.href)
   assert.match(action[2], /^Play/)
   assert.match(lead, /No installation/)
+  assert.ok(lead.includes(words.nameTinyTrouble) && lead.includes(words.formatPotato[1]))
   assert.ok(play.includes('](' + demo.href + ')'))
   assert.match(play, /Quick race.*solo/)
   assert.match(play, /Split screen.*title screen/)
@@ -27,9 +33,32 @@ test('the README opens the Pages demo before offering the full server', () => {
   assert.match(play, /globe.*Settings → General → Language/)
   assert.doesNotMatch(play, /Multiplayer|Docker|Node\.js/)
   assert.match(host, /Online rooms require the full server/)
+  assert.match(host, /After a server update.*refresh.*multiplayer protocol/)
   assert.match(host, /Multiplayer → Split screen/)
   assert.ok(host.includes('/releases/latest/download/' + manifest.name + '.zip'))
   assert.match(host, /docker run /)
+})
+
+test('the play guide follows the race formats, timing rules and interactive circuits', () => {
+  const [, render] = documents.find(([file]) => file === 'README.md')
+  const guide = render(join(import.meta.dirname, '..')).split('### Race formats')[1].split('## Controls')[0]
+  const rules = {
+    elimination: contestTuning.eliminationTicks / hz,
+    potato: contestTuning.potatoTicks / hz,
+    echo: minimumLaps({ format: 'echo' }),
+  }
+  for (const [key, [[, name], [, hint]]] of Object.entries(raceFormats)) {
+    const text = hint.replaceAll('{0}', rules[key])
+    assert.ok(guide.includes('| ' + name + ' | ' + text), name)
+  }
+  assert.ok(guide.includes('Fast-forward starts ' + contestTuning.spectatorDelay / hz + ' seconds'))
+  assert.ok(guide.includes(contestTuning.spectatorMax + '× speed'))
+  assert.doesNotMatch(guide, /undefined|NaN|\{\d+\}/)
+  for (const { name, length, tip, world } of routes) {
+    if (!world) continue
+    const [, english] = Object.values(words).find(row => Array.isArray(row) && row[0] === tip)
+    assert.ok(guide.includes('| ' + name + ' | ' + length / 1000 + ' km | ' + english + ' |'), name)
+  }
 })
 
 test('generated pages link to real files and game screenshots in this checkout', () => {

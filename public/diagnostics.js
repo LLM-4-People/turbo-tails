@@ -134,7 +134,11 @@ export function raceDiagnostics(window, session, touch, localPlay, signal) {
     record.renderer = surface && !surface.hidden ? 'webgl' : 'canvas'
     if (audio.samplesMissing || audio.audioState() === 'unavailable') count('audioErrors')
     const results = meter.finish(world)
-    record.outcome = reason === 'finish' && !world.lesson && record.progress < 100 ? 'timeout'
+    // An elimination or sole survivor ends a race away from the timing beam.
+    // A straggler still chasing a physical finisher can instead time out.
+    const out = world.format === 'elimination' && world.contest.out
+    const elimination = out && (out[slot] || out.every((tick, id) => tick || id === slot))
+    record.outcome = reason === 'finish' && !world.lesson && !elimination && record.progress < 100 ? 'timeout'
       : reason === 'close' && error ? 'error' : reason
     record = meter = undefined
     journal.append(results, allowed)

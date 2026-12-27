@@ -11,6 +11,7 @@ import { sessionBrowser } from './session-browser.js'
 import { loadingBrowser } from './loading-browser.js'
 import { selectionBrowser } from './selection-browser.js'
 import { raceRulesBrowser } from './race-rules-browser.js'
+import { expansionBrowser } from './expansion-browser.js'
 import { nativeDefinition } from '../public/visual-options.js'
 import { uhdBrowser, uhdOptions } from './uhd-browser.js'
 import { uhdView } from '../scripts/frame-meter.js'
@@ -941,6 +942,7 @@ async function setupChecks() {
   await loadingBrowser({page,go,wait})
   await selectionBrowser({page,go,wait})
   await raceRulesBrowser({page,go,wait})
+  await expansionBrowser({ page: racePage, go, wait })
 }
 async function settingsChecks() {
   const api = { page, go, wait }

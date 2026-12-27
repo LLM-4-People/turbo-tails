@@ -19,7 +19,7 @@ function clearance(a, b) {
 
 const seed = 4321
 const tracks = circuits.map((_, circuit) => makeTrack(seed, circuit))
-  .filter(track => track.circuit > track.id)
+  .filter(track => track.circuit > track.id && !track.world)
 
 test('new course landmarks span a lap, fit their reserved sites and leave headroom', () => {
   const kinds = new Set()

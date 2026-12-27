@@ -1,3 +1,4 @@
+import { routes } from './catalog.js'
 import { finishCoast } from './replay.js'
 import { instance, instanceBy } from './instance.js'
 import { mix, partitionPoint, sides, smooth, tau } from './math.js'
@@ -76,26 +77,33 @@ export function visibleRacer(r, p, rear, tick, replay, world) {
 
 // Reproject the local driver's silhouette onto the foreground object.
 // Measure from the cockpit, even when the vehicle leaves the pavement.
-const cockpit = 1.95
-export function obstruction(focus, x, y, z, radius) {
-  if (z <= 0 || z >= focus[2]) return 0
+export const cockpit = 1.95
+function separation(focus, x, y, z, radius, scale, height) {
   const ratio = z / focus[2]
   const dx = x - focus[0] * ratio
-  const dy = y - (focus[1] + cockpit) * ratio
-  const separation = Math.max(Math.abs(dx), Math.abs(dy) * .68) / (radius + ratio)
-  return (1 - smooth((separation - .5) / .91)) * smooth((focus[2] - z - .46) / 2.84)
+  const dy = y - (focus[1] + height * scale) * ratio
+  return Math.max(Math.abs(dx), Math.abs(dy) * .68) / (radius + ratio * scale)
+}
+
+export function obstruction(focus, x, y, z, radius) {
+  if (z <= 0 || z >= focus[2]) return 0
+  const distance = separation(focus, x, y, z, radius, 1, cockpit)
+  return (1 - smooth((distance - .5) / .91)) * smooth((focus[2] - z - .46) / 2.84)
 }
 
 // Hand back to the chase view continuously when recentering the arm.
 export const orbitCoverage = (sin, blocked) => 1 - blocked * Math.min(1, 3 * Math.abs(sin))
 
-// Both points are tyre contact centres in camera space. A side-by-side
-// rival stays solid until it leaves the image.
-export function racerVisibility(focus, rival) {
+// Both points are tyre contacts in camera space, or projected cockpits
+// with zero height on curved walls. A clear side pass stays fully solid.
+export function racerVisibility(focus, rival, scale = 1, other = 1, height = cockpit) {
   const rear = focus[2], z = rival[2]
   if (z <= nearPlane) return 0
   if (z >= rear) return 1
-  return smooth((z - nearPlane) / 1.5) * (1 - .8 * obstruction(focus, rival[0], rival[1] + cockpit, z, 1))
+  // Include both shoulders at the pursuer's depth.
+  const distance = separation(focus, rival[0], rival[1] + height * other, z, other, scale, height)
+  const overlap = smooth((1.45 - distance) / .205) * smooth((rear - z - .32) / 2)
+  return smooth((z - nearPlane) / 1.5) * (1 - .985 * overlap)
 }
 
 // Sharing a row is exactly when two identical karts need their names.
@@ -223,7 +231,25 @@ function plan(track, seed) {
     foundations.add(site)
     sites.push(site)
   }
-  if (id >= 3) {
+  if (track.world) {
+    // The stage leaves room for the grid and spectator terraces. Reserve
+    // both the model footprint and its cast shadow before growing the banks.
+    let i = 0
+    for (const gate of gates) {
+      let side = (rand() < .5 ? 1 : -1) * track.direction
+      for (const offset of [38, 74, 119, 166, 213, 258]) {
+        const d = gate + offset + Math.floor(rand() * 6) - 3
+        if (d > length - 40) continue
+        const seed = Math.floor(rand() * 0xffffffff) + 1
+        const x = offset < 50 ? 31 : 24
+        sites.push({ d, side, i, seed, kind: 'landmark', x, height: 20, radius: 13 })
+        if (offset >= 74 && i % 2)
+          sites.push({ d: d + 16, side: -side, i, seed, kind: 'garden', x: 17, height: 3, radius: 5 })
+        i++
+        side = -side
+      }
+    }
+  } else if (id >= 3) {
     const sizes = [
       [12, 6, 12],
       [17, 6, 10],
@@ -356,6 +382,12 @@ export function visibleSites({ sites }, length, start, end, visit) {
 // Material choices and cross sections at the open edge of each biome.
 // Both racing surfaces and chasm walls close on these same shores.
 const edges = circuits.map((_, course) => {
+  if (routes[course].world) {
+    // The texture follows the course, including the shared edge of
+    // shortcuts. Save ocean and lava materials for real terrain patches.
+    return { world: routes[course].world, course, taper: 11, verge: 6, tint: 0xffffff, beach: 6, beachTint: 0xffffff,
+      floor: 6, shelf: -1.73, seaLevel: false }
+  }
   const id = biomeFor(course)
   const oasis = course === 7
   const city=id===2, desert=id===1 || id===4, polar=id===3, fire=id===4

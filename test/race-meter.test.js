@@ -7,12 +7,23 @@ import { createGame, racePlace, standings } from '../public/game.js'
 import { snapshot, restore } from '../public/protocol.js'
 import { raceMeter } from '../public/race-meter.js'
 import { frameGroups, frameStages, newReport, reportSchema, validReport } from '../public/race-report.js'
-import { hz } from '../public/track.js'
+import { raceFormats } from '../public/race-rules.js'
+import { circuits, hz } from '../public/track.js'
 
 function check(report, values) {
   assert.ok(validReport(report))
   for (const [key, expected] of Object.entries(values)) assert.equal(report[key], expected, key)
 }
+
+test('the resolved circuit and race format are independent of how players join', () => {
+  const circuit = circuits.length - 1
+  for (const format of Object.keys(raceFormats)) {
+    const world = createGame(310, { circuit, format }, [{}, {}])
+    const report = { ...newReport(), mode: 'split' }
+    raceMeter(report, world).finish(world)
+    check(report, { mode: 'split', circuit, format })
+  }
+})
 
 test('capture the chosen seat, resolved circuit and original grid, including a photo finish', () => {
   const w = createGame(123, { laps: 4, power: 2, level: 2, racers: 7 }, [{}, { car: 3, skin: 2 }])
@@ -31,7 +42,7 @@ test('capture the chosen seat, resolved circuit and original grid, including a p
   meter.confirm(w)
   assert.equal(meter.finish(w), report)
   check(report, {
-    mode: 'online', locale: 'es', pauses: 2, starters: 7, humans: 2,
+    mode: 'online', format: 'classic', locale: 'es', pauses: 2, starters: 7, humans: 2,
     circuit: w.track.circuit, laps: 4, power: 2, level: 2, car: 3, driver: 2,
     place: 2, progress: 100, finishMs: Math.round(120.25 * 1000 / hz),
     drifts: 1, collisions: 0, seconds: 0, frames: 0,

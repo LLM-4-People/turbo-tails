@@ -44,7 +44,7 @@ test('attempts, overlapping incidents and repeated events use explicit, separate
     entry({ outcome: 'disconnect', mode: 'online', networkWaitMs: 240, socketDrops: 2, reconnects: 1 }),
     entry({ outcome: 'finish', mode: 'online', networkStalls: 2 }),
     entry({ outcome: 'timeout', mode: 'solo' }),
-    entry({ outcome: 'error', mode: 'tutorial' }),
+    entry({ outcome: 'error', mode: 'tutorial', format: null }),
   ])
   const summary = plain(html.slice(html.indexOf('<body>'), html.indexOf('<main>')))
   assert.match(summary, /8 race attempts/)
@@ -62,6 +62,23 @@ test('attempts, overlapping incidents and repeated events use explicit, separate
   ]) assert.ok(row(html, caption, group).startsWith(group + ' 1 '))
   assert.ok(row(html, 'Driver', pilots[0]).startsWith(pilots[0] + ' 8 '))
   assert.ok(row(html, 'Kart', cars[0]).startsWith(cars[0] + ' 8 '))
+})
+
+test('format breakdown excludes earlier attempts and tutorials without losing mode or circuit counts', async () => {
+  const unclassified = [
+    entry({ version: 1 }), entry({ version: 2, mode: 'online' }), entry({ mode: 'tutorial', format: null }),
+  ]
+  assert.doesNotMatch(await render(unclassified), /href="#format"|id="format"|<caption>Race format/)
+  const circuit = circuits.length - 1
+  const html = await render([...unclassified, entry(), entry({ circuit, format: 'heist' }),
+    entry({ circuit, format: 'heist', mode: 'online' }), entry({ format: 'private' })])
+  assert.match(html, /href="#format"/)
+  assert.match(row(html, 'Race format', 'Classic'), /^Classic 1 /)
+  assert.match(row(html, 'Race format', 'The Heist'), /^The Heist 2 /)
+  assert.match(row(html, 'Mode', 'Solo'), /^Solo 3 /)
+  assert.match(row(html, 'Mode', 'Tutorial'), /^Tutorial 1 /)
+  assert.match(row(html, 'Mode', 'Online'), /^Online 2 /)
+  assert.ok(row(html, 'Circuit', circuits[circuit]).startsWith(circuits[circuit] + ' 2 '))
 })
 
 test('frame percentiles weight each timed attempt once, slow frame shares weight individual frames', async () => {

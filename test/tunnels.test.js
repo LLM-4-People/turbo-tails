@@ -2,17 +2,22 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { spire } from '../public/expansion.js'
 import { tunnels } from '../public/tunnels.js'
+import { routes, biomeFor } from '../public/catalog.js'
+import { archFloor, guardRail } from '../public/environment.js'
+import { daylight } from '../public/vista.js'
 
-function capture() {
+function capture(immediate = false) {
   const faces = []
   function quad(a, b, c, d, color, m, uv, alpha, ...axes) {
-    faces.push({ points: [a, b, c, d], color, m, uv, axes })
+    const points = [a,b,c,d]
+    faces.push({ points: immediate ? points.map(p => [...p]) : points, color, m, uv, axes })
   }
   return { faces, quad }
 }
 
-function chamber(id, compact, yaw = 0) {
-  const { faces, quad } = capture()
+function chamber(id, compact, yaw = 0, circuit, fixtures, tick = 23) {
+  const theme = routes[circuit]?.world
+  const { faces, quad } = capture(!!theme)
   const c = Math.cos(yaw), s = Math.sin(yaw)
   const world = {
     compact, frame: () => ({ c, s }),
@@ -20,10 +25,13 @@ function chamber(id, compact, yaw = 0) {
     at: (z, x, y) => [c * x + s * z, y, c * z - s * x],
   }
   const draw = {
-    quad, atlas: { foliage: [], wilds: [] }, distance: () => true, billboard() {},
+    quad, atlas: { foliage: [], wilds: [] }, distance: () => true,
+    billboard(point, width) {
+      if (width === 3.66 || width === 7.82 || width === 8.5) fixtures?.push([...point])
+    },
   }
-  const track = { id, tunnels: [{ start: 60, end: 114 }] }
-  tunnels(draw, world, { track }, { d: 57 }, 0, 23)
+  const track = { id, circuit, world: theme, tunnels: [{ start: 60, end: 114 }] }
+  tunnels(draw, world, { track }, { d: 57 }, 0, tick)
   return faces
 }
 
@@ -121,14 +129,64 @@ test('a radial sweep closes exposed rings and reuses their local coordinates on 
   }
 })
 
-test('turning the camera leaves all six chambers and their fixtures in track coordinates', () => {
-  for (let id = 0; id < 6; id++) {
-    const front = chamber(id, false), reverse = chamber(id, false, Math.PI)
+test('turning the camera leaves every chamber and its fixtures in track coordinates', () => {
+  for (const course of routes.keys()) {
+    const id = biomeFor(course)
+    const front = chamber(id, false, 0, course), reverse = chamber(id, false, Math.PI, course)
     assert.equal(front.length, reverse.length)
     for (const [i, face] of front.entries()) for (const [j, p] of face.points.entries()) {
       const q = reverse[i].points[j]
       assert.ok(Math.abs(p[0] + q[0]) + Math.abs(p[2] + q[2]) < 1e-8)
-      assert.equal(p[1], q[1])
+      // Themed rods recompute a unit cross product in camera space.
+      if (routes[course].world) assert.ok(Math.abs(p[1] - q[1]) < 1e-8)
+      else assert.equal(p[1], q[1])
     }
   }
+})
+
+test('world portals share their own daylight and keep the lamps and clearance of the original road', () => {
+  for (const compact of [false,true]) {
+    const silhouettes = new Set()
+    for (const [course,{ world }] of routes.entries()) {
+      const id = biomeFor(course), fixtures = [], original = []
+      const classic = chamber(id,compact,0,undefined,original)
+      const faces = chamber(id,compact,0,course,fixtures)
+      if (!world) {
+        assert.deepEqual(faces,classic)
+        continue
+      }
+      assert.ok(original.length > 4)
+      assert.deepEqual(fixtures,original,world)
+      const { trim, sun, road } = daylight[course]
+      const glass = faces.filter(f => f.m === -26 && f.axes[0]?.[1] === -4)
+      assert.ok(glass.some(f => f.color === trim) && glass.some(f => f.color === sun),world)
+      assert.ok(faces.some(f => f.m === -27 && f.color === road),world)
+      assert.ok(!faces.some(f => f.m <= -41),world)
+      const crest = faces.filter(f => f.m === -5)
+      assert.ok(crest.length > 0 && crest.length < 400,world)
+      let top = 0, near = Infinity, far = -Infinity
+      for (const face of crest) for (const [x,y,z] of face.points) {
+        assert.ok(Number.isFinite(x+y+z),world)
+        assert.ok(Math.abs(x) > guardRail || y > archFloor,world)
+        top = Math.max(top,y)
+        near = Math.min(near,z)
+        far = Math.max(far,z)
+      }
+      assert.ok(top > 20 && far-near > 1,world)
+      const shape = [crest.length,top,near,far].join('/')
+      assert.ok(!silhouettes.has(shape),world)
+      silhouettes.add(shape)
+    }
+  }
+})
+
+test('the garden tunnel has moving flower heads and no inherited crystal lamps', () => {
+  const course = routes.findIndex(route => route.world === 'garden')
+  const sample = tick => chamber(biomeFor(course),false,0,course,[],tick)
+  const first = sample(0), later = sample(71)
+  const { sun, trim } = daylight[course]
+  const petals = faces => faces.filter(f => f.m === -5 && (f.color === sun || f.color === trim))
+  assert.ok(petals(first).length > 20)
+  assert.notDeepEqual(petals(first),petals(later))
+  assert.ok(!first.some(f => f.color === 0x307faa || f.color === 0x284f83))
 })

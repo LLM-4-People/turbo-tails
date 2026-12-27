@@ -66,7 +66,7 @@ test('every circuit varies event timing with short breaks between events', () =>
   }
 })
 
-test('the six signature events offer distinct moving lines with a safe choice and a full warning', () => {
+test('signature events offer distinct moving lines with a safe choice and a full warning', () => {
   const names = new Set(), formations = new Set()
   for (const circuit of [...circuits.keys()].slice(biomes.length)) {
     const { schedule } = makeTrack(34, circuit)
@@ -98,10 +98,23 @@ test('the six signature events offer distinct moving lines with a safe choice an
   assert.equal(formations.size, names.size)
 })
 
+test('signature cards respect disabled bubbles and the host’s speed or skill theme', () => {
+  for (const [circuit, { signature }] of routes.entries()) {
+    if (!signature) continue
+    const featured = options => makeTrack(34, circuit, 3, 0, options).schedule.some(e => e.card)
+    const supplies = signature.lanes.includes('box')
+    const obstacles = signature.lanes.some(hazard)
+    assert.equal(featured({ boxes: 'off' }), !supplies, circuits[circuit])
+    assert.equal(featured({ variety: 'skill' }), obstacles, circuits[circuit])
+    assert.equal(featured({ variety: 'speed' }), !obstacles && !supplies, circuits[circuit])
+  }
+})
+
 test('shared course descriptions and event formations are immutable', () => {
   assert.ok([biomes, circuits, routes].every(Object.isFrozen))
   for (const route of routes) {
     assert.ok(Object.isFrozen(route))
+    assert.ok(Object.isFrozen(route.passages))
     for (const segments of [route.turns, route.hills])
       assert.ok(Object.isFrozen(segments) && segments.every(Object.isFrozen))
     const { signature } = route

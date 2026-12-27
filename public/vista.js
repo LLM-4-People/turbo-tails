@@ -1,3 +1,4 @@
+import { routes } from './catalog.js'
 import {outerShore, visibility, visibleSites} from './environment.js'
 import {junction} from './branches.js'
 import {gapAt} from './gaps.js'
@@ -8,7 +9,7 @@ import { vectorAt } from './mesh.js'
 // Haze, key light, driver balance and, for the evening routes, the
 // track lights, asphalt and verge. The last three vectors control sky
 // exposure, the light scattered in the air and local foliage lighting.
-export const daylight = [
+const classic = [
   [0xb9eaff, 0xffecc1, 0xfff9f7],
   [0xffb27b, 0xffb256, 0xffeee1],
   [0x6955bb, 0x70ceff, 0xddd6ff],
@@ -21,9 +22,7 @@ export const daylight = [
   [0x51c7cc,0x83ffed,0xe2ffff,0x74fff4,0x24496b,0x8edeed,[.53,.83,.91],[.01,.32,.03],[.69,1.09,1]],
   [0xc95856,0xff9429,0xffd9c1,0xff7932,0x311d32,0x6d2b45,[.81,.65,.92],[.31,.093,.03],[1,.81,.87]],
   [0x7453a2,0xb2a2ff,0xded8ff,0xc2fc4f,0x33284b,0x342555,[.37,.23,.66],[.056,.061,.23],[.46,.35,.79]],
-].map(([haze,sun,grade,trim,road,verge,skyTone,scatter,flora]) => ({
-  haze,sun,grade,trim,road,verge,skyTone,scatter,flora,
-}))
+]
 
 // Profiles are (height, radius) pairs. The first ring is buried under
 // the actual shoreline, even where a cliff straddles a change of grade.
@@ -41,6 +40,75 @@ const ranges = [
   [0x2c183d, 49, [[0,1],[.15,.68],[.84,.52],[.92,.41],[1,.22],[.92,0]]],
   [0x582578, 48, [[0,1],[.15,.58],[.52,.35],[.73,.96],[.94,.83],[1,0]]],
 ]
+// Keep each world's lighting, distant silhouette and sub-zero ice basin
+// together. The catalogue determines ordering, including in the picker.
+const backdrops = {
+  tiny: {
+    light: [0xffeaba,0xffe899,0xfff4e9,0xff5937,0xa36b49,0xe3ac61,[1.14,.95,.63],[.29,.12,.11],[1.04,.92,.71]],
+    ridge: [0xe99864,31,[[0,1],[.19,.99],[.22,.74],[.91,.68],[.97,.63],[1,0]]],
+    ice: [0x2b71a6,0x5ee1e7,0xff8e54,4,16],
+  },
+  orbit: {
+    light: [0x573875,0xffdb94,0xffe2c8,0xffb566,0x322f53,0x796093,[.34,.22,.67],[.04,.05,.18],[.74,.63,.92]],
+    ridge: [0x462c72,49,[[0,1],[.21,.66],[.64,.87],[.9,.69],[1,.45],[.95,0]]],
+    ice: [0x422f91,0x779bff,0xffd479,3,25],
+  },
+  atlas: {
+    light: [0xffd796,0xffc864,0xfff4cf,0xffc332,0x846853,0x57ab95,[1.13,.89,.57],[.43,.3,.14],[1,.91,.78]],
+    ridge: [0xd5825c,37,[[0,1],[.21,.88],[.41,.88],[.43,.51],[.73,.5],[1,0]]],
+    ice: [0x12718e,0x5fc9d6,0xffc274,4,19],
+  },
+  paint: {
+    light: [0xfbbfec,0xffd39b,0xffedfa,0xff4eb9,0x706e89,0x11c4b7,[.95,.78,1.08],[.23,.08,.17],[1.08,.86,.95]],
+    ridge: [0x83adc6,28,[[0,1],[.08,.57],[.67,.66],[.83,.74],[1,0]]],
+    ice: [0x4a588e,0x5ee7ec,0xff63c4,4,16],
+  },
+  vinyl: {
+    light: [0x6a326c,0xff9873,0xffdfeb,0xff418e,0x281e3e,0x944077,[.74,.42,.91],[.14,.006,.088],[.9,.65,.84]],
+    ridge: [0x3f214e,57,[[0,1],[.15,.87],[.18,.6],[.77,.55],[.8,.83],[.95,.83],[1,0]]],
+    ice: [0x481b64,0xc97df2,0xff499b,3,22],
+  },
+  time: {
+    light: [0xf0a178,0xffd069,0xffeedc,0x69ffea,0x684660,0x667099,[.93,.61,.84],[.35,.13,.035],[.97,.86,.82]],
+    ridge: [0x694772,45,[[0,1],[.24,.51],[.63,.43],[.71,.67],[.92,.24],[1,0]]],
+    ice: [0x265d91,0x78f8dc,0xffcd82,4,21],
+  },
+  magnetic: {
+    light: [0x314e95,0x6cd7ff,0xe1edff,0x42fcff,0x202d4b,0x274f72,[.38,.47,.87],[.01,.059,.27],[.64,.71,1.03]],
+    ridge: [0x203676,55,[[0,1],[.23,.87],[.34,.43],[.87,.32],[1,0]]],
+    ice: [0x1c337c,0x39c2fc,0xff564f,3,24],
+  },
+  park: {
+    light: [0xb07787,0xffc76a,0xffdece,0xffad32,0x63414c,0x77553a,[.85,.43,.73],[.11,.037,.14],[.99,.67,.74]],
+    ridge: [0x6d4e60,42,[[0,1],[.1,.6],[.68,.61],[.74,.76],[1,0]]],
+    ice: [0x483567,0x6dd5f1,0xffc951,3,18],
+  },
+  clock: {
+    light: [0xa56646,0xffac56,0xffe7c1,0xffb13f,0x553741,0x473a48,[.89,.57,.39],[.37,.18,.047],[1.1,.78,.54]],
+    ridge: [0x703953,48,[[0,1],[.31,1],[.33,.68],[.64,.67],[.66,.39],[1,.39],[1,0]]],
+    ice: [0x284170,0x899de9,0xffb153,3,23],
+  },
+  garden: {
+    light: [0xc3f4cb,0xfff6ad,0xfff9f3,0xff955c,0x84574e,0x6fba3f,[.79,1,.71],[.11,.19,.05],[.85,1.11,.76]],
+    ridge: [0x5da273,30,[[0,1],[.18,.67],[.56,.94],[.83,.76],[.95,.45],[1,0]]],
+    ice: [0x176e82,0x49dabe,0xd1ff56,4,17],
+  },
+  nested: {
+    light: [0x8557be,0xef96ff,0xf1e4ff,0x50fbe4,0x392657,0x56418d,[.59,.49,.94],[.09,.06,.3],[.92,.76,1]],
+    ridge: [0x483464,53,[[0,1],[.26,.46],[.49,.84],[.68,.47],[.9,.61],[1,0]]],
+    ice: [0x433472,0xb68aff,0x54ffdd,3,20],
+  },
+}
+export const daylight = routes.map(({ world }, i) => {
+  const set = backdrops[world]
+  const [haze, sun, grade, trim, road, verge, skyTone, scatter, flora] = set?.light ?? classic[i]
+  return { haze, sun, grade, trim, road, verge, skyTone, scatter, flora, ice: set?.ice }
+})
+const hex = color => '#' + color.toString(16).padStart(6, '0')
+export const skyLights = daylight.map(({ haze, trim, verge, sun }) => trim && ({
+  haze: hex(haze), verge: hex(verge), sun: hex(sun), trim: hex(trim),
+}))
+
 const skylineKey = Symbol('skyline')
 
 // One chain per side, with runs of secondary summits and gaps for the
@@ -48,7 +116,7 @@ const skylineKey = Symbol('skyline')
 function plan(layout,{track:{id,circuit=id,length},seed}){
   const random=fromSeed(seed^0x82dfb71e)
   const city=id===2
-  const [color,peak,profile]=ranges[circuit]
+  const [color,peak,profile]=backdrops[routes[circuit].world]?.ridge ?? ranges[circuit]
   const list=[]
   for(const side of sides){
     const count=Math.round(length/(city?149:162))
@@ -203,12 +271,12 @@ vec3 panorama(vec2 p){
   float depth=smoothstep(.01,.42,y);
   vec2 q=p;
   q.y+=y/(1.+5.4*y)-y;
-  if(y>.01 && circuit!=1){
+  if(y>.01 && circuit!=1 && !themed){
     vec2 wave=texture(weatherField,p*vec2(3.,5.)+clock*vec2(.0004,.0008)).rg-.5;
     q+=wave*vec2(.009,.021)*depth;
   }
   vec3 art=skyline(q);
-  if(course>=6)art=evening(art,q);
+  if(course>=6 && !themed)art=evening(art,q);
   return mix(art,haze,depth*.31);
 }
 
@@ -225,6 +293,11 @@ vec3 outcrop(vec3 base){
   vec2 st=vec2(uv.x,(view.y-uv.y)*normal.y);
   vec2 grain=texture(weatherField,st).rg-.5;
   float key=.81+.37*dot(normal.xz,lightDir.xz)+.24*st.y;
+  if(themed){
+    float shoulder=smoothstep(.74,1.,st.y);
+    vec3 top=mix(base,haze,.26*shoulder);
+    return top*(key+.13*grain.x)+trimLight*.08*shoulder;
+  }
   if(course==7)return base*key*(.86+.12*grain.y);
   // Pick clean rock, ice and bark from the painted skyline. Narrow
   // patches wrap more often to preserve the scale of the brushwork.

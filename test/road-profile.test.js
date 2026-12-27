@@ -1,13 +1,51 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { bendRadians, biomes, circuitDifficulty, circuitRadius, turnStyle } from '../public/catalog.js'
+import { bendRadians, biomes, circuitDifficulty, circuitRadius, routes, turnStyle } from '../public/catalog.js'
+import { glacier, sky, water } from '../public/branches.js'
+import { passages } from '../public/route-map.js'
+import { languages } from '../public/locale.js'
+import { useLanguage } from '../public/i18n.js'
 import { regionFor } from '../public/artwork.js'
 import { biomeFor, circuitLength, circuits, curve, roadProfile, makeTrack, terrainKind, traits } from '../public/track.js'
 import { elevation } from '../public/exposure.js'
-import { createGame, step } from '../public/game.js'
+import { createGame, rules, step } from '../public/game.js'
 
-test('all twelve courses have their own turns, relief and driving tip with shared scenery packs', () => {
-  assert.equal(new Set(circuits).size, 12)
+test('world IDs stay stable and race setup accepts the last circuit without wrapping', () => {
+  assert.ok(routes.slice(0, 12).every(route => !route.world))
+  assert.deepEqual(routes.slice(12).map(route => route.world), [
+    'tiny', 'orbit', 'atlas', 'paint', 'vinyl', 'time', 'magnetic', 'park', 'clock', 'garden', 'nested',
+  ])
+  const last = circuits.length - 1
+  const setup = rules({ circuit: last })
+  assert.equal(setup.circuit, last)
+  const { track } = createGame(385, setup, [{}])
+  assert.equal(track.circuit, last)
+  assert.equal(track.world, routes[last].world)
+  assert.equal(track.id, biomeFor(last))
+  assert.equal(rules({ circuit: last + 1 }).circuit, -1)
+})
+
+test('each language identifies the course, event and all three passages without ambiguity', t => {
+  globalThis.document = { documentElement: {} }
+  t.after(() => { delete globalThis.document })
+  const kinds = [[sky, 'sky'], [water, 'water'], [glacier, 'ice']]
+  for (const code of Object.keys(languages)) {
+    useLanguage(document, code)
+    const locations = kinds.flatMap(([kind, key]) => {
+      const names = [...passages[kind].names]
+      assert.deepEqual(names, routes.map(route => route.passages[key]))
+      return names
+    })
+    const cards = routes.filter(r => r.signature).map(r => r.signature.card)
+    for (const labels of [locations, routes.map(r => r.tip), cards.map(c => c[0]), cards.map(c => c[1])]) {
+      assert.ok(labels.every(label => label.trim()))
+      assert.equal(new Set(labels).size, labels.length, code)
+    }
+  }
+})
+
+test('all courses have their own turns, relief and driving tip with shared scenery packs', () => {
+  assert.equal(new Set(circuits).size, routes.length)
   assert.equal(terrainKind.length, biomes.length)
   assert.equal(traits.circuit.length, circuits.length + 1)
   assert.equal(new Set(traits.circuit).size, traits.circuit.length)
@@ -19,6 +57,14 @@ test('all twelve courses have their own turns, relief and driving tip with share
     const road = roadProfile(137, circuit)
     assert.equal(road.length, circuitLength(circuit))
     assert.ok(road.length >= 1600 && road.length % 100 === 0)
+    const { turns, hills } = routes[circuit]
+    for (const parts of [turns, hills]) {
+      let end = 0
+      for (const [a, b] of parts) {
+        assert.ok(end <= a && a < b && b <= road.length, circuits[circuit] + ' has overlapping or invalid sections')
+        end = b
+      }
+    }
     const peak = Math.max(...road.bend.map(Math.abs))
     assert.equal(circuitRadius(circuit), Math.round(1 / (peak * bendRadians)))
     levels.add(circuitDifficulty(circuit))
@@ -43,6 +89,7 @@ test('all twelve courses have their own turns, relief and driving tip with share
   assert.deepEqual(levels, new Set([1, 2, 3, 4, 5]))
   assert.ok(styles.size >= 5)
   const lengths = roads.map(r => r.length)
+  assert.equal(new Set(lengths).size, circuits.length)
   assert.ok(Math.max(...lengths) > 3 * Math.min(...lengths))
   const radii = roads.map(r => circuitRadius(r.circuit))
   assert.equal(new Set(radii).size, circuits.length)
@@ -65,6 +112,8 @@ test('seeded lap profiles agree with the preview and change the racing line on e
     assert.equal(id, biomeFor(track.circuit))
     assert.equal(preview.circuit, track.circuit)
     assert.equal(race.circuit, track.circuit)
+    assert.equal(preview.world, routes[track.circuit].world)
+    assert.equal(race.world, preview.world)
     if (circuit >= 0) assert.equal(track.circuit, circuit)
     assert.equal(id, preview.id)
     assert.equal(height.length, 5 * length)

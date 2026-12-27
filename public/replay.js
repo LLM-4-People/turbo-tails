@@ -1,6 +1,8 @@
 import { channel, junction, samePath } from './branches.js'
 import { dizzyTicks, tossTicks } from './fizz.js'
-import { standings } from './game.js'
+import { racePlace, standings } from './game.js'
+import { copyContest, tracksWholeField as byScore } from './contest.js'
+import { crossing } from './contest-results.js'
 import * as words from './dictionary.js'
 import { decimal, ordinal, tr } from './i18n.js'
 import { medianShift } from './channels.js'
@@ -26,7 +28,7 @@ export function cameraRoll(world, local) {
       let frame
       for (const roll of rolls) {
         const racer = players[roll.id]
-        if (roll.finish || end - racer.d > 300) continue
+        if (roll.finish || end - racer.d > 300 || world.contest?.out[roll.id]) continue
         const tape = roll.frames
         const age = tick - (tape.at(-1)?.tick ?? -Infinity)
         if (age < (racer.finish ? 1 : 2)) continue
@@ -36,6 +38,9 @@ export function cameraRoll(world, local) {
         while (tape.length > 1 && tape[1].tick <= first) tape.shift()
         frame ??= {
           tick,
+          format: world.format,
+          contest: copyContest(world),
+          living: world.living?.slice(),
           players: players.map((r) => ({ ...r })),
           event,
           traps: traps.slice(),
@@ -46,16 +51,17 @@ export function cameraRoll(world, local) {
       }
     },
     cut() {
-      const order = standings(world)
+      const order = byScore(world) ? null : standings(world)
       return rolls
         .filter((r) => r.finish && r.frames.length > 1 && r.finish - r.frames[0].tick > hz * 0.4)
         .map((roll) => {
           const { id, finish } = roll
+          // Clock gaps cannot decide a points race.
+          if (!order) return { ...roll, place: racePlace(world, id) }
           const rank = order.findIndex((p) => p.id === id)
-          // Report a gap only when both transponders have crossed.
           let duel
           for (const r of [order[rank - 1], order[rank + 1]]) {
-            if (!r?.finish) continue
+            if (!r || !crossing(world, r)) continue
             const gap = (r.finish - finish) / hz
             if (Math.abs(gap) < (duel ? Math.abs(duel.gap) : 0.25)) duel = { id: r.id, gap }
           }
@@ -122,7 +128,7 @@ function pose(track, a, b, p, q, tick, first) {
   }
   // Keep crossing rivals in view as they coast clear of the chequered line.
   // This motion after the timing beam has no effect on the official result.
-  if (q.finish && q.finish >= first) {
+  if (crossing(b, q) && q.finish >= first) {
     r.d += finishCoast(q, tick)
     r.finish = 0
   }
@@ -269,7 +275,7 @@ export function overlay(c, reel, width, height, time) {
   const { world, id, hold, progress, roll } = reel
   const { duel } = roll
   const racer = world.players[id]
-  const place = hold ? roll.place : standings(world).indexOf(racer) + 1
+  const place = hold ? roll.place : racePlace(world, id)
   const unit = Math.min(width / 550, height / 540)
   const W = width / unit,
     H = height / unit

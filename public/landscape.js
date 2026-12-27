@@ -133,7 +133,7 @@ function plant(layout, { track, seed }) {
 
 // Lift pollen at each approaching kart. The slipstream bends stems for a
 // few more metres behind the bumper. Both seats see the same disturbance.
-function gust(w, z) {
+export function gust(w, z) {
   let left = 0,
     right = 0
   for (const r of w.players) {

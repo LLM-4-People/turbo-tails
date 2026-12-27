@@ -4,11 +4,12 @@ import { WebSocket } from 'ws'
 import { decodeState } from '../public/wire.js'
 import { hostGrid, raceClock } from './grid.js'
 
-test('a skipped recipient, a seat transfer and an older peer each recover on a complete frame', async t => {
+for (const format of ['classic', 'heist'])
+test(`skipped, transferred and older peers recover on complete ${format} frames`, async t => {
   const { advance } = raceClock(t)
   const skipUpdateBytes = 4096
   const { add } = await hostGrid(t, { skipUpdateBytes })
-  const host = await add({ type: 'host' })
+  const host = await add({ type: 'host', options: { format } })
   const { code } = await host.next('lobby')
   let peer = await add({ type: 'join', code })
   const { id, ticket } = await peer.next('identity')
@@ -31,6 +32,8 @@ test('a skipped recipient, a seat transfer and an older peer each recover on a c
   assert.throws(() => decodeState(raw), /Missing prior/)
   assert.throws(() => decodeState(raw, update), /Out-of-order/)
   assert.deepEqual(decodeState(raw, base), update)
+  if (format === 'heist')
+    assert.throws(() => decodeState(raw, { ...base, mode: undefined }), /Invalid vector base/)
 
   // Apply pressure only to the server endpoint that owns the guest's ID.
   const proto = WebSocket.prototype

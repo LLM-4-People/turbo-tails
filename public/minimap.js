@@ -1,12 +1,13 @@
 import { instanceBy } from './instance.js'
 import { chartHeight, chartWidth, lapDiagram } from './map-preview.js'
 import { addSection, fillSymbol, paintProfile, routeTone } from './route-map.js'
+import { highlighted } from './contest-hud.js'
 import { scenic } from './branches.js'
 import { clamp, tau } from './math.js'
 
 const radarSeat = Symbol('radar seat')
 const radarImage = Symbol('radar image')
-const initialSeat = (_, plan) => ({ plan, pins: [], point: [] })
+const initialSeat = (_, plan) => ({ plan, pins: [], byId: [], point: [] })
 const pad = 11,
   right = chartWidth - pad,
   bottom = chartHeight - pad
@@ -130,9 +131,15 @@ export function radar(w, p) {
   const plan = lapDiagram(track, lap)
   const view = instanceBy(p, radarSeat, plan, initialSeat)
   const { pins, point } = view
+  const out = w.contest?.out
+  let visible = 0
   for (let i = 0; i < players.length; i++) {
     const r = players[i]
-    const pin = (pins[i] ??= {
+    if (out?.[r.id] && r.id !== p.id) continue
+    // Retire the pin with its owner. Preserve the remaining drivers'
+    // offsets so withdrawing a kart cannot shuffle the rest of the pack.
+    const pin = (view.byId[i] ??= {
+      id: r.id,
       x: 0,
       y: 0,
       u: 0,
@@ -140,7 +147,8 @@ export function radar(w, p) {
       dx: 0.08 * Math.cos(i * goldenAngle),
       dy: 0.08 * Math.sin(i * goldenAngle),
     })
-    const [u, v] = plan.point(r.finish ? 0 : r.d, r.route, point)
+    pins[visible++] = pin
+    const [u, v] = plan.point(r.finish && !out?.[r.id] ? 0 : r.d, r.route, point)
     pin.local = r.id === p.id
     pin.bot = !!r.bot
     pin.finished = !!r.finish
@@ -158,13 +166,13 @@ export function radar(w, p) {
       view.here = pin
     }
   }
-  pins.length = players.length
+  pins.length = visible
   spread(pins)
   return view
 }
 
-export function minimap(c, w, p, x, y, width, { ink, ice, silver, yellow }) {
-  const { plan, pins, here, angle } = radar(w, p)
+export function minimap(c, w, p, x, y, width, { ink, ice, silver, yellow }, mode) {
+  const { plan, pins, here, angle, point } = radar(w, p)
   const pixels = 2 * Math.ceil((width * c.getTransform().a) / 2)
   const canvas = instanceBy(plan, radarImage, pixels, ribbon, ink, c.canvas.ownerDocument)
   c.save()
@@ -172,6 +180,28 @@ export function minimap(c, w, p, x, y, width, { ink, ice, silver, yellow }) {
   c.scale(width / chartWidth, width / chartWidth)
   c.drawImage(canvas, 0, 0, chartWidth, chartHeight)
   c.lineCap = c.lineJoin = 'round'
+  if (mode?.echo) {
+    const [u, v] = plan.point(mode.echo.d, mode.echo.route, point)
+    c.beginPath()
+    c.arc(u, v, 13, 0, tau)
+    c.lineWidth = 9
+    c.strokeStyle = ink
+    c.stroke()
+    c.lineWidth = 5
+    c.strokeStyle = mode.color
+    c.stroke()
+  } else if (mode?.target || mode?.team !== undefined) {
+    c.beginPath()
+    for (const pin of pins) {
+      if (!highlighted(w.contest, mode, pin.id)) continue
+      const r = pin.local ? 23 : 13
+      c.moveTo(pin.x + r, pin.y)
+      c.arc(pin.x, pin.y, r, 0, tau)
+    }
+    c.lineWidth = 6
+    c.strokeStyle = mode.color
+    c.stroke()
+  }
   c.strokeStyle = ink
   c.lineWidth = 5
   c.beginPath()

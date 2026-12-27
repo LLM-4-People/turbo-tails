@@ -8,6 +8,8 @@ import { gapAt, rampLength } from './gaps.js'
 import { passages } from './exposure.js'
 import { fronts } from './weather.js'
 import { raceEvents, raceWeather } from './race-rules.js'
+import { buildWorld } from './worlds.js'
+import { shortcutVisitors } from './shortcut.js'
 import { routes, biomeFor, circuits, circuitLength, circuitDifficulty, bendGain, bendVariation } from './catalog.js'
 import { kartSpecs, pilotSpecs, powerScale } from './roster.js'
 export { mod, clamp, fromSeed, newSeed } from './math.js'
@@ -35,6 +37,7 @@ const equipment = [
 export const items = labels(equipment.map(([name]) => name))
 export const itemVerbs = labels(equipment.map(([, verb]) => verb))
 export const tournis = 13
+export const friendlyItem = id => id !== 3 && id !== 4 && id !== 8 && id !== 10 && id !== tournis
 export const bonusReady = p =>
   !!p.item && !p.finish && !p.rescue && !p.stun && !(p.item === tournis && p.target)
 const readTip = entry => entry.tip
@@ -224,7 +227,7 @@ function reverseBends(road) {
 // already see the next climb while another driver is still on the old lap.
 // Only the opening turn sequence shares the equipment generator.
 function traceRoad({ seed, circuit: selected, rand }, laps, orientation) {
-  const { turns, hills } = routes[selected]
+  const { turns, hills, world } = routes[selected]
   const length = circuitLength(selected)
   const bend = new Float32Array(length * laps)
   const height = new Float32Array(bend.length)
@@ -272,13 +275,16 @@ function traceRoad({ seed, circuit: selected, rand }, laps, orientation) {
       }
     })
   }
-  return { id: biomeFor(selected), circuit: selected, length, bend, height, direction }
+  const road = { id: biomeFor(selected), circuit: selected, length, bend, height, direction }
+  if (world) road.world = world
+  return road
 }
 
 export function makeTrack(raceSeed, circuit, laps = 3, power = 0, options = {}) {
   const layout = layoutFor(raceSeed, circuit, options)
   const { seed, rand } = layout
-  const { id, circuit: selected, length, bend, height, direction } = traceRoad(layout, laps, options.direction)
+  const road = traceRoad(layout, laps, options.direction)
+  const { id, circuit: selected, length, bend, height } = road
   const sectorsPerLap = length / eventSpacing
   const difficulty = circuitDifficulty(selected)
   // A different layout for each lap, fixed for everyone in the room.
@@ -386,7 +392,7 @@ export function makeTrack(raceSeed, circuit, laps = 3, power = 0, options = {}) 
     for (const section of [...forks, ...voyages]) section.noBoxes = true
   }
   const track = {
-    id, circuit: selected, length, bend, height, limit, direction, zones, rings, forks, voyages, tunnels, gaps,
+    ...road, limit, zones, rings, forks, voyages, tunnels, gaps,
     objects: placed,
     schedule: raceEvents(schedule, options, limit, hz),
     weather: raceWeather(weather, options, length),
@@ -402,6 +408,7 @@ export function makeTrack(raceSeed, circuit, laps = 3, power = 0, options = {}) 
     for (const item of [...rings, ...placed]) item.x *= -1
   }
   if (signature) placeSignature(track, powerScale[power])
+  if (track.world) buildWorld(track, seed, laps, options)
   return track
 }
 // Terrain and live events are in exit order. Seeking by exit keeps
@@ -464,6 +471,7 @@ const reached = (row, start) => row.d <= start
 export function nearby(world, d, span, visit, visual = false, hint, behind = rearSight) {
   const { track, tick, traps, event } = world
   const start = visual ? d - behind : d
+  if (track.world) visit = shortcutVisitors(world, start, d + span, visit)
   // Reuse the previous sweep only while the same two rows bracket it.
   // Validate both ends after a magnet pickup, a restart or a correction.
   const rows = track.objects

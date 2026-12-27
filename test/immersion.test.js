@@ -137,6 +137,13 @@ test('the waterline silences spray and a rising kart unloads the pumps before a 
   pose(water, dive.start + 104)
   assert.ok(score.value < -3)
   const second = w.players[1]
+  // A spectator cut from a submerged kart to dry tarmac is not a surfacing.
+  const exits = hits.filter(id => id === 9).length
+  w.tick += 3
+  ctx.currentTime += 0.05
+  mixer.drive(w, [1], true)
+  assert.equal(hits.filter(id => id === 9).length, exits)
+  assert.equal(voices.length, 3)
   const together = () => {
     w.tick += 3
     ctx.currentTime += 0.05

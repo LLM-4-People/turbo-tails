@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { resultOut } from '../public/dictionary.js'
+import { tr } from '../public/i18n.js'
 import { pressTouchControl } from './page-session.js'
 
 // Intercept only motion subscriptions. The game keeps its own animation
@@ -99,6 +101,11 @@ export async function tiltBrowser({ page, go, wait }) {
     await p.waitForFunction(() => !!window.game)
     await p.evaluate(value => { testMotion.allowed = value }, allowed)
     await p.locator('[data-go=quick]:visible').tap()
+    if (allowed) {
+      await go(p, 'format')
+      await go(p, 'rules-format-next')
+      await go(p, 'rules-save')
+    }
     await go(p, 'launch')
     await wait(p, 'guide')
     const enable = p.locator('.commands [data-go=tilt]')
@@ -121,6 +128,7 @@ export async function tiltBrowser({ page, go, wait }) {
     await p.evaluate(() => {
       const world = game().world
       for (const rival of world.players) if (rival.bot) rival.d += 100
+      if (world.contest) world.contest.next = world.track.limit
       world.tick = 0
     })
     await rolling()
@@ -195,6 +203,38 @@ export async function tiltBrowser({ page, go, wait }) {
     await wheel.waitFor()
     await subscriptions(1)
     await safeTouchAreas(p)
+
+    // Trigger the first cut now, after completing all motion checks.
+    const camera = await p.evaluate(() => {
+      const { world, settings } = game()
+      world.players[0].d = 0
+      world.contest.next = world.tick + 1
+      return settings.cameras[0]
+    })
+    await p.waitForFunction(() => game().world.contest.out[0] > 0)
+    await p.locator('#touch').waitFor({ state: 'hidden' })
+    await subscriptions(0)
+    await p.locator('#tools [data-go=camera]').tap()
+    assert.notEqual(await p.evaluate(() => game().settings.cameras[0]), camera)
+    // A real opponent crossing decides the result even though the
+    // eliminated seat is still stationary and has no finish replay.
+    await p.evaluate(() => {
+      const { world } = game()
+      const bot = world.players.find(p => p.bot && !p.finish)
+      Object.assign(bot, { d: world.end - 0.01, x: 0, v: 30, route: 0, rescue: 0 })
+    })
+    await wait(p, 'results')
+    assert.equal(await p.textContent('.standing.mine output'), tr(resultOut))
+    assert.equal(await p.locator('.replayBtn').count(), 0)
+    await go(p, 'again')
+    await wait(p, 'guide')
+    await go(p, 'race')
+    await wait(p, 'race')
+    await auto.waitFor()
+    await wheel.waitFor()
+    await subscriptions(1)
+    await p.evaluate(() => { game().world.tick = 0 })
+    await rolling()
     await p.evaluate(() => { devices[0] = pad(0) })
     await p.locator('#touch').waitFor({ state: 'hidden' })
     assert.equal(await p.locator('#tools [data-go=camera]').isVisible(), false)
@@ -202,7 +242,7 @@ export async function tiltBrowser({ page, go, wait }) {
     await p.evaluate(() => game().dispose())
     await subscriptions(0)
     assert.equal(await p.locator('#touch').isVisible(), false)
-    console.log('Mobile auto-gas, braking, tilt permission, rotation, centering and touch fallback passed')
+    console.log('Mobile auto-gas, braking, tilt permission, rotation, centering, spectating and restart passed')
   } finally {
     await p.close()
   }

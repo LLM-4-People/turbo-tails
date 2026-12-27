@@ -2,23 +2,29 @@ import { readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import project from '../package.json' with { type: 'json' }
 import { axes, buttonLabel, createBindings } from '../public/bindings.js'
+import { routes } from '../public/catalog.js'
+import { contestTuning } from '../public/contest.js'
 import { cupLimit } from '../public/cup.js'
 import * as messages from '../public/dictionary.js'
 import { languages } from '../public/locale.js'
 import { racePath } from '../public/network.js'
 import { reportBytes, reportHistory, reportPath, slowMs, stallMs } from '../public/race-report.js'
+import { formatField, raceFormats } from '../public/race-rules.js'
 import { codeSize } from '../public/paddock.js'
-import { circuits, items, kartSpecs, maxLaps, maxRacers, minRacers, pilotSpecs } from '../public/track.js'
+import { circuits, hz, items, kartSpecs, maxLaps, maxRacers, minRacers, pilotSpecs } from '../public/track.js'
 import { clientArchive } from './delivery.js'
 import { gallery, scenes } from './gallery-scenes.js'
 import { metaFields } from './preview.js'
 import { runtimeLimits, serverOptions } from './runtime.js'
 
+// Server-side lookups return the French source for circuit tips and controls.
+const en = Object.keys(languages).indexOf('en')
+const words = new Map(Object.values(messages).filter(Array.isArray).map(row => [row[0], row[en]]))
+const label = text => words.get(text) ?? text
+
 function controls() {
   // The game stores physical keyboard codes and standard gamepad indices.
   // Print the primary assignments in English using the in-game legends.
-  const words = new Map(Object.values(messages).filter(Array.isArray).map(([french, english]) => [french, english]))
-  const label = text => words.get(text) ?? text
   const { getBindings, keyLabel } = createBindings()
   const drivers = getBindings()
   const [first] = drivers
@@ -45,7 +51,21 @@ export function readme(root) {
   const demo = `https://${owner.toLowerCase()}.github.io/${slug}/`
   const download = `${repo}/releases/latest/download/${project.name}.zip`
   const image = `ghcr.io/${owner}/${slug}`.toLowerCase()
-  const en = Object.keys(languages).indexOf('en')
+  const details = {
+    elimination: 'The last survivor can win early.',
+    potato: 'Each explosion briefly stuns the carrier.',
+    heist: 'Parking for ' + contestTuning.dropTicks / hz + ' seconds can cost you the loot.',
+    leapfrog: 'Teammates share their place and cup points.',
+    echo: 'Your ghost follows your previous lap.',
+    chaos: 'In a cup, each rule appears once before any repeats.',
+  }
+  const formats = Object.entries(raceFormats).map(([key, [name, tip]]) => {
+    const text = tip[en].replaceAll('{0}', formatField.parameters[key])
+    return '| ' + name[en] + ' | ' + [text, details[key]].filter(Boolean).join(' ') + ' |'
+  }).join('\n')
+  const worlds = routes.filter(route => route.world)
+  const guide = worlds.map(({ name, length, tip }) =>
+    '| ' + name + ' | ' + length / 1000 + ' km | ' + label(tip) + ' |').join('\n')
   const ci = repo + '/actions/workflows/ci.yml'
   const entry = posix.normalize(project.imports['#release'])
   const archive = posix.join(posix.dirname(entry), clientArchive)
@@ -73,6 +93,7 @@ export function readme(root) {
 </p>
 
 <p align="center">
+  <a href="#race-formats">Race formats</a> ·
   <a href="#controls">Controls</a> ·
   <a href="#host-a-race">Host up to ${maxRacers} players</a> ·
   <a href="${download}">Server ZIP</a> ·
@@ -80,15 +101,15 @@ export function readme(root) {
   <a href="CREDITS.md">Credits</a>
 </p>
 
-**Try three laps of ${circuits[0]}.** Put ${pilot.name} in the ${start.name} for a quick launch. Hold a drift through the first bend, then release it for a turbo. ${pilot.name} charges the boost ${charge}% faster. Each lap brings a different stretch of sky, deep water or glacial ice. The game shuffles their order at the start.
+**Try three laps of ${messages.nameTinyTrouble} in ${messages.formatPotato[en]}.** Launch off a giant spoon, dodge the cat’s paw and bump a rival to pass the potato before it explodes. Put ${pilot.name} in the ${start.name} for a quick start. Hold a drift through a bend, then release it for a turbo. ${pilot.name} charges the boost ${charge}% faster.
 
 <p align="center">
 ${shots}
 </p>
 
-- **Choose a line.** A shortcut might mean jumping a gap. The longer road has boost pads. Watch for fog, sandstorms and ice on the next lap.
+- **Choose a line.** A shortcut might mean jumping a gap. The longer road has boost pads. Each race shuffles stretches of sky, deep water and ice. Watch for fog and sandstorms.
 - **Pick your kart.** Pair ${pilotSpecs.length} drivers with ${kartSpecs.length} karts. Collect ${items.filter(Boolean).length} kinds of items from question-mark bubbles and stack them for later.
-- **Make a cup.** Set 1–${maxLaps} laps on any of ${circuits.length} circuits. Queue up to ${cupLimit} races, leave a slot for a surprise and chase the points lead. Watch the finish replay before the next race.
+- **Make a cup.** Choose from ${circuits.length} circuits and queue up to ${cupLimit} races. Leave a slot for a surprise. Each round awards points by place, with a bonus for the podium.
 
 ## Play
 
@@ -99,6 +120,27 @@ For two players on one device, choose **${messages.splitScreen[en]}** on the tit
 **${messages.tutorial[en]}** waits for you to complete each move. In **${messages.garage[en]}**, pick your driver and kart for the next race.
 
 Use the **globe** on the title screen or **${messages.settings[en]} → ${messages.general[en]} → ${messages.language[en]}** to switch languages. Your browser remembers the choice. Select **${messages.automatic[en]}** to follow your browser’s language again.
+
+### Race formats
+
+On the circuit screen, select **${messages.formatTitle[en]}** to change the rules. Choose up to ${maxLaps} laps. In a cup, the same format applies to every round.
+
+| Mode | How to play |
+| --- | --- |
+${formats}
+
+**Knocked out in ${messages.formatElimination[en]}?** Your camera follows your split-screen partner if they’re still racing, otherwise a frontrunner. You can still orbit and switch views. Fast-forward starts ${contestTuning.spectatorDelay / hz} seconds after the last human driver is out and can reach ${contestTuning.spectatorMax}× speed. Online rooms stay at normal speed while a player reconnects.
+
+**${messages.formatHeist[en]}** and **${messages.formatLeapfrog[en]}** award points every quarter lap, including the finish. Rivals can keep scoring until everyone finishes or time runs out. Finish order breaks ties, then distance. ${messages.formatLeapfrog[en]} uses each team’s last kart to break ties.
+
+<details>
+<summary>Driving tips for ${worlds.length} interactive circuits</summary>
+
+| Circuit | Lap length | What to try |
+| --- | ---: | --- |
+${guide}
+
+</details>
 
 ## Controls
 
@@ -133,7 +175,7 @@ npm ci
 npm start
 \`\`\`
 
-Open **[localhost:${port}](http://localhost:${port})** and create a room in **${messages.multiplayer[en]}**. Share the server address and ${codeSize}-character room code with friends. Each player can choose a language on their own device.
+Open **[localhost:${port}](http://localhost:${port})** and create a room in **${messages.multiplayer[en]}**. Share the server address and ${codeSize}-character room code with friends. Each player can choose a language on their own device. After a server update, have everyone refresh their game tab before joining so all players use the same multiplayer protocol.
 
 For local play on the full server, choose **${messages.multiplayer[en]} → ${messages.splitScreen[en]}**.
 
@@ -156,11 +198,11 @@ npm run --silent insights -- Turbo-Tails-races.ndjson > race-report.html
 docker logs ${project.name} | npm run --silent insights > race-report.html
 \`\`\`
 
-The second command uses a container named \`${project.name}\`. Open the HTML file locally. Start with **Where to look first** to see how many attempts had stalls, slow frames, long launches or connection trouble. Compare solo and split screen within the same renderer. Select a linked attempt count or a slow stage in **Mode and renderer** to inspect just that group. Use **Compare attempts** to check differences by build, circuit, car, driver, display and input.
+The second command uses a container named \`${project.name}\`. Open the HTML file locally. Start with **Where to look first** to see how many attempts had stalls, slow frames, long launches or connection trouble. Compare solo and split screen within the same renderer. Select a linked attempt count or a slow stage in **Mode and renderer** to inspect just that group. Use **Compare attempts** to check differences by build, circuit, race format, car, driver, display and input.
 
 Frames longer than ${slowMs} ms count as slow. Those longer than ${stallMs} ms also count as stalls. The dashboard shows which part of a slow frame took more than half of its time. Check input and simulation, feedback such as audio and rumble, drawing commands, and time between callbacks. Mixed frames have no single majority. The browser measures how long drawing commands take to submit. GPU execution time remains unknown. A gap between accepted server updates includes browser scheduling as well as network delays.
 
-The dashboard can read earlier reports alongside new ones. Earlier reports contribute only to measures they contain. A report represents a single player's attempt. Several players can report the same race, so counts cannot identify unique players. Online action estimates use confirmed snapshots and may combine events occurring between updates. Frame timing excludes countdowns, background intervals and network holds. The build label comes from the loaded client in local exports and the receiving server in server logs.
+The dashboard can read earlier reports alongside new ones. Earlier reports contribute only to measures they contain. Race format comparisons exclude tutorials and earlier reports without a format. A report represents a single player's attempt. Several players can report the same race, so counts cannot identify unique players. Online action estimates use confirmed snapshots and may combine events occurring between updates. Frame timing excludes countdowns, background intervals and network holds. The build label comes from the loaded client in local exports and the receiving server in server logs.
 
 ## Check 4K performance
 

@@ -29,7 +29,7 @@ export const surfaceMask = (1 << surfaceBits) - 1
 export const jointOf = code => code >> surfaceBits
 export const surfaceOf = code => code & surfaceMask
 
-function vertex(v, i, x, y, z, code, nx, ny, nz, c) {
+export function vertex(v, i, x, y, z, code, nx, ny, nz, c) {
   v[i] = x
   v[i+1] = y
   v[i+2] = z

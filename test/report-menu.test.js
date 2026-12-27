@@ -83,7 +83,7 @@ test('only a deliberate confirmation enables sharing and back never changes cons
 })
 
 test('only the latest attempt is shown and all three languages handle missing frame samples', t => {
-  const report = { ...newReport(), circuit: 1, progress: 67, pickups: 4, rescues: 2, stalls: 3 }
+  const report = { ...newReport(), format: 'echo', circuit: circuits.length - 1, progress: 67, pickups: 4, rescues: 2, stalls: 3 }
   const { menu, view, document } = panel(t, {
     records: [{ turboTails: newReport() }, { turboTails: report, build: 'development' }],
   })
@@ -91,7 +91,7 @@ test('only the latest attempt is shown and all three languages handle missing fr
     useLanguage(document, code)
     menu.open()
     assert.equal(view.title, tr(words.reportsTitle))
-    for (const text of [circuits[1], tr(words.percent, 67), tr(words.reportsStored, 2, reportHistory),
+    for (const text of [circuits[report.circuit], tr(words.formatEcho), tr(words.percent, 67), tr(words.reportsStored, 2, reportHistory),
       tr(words.reportsPrivacy), tr(words.reportsLocalHint, reportHistory), tr(words.reportsRescues)])
       assert.ok(view.html.includes(text), text)
     assert.ok(!view.html.includes(circuits[0]))
@@ -101,6 +101,18 @@ test('only the latest attempt is shown and all three languages handle missing fr
   Object.assign(report, { frames: 400, frameMs95: 17 })
   menu.open()
   assert.match(view.html, /<dd>17 ms<\/dd>/)
+})
+
+test('earlier attempts and lessons have no format label, even with Classic in the history', t => {
+  const { menu, journal, view } = panel(t)
+  const lesson = { ...newReport(), mode: 'tutorial', format: null }
+  for (const record of [newReport(), lesson, newReport(2), newReport(1)]) {
+    journal.records.push({ turboTails: record })
+    menu.open()
+    assert.ok(view.html.includes(tr(words.reportsLatest)))
+    assert.equal(view.html.includes(tr(words.rulesClassicDirection)), !!record.format)
+    assert.doesNotMatch(view.html, /undefined/)
+  }
 })
 
 test('downloading and clearing saved reports work with recording off and keep it off', t => {

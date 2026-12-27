@@ -1,3 +1,5 @@
+import { worldFloor } from './world-material.js'
+import { worldGlass, worldSky } from './world-sky.js'
 import { surfaceInputs } from './stream.js'
 import {rayMaterial} from './encounters.js'
 import { portalMaterial, tunnelMaterial } from './tunnels.js'
@@ -97,9 +99,12 @@ uniform vec3 haze;
 uniform vec3 sun;
 uniform vec3 trimLight;
 uniform vec3 roadTone;
+uniform vec3 vergeTone;
+uniform bool themed;
 uniform vec3 skyTone;
 uniform vec3 scatter;
 uniform vec3 flora;
+uniform float paper;
 uniform vec3 lightDir;
 uniform vec4 passage;
 uniform vec4 beam;
@@ -121,7 +126,13 @@ ${weatherShader}
 ${type & architecture ? portalMaterial + monumentMaterial + expansionMaterial : ''}
 ${type === objects ? rayMaterial : ''}
 ${type === scenery ? tunnelMaterial : ''}
+vec3 paperTone(vec3 value){
+  if(paper<=0.)return value;
+  return mix(value,vec3(dot(value,vec3(.2126,.7152,.0722))),paper);
+}
+${type === sky ? worldSky : worldGlass}
 vec3 skyline(vec2 t){
+  if(themed)return horizonArt(t,${type === sky ? 'true' : 'false'});
   vec2 pos=vec2(mirror(t.x+1.),(float(circuit%3)+clamp(t.y,.013,.97))/3.);
   vec3 art=circuit<3 ? texture(skies,pos).rgb : texture(vistas,pos).rgb;
   // Apply the same lighting to the horizon, panels and water.
@@ -141,7 +152,7 @@ void main(){
   if(dive.x<.999){
     vec3 c=panorama(uv);
     c=mix(c,haze,(circuit==2?.08:.11)+.04*smoothstep(.37,.76,uv.y));
-    clouds=polarSky(cloudBank(c,uv));
+    clouds=paperTone(polarSky(cloudBank(c,uv)));
   }
   float edge=max(paint.r,smoothstep(0.,${panoramaOverlap},uv.x));
   pixel=vec4(dive.x>0.?diveSky(clouds):clouds,edge);
@@ -183,7 +194,8 @@ ${type === voyage ? stratosphereMaterial + submergeMaterial : ''}
 ${type & basic ? `float roofAt(float d){
   return smoothstep(0.,9.,d-passage.x)*smoothstep(0.,15.,passage.y-d);
 }` : ''}
-${type & ground ? `vec3 edgeShade(vec3 c,float x){
+${type & ground ? `${worldFloor}
+vec3 edgeShade(vec3 c,float x){
   // The two outer verges are lower than the racing surface.
   if(x>=8.) {
     // Soil close to the rail sits in the embankment's penumbra.
@@ -214,6 +226,10 @@ vec3 floorColor(int materialID,vec3 sky,bool hasPatch,vec3 tint){
   vec3 c;
   int id=materialID;
 
+  if(themed && !hasPatch && x>8.){
+    float grit=tile(0,uv*.14).g-.42;
+    return edgeShade(worldDeck(uv,true,grit,farFade),x);
+  }
   if (id==9){
     vec3 snow=tile(0,uv*.21);
     if(course==9)return mix(vec3(.049,.32,.55),vec3(.81,1.,1.),smoothstep(.1,.74,snow.g+.12*sin(uv.x*.35+uv.y*.12)));
@@ -336,7 +352,10 @@ vec3 floorColor(int materialID,vec3 sky,bool hasPatch,vec3 tint){
   float stone=.72*(grit+.04)+.41*(stain+.04)+.52*(roadDust+.04)*(1.-farFade);
   float shoulder=smoothstep(5.54,7.96,x+grit*.91+stain*1.42);
   vec3 chalk=vec3(.98,.944,.845);
-  if(city){
+  if(themed){
+    c=worldDeck(uv,false,stone,farFade);
+    chalk=mix(sun,vec3(1.),.76);
+  }else if(city){
     // The two rail lights spill onto dry tarmac. Keep the coloured
     // streaks from the canal texture off the driving surface.
     c=(course==8 ? roadTone : vec3(.206,.172,.344))+stone*.75;
@@ -523,10 +542,12 @@ ${type & ground ? `  if(m==12){c=snowRun(c);
     c.rgb*=.91+.09*sin(uv.y*.11)+(grain-.42)*.29*mask;
     c.rgb*=1.-.47*mask*(1.-smoothstep(.012,.039,joint));
     c.rgb=mix(c.rgb,vec3(.15,.23,.30)+sun*(.61*smoothstep(.52,.55,h)),mask*(1.-smoothstep(.044,.079,bolt)));
-    if(circuit==2)c.rgb+=vec3(.08,.08,.24)*smoothstep(.48,1.,h);
-    if(circuit==3)c.rgb=mix(c.rgb,vec3(.73,.93,1.),.32);
-    if(circuit==4)c.rgb=c.rgb*vec3(.63,.53,.66)+vec3(1.,.21,.014)*reflector*2.;
-    if(circuit==5)c.rgb=mix(c.rgb,c.rgb.grb,.62)*vec3(.98,1.16,.71);
+    if(!themed){
+      if(circuit==2)c.rgb+=vec3(.08,.08,.24)*smoothstep(.48,1.,h);
+      if(circuit==3)c.rgb=mix(c.rgb,vec3(.73,.93,1.),.32);
+      if(circuit==4)c.rgb=c.rgb*vec3(.63,.53,.66)+vec3(1.,.21,.014)*reflector*2.;
+      if(circuit==5)c.rgb=mix(c.rgb,c.rgb.grb,.62)*vec3(.98,1.16,.71);
+    }
     if(course>=6){
       float spread=(abs(slope.x)+abs(slope.y))*.54*fade;
       float strip=paintBand(h-.73,.044-spread,.062+spread);
@@ -635,6 +656,7 @@ ${shade}
       c.rgb+=vec3(.15,.06,.22)*bloom;
     }else c.rgb*=flora;
   }`}
+  ${type & ground ? 'if(m>=0 || m==-11)c.rgb=paperTone(c.rgb);' : type === scenery ? 'if(m==-47)c.rgb=paperTone(c.rgb);' : ''}
   float mist=1.-exp(-(${opaque('m==-47?.000013:')}.000029)*sq(max(0.,z-6.)));
   vec3 air=haze+sun*(night?.06:.19)*exp(-7.*sq(view.x/z-lightDir.x));
   c.rgb=mix(c.rgb,air,mist*.93);
@@ -646,6 +668,9 @@ ${type & basic ? `  // The shell is already lit by its own guide lights. Shade p
     bool road=${type===ground?'m>=0 || m==-11':'false'};
     float at=road?coursePos.y:passage.z+dot(view.xz,trackForward.xy);
     float roof=roofAt(at);
+    // The tunnel roof ends at its columns. Grass and plinths visible
+    // beyond them remain in daylight, even on the same depth row.
+    if(themed && road && m!=-11)roof*=1.-smoothstep(9.,14.,abs(coursePos.x));
     if(roof>.001){
       float gap=at-(passage.z+beam.z);
       float g=max(0.,gap);

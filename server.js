@@ -2,6 +2,7 @@ import { randomBytes, randomInt } from 'node:crypto'
 import { networkInterfaces } from 'node:os'
 import { WebSocketServer, WebSocket } from 'ws'
 import { createGame, step, cleanInput, cleanPlayer, idle, standings } from './public/game.js'
+import { roomPoints, spectatorPace } from './public/contest.js'
 import { cupActive, cupRules, createCup, prepareCup, scoreCup, cupStandings } from './public/cup.js'
 import { hz, newSeed, circuits } from './public/track.js'
 import {
@@ -157,7 +158,7 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
     room.game = createGame(seed, options, drivers, true)
     if (cup) prepareCup(cup, room.game)
     room.ack = room.finalState = null
-    room.sentTick = 0
+    room.baseline = { tick: 0, clock: room.game.tick }
     room.start = { type: 'start', seed, options, drivers, cup: cup ?? undefined }
     for (const s of room.members) {
       launchSeat(s, s.slot)
@@ -170,17 +171,25 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
   // only the encoded bytes, so rooms of equal size can reuse the same rows.
   const frames = []
   let encodeState
+  // A temporary CPU takeover must never cost the returning driver time.
+  // Update even on same-tick seat transfers, before the next game step.
+  function syncRecovery(room) {
+    const w = room.game
+    if (w.format === 'elimination') w.contest.recovering = Number(room.reserves.size > 0)
+    return w
+  }
   function packet(room) {
     const size = room.game.players.length
-    const state = snapshot(room.game, frames[size] ??= { cars: [] })
+    const state = snapshot(syncRecovery(room), frames[size] ??= { cars: [] })
     if (room.ack) state.ack = room.ack
     return state
   }
   // A whole binary group can share one base tick. A targeted resume or
-  // skipped seat invalidates it for the next broadcast, too. No history
-  // buffers, acknowledgement delay or separate encoding for slow sockets.
+  // skipped seat invalidates it for the next broadcast, too. Only the
+  // previous shared world and mode vectors survive the current broadcast.
   function sendUpdate(room, seats = room.members) {
     const linked = seats === room.members && seats.every(s => s.linked || s.protocol !== raceProtocol)
+    const base = room.baseline
     let sentTick = linked ? room.game.tick : 0
     let state, binary, text
     for (const s of seats) {
@@ -191,7 +200,7 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
       state ??= packet(room)
       if (s.protocol === raceProtocol) {
         if (!binary) {
-          const bytes = (encodeState ??= createStateEncoder())(state, linked ? room.sentTick : 0)
+          const bytes = (encodeState ??= createStateEncoder())(state, linked ? base.tick : 0, base)
           // Share the same byte view with every socket until its write drains.
           binary = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
         }
@@ -201,17 +210,22 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
         s.send(text)
       }
     }
-    room.sentTick = sentTick
+    base.tick = binary ? sentTick : 0
+    base.living = base.tick > 0 ? state.living : undefined
+    base.mode = base.tick > 0 ? state.mode : undefined
   }
   function advance(room, now, slot) {
     if (room.nextTick > slot) return false
     const elapsed = 1 + Math.floor((slot - room.nextTick) / slotsPerTick)
     room.nextTick += elapsed * slotsPerTick
     // Bound catch-up and send only the latest pose after a stall.
-    let steps = Math.min(elapsed, hz * catchUpSeconds)
-    const w = room.game
+    let budget = hz * catchUpSeconds
+    let steps = Math.min(elapsed, budget)
+    const w = syncRecovery(room)
     const inputs = room.inputs
-    let update = false
+    const before = room.baseline.clock
+    room.baseline.clock += steps
+    const update = Math.floor(room.baseline.clock / limits.snapshotTicks) > Math.floor(before / limits.snapshotTicks)
     while (steps-- > 0) {
       for (const s of room.members) {
         const stale = now - s.seen > limits.staleInputMs
@@ -229,9 +243,12 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
         }
         if (s.input.use) s.input = { ...s.input, use: false }
       }
-      step(w, inputs)
-      if (w.tick % limits.snapshotTicks === 0 || w.done) update = true
-      if (w.done) break
+      // Extra CPU-only steps still run at the full physics resolution.
+      // Keep network cadence on wall time, including during the ramp.
+      const pace = Math.min(budget, spectatorPace(w))
+      for (let i = 0; i < pace && !w.done; i++) step(w, inputs)
+      budget -= pace
+      if (w.done || !budget) break
     }
     if (!w.done) {
       if (update) sendUpdate(room)
@@ -245,19 +262,20 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
       scoreCup(room.cup, w)
       final.cup = room.cup
     }
+    const ranking = room.cup ? cupStandings(room.cup) : standings(w)
+    if (!room.cup) final.order = ranking.map(p => p.id)
     // A driver who lost the last update can still collect the exact result.
     room.finalState = broadcast(room, final)
-    const ranking = room.cup ? cupStandings(room.cup) : standings(w)
     const seats = [...room.members, ...room.reserves.values()]
     for (const s of seats) {
       const driver = w.players[s.slot]
       if (room.cup) s.points = ranking.find((p) => p.id === s.slot).points
-      else if (driver.finish) s.points += ranking.length - ranking.indexOf(driver)
+      else s.points += roomPoints(w, driver, ranking)
       // Give every player time for the finish clip before a rematch.
       s.ready = false
       s.vote = -1
     }
-    room.game = room.start = room.inputs = room.ack = null
+    room.game = room.start = room.inputs = room.ack = room.baseline = null
     room.round++
     return true
   }
@@ -411,12 +429,12 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
       }
       if (!m || typeof m !== 'object') return
       if (!room) {
+        if (s.protocol !== raceProtocol && s.protocol !== textProtocol)
+          return fail('version')
         if (m.type === 'watch') {
           req = null
           return advertise(s, directory())
         }
-        if (s.protocol !== raceProtocol && s.protocol !== textProtocol)
-          return fail('version')
         if (m.type === 'host') {
           if (rooms.size >= maxRooms) return fail('serverFull')
           let code

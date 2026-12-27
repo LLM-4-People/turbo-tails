@@ -1,4 +1,5 @@
 import { cars, circuits, maxLaps, maxRacers, pilots, powerScale } from './track.js'
+import { formatField } from './race-rules.js'
 import { languages } from './locale.js'
 
 // A report describes one attempt. There is deliberately no general-purpose
@@ -20,7 +21,8 @@ const original = {
   display: ['landscape', 'portrait', 'square'],
   tilt: ['off', 'unsupported', 'permission', 'denied', 'idle', 'waiting', 'active', 'stale'],
   autoGas: flag, cup: flag,
-  circuit: circuits.length - 1, car: cars.length - 1, driver: pilots.length - 1,
+  // Versions 1 and 2 shipped with circuit IDs 0–11.
+  circuit: 11, car: cars.length - 1, driver: pilots.length - 1,
   power: powerScale.length - 1, level: 2, laps: maxLaps,
   starters: maxRacers, humans: maxRacers, place: maxRacers, progress: 100,
   seconds: milliseconds / 1000, finishMs: milliseconds, loadMs: milliseconds,
@@ -38,23 +40,30 @@ const original = {
 // journal, upload and export so the dashboard can distinguish missing data.
 export const frameStages = ['Gap', 'Update', 'Feedback', 'Render']
 export const frameGroups = [...frameStages, 'Mixed']
-export const reportSchema = {
+const timed = {
   ...original, version: [2],
   measuredFrames: original.frames, catchupFrames: original.frames,
   reducedFrames: original.frames, canvasFrames: original.frames,
   stateGaps: original.frames, maxStateGapMs: original.worstMs,
 }
 for (const stage of frameStages) {
-  reportSchema['total' + stage + 'Ms'] = milliseconds
-  reportSchema['worst' + stage + 'Ms'] = original.worstMs
+  timed['total' + stage + 'Ms'] = milliseconds
+  timed['worst' + stage + 'Ms'] = original.worstMs
 }
 for (const group of frameGroups) {
-  reportSchema['slow' + group] = original.slowFrames
-  reportSchema['stall' + group] = original.stalls
+  timed['slow' + group] = original.slowFrames
+  timed['stall' + group] = original.stalls
+}
+
+// A shared-screen game and an online room can use the same race format.
+// Keep this independent of mode and leave it absent from older records.
+export const reportSchema = {
+  ...timed, version: [3], circuit: circuits.length - 1,
+  format: [...formatField.choices, null],
 }
 
 function schema(version) {
-  return version === 1 ? original : reportSchema
+  return version === 1 ? original : version === 2 ? timed : reportSchema
 }
 
 export function newReport(version = reportSchema.version[0]) {
@@ -84,6 +93,8 @@ export function validReport(record) {
       ? !Number.isSafeInteger(value) || value < 0 || value > limit
       : !limit.includes(value)) return false
   }
+  // A driving lesson has no competition rules. Never count it as Classic.
+  if (shape === reportSchema && (record.mode === 'tutorial') !== (record.format === null)) return false
   if (shape === original) return true
   const n = record.measuredFrames
   if (n > record.frames || record.catchupFrames > n || record.canvasFrames + record.reducedFrames > n ||

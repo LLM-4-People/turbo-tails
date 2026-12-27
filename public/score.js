@@ -1,3 +1,5 @@
+import { routes } from './catalog.js'
+
 // Root relative to C, then the third in semitones.
 const C = [0, 4],
   Cm = [0, 3],
@@ -699,6 +701,223 @@ const interludes = [
   ['0..0.2....1..2..', '..2..1..0.......', '2..2.3....2..1..', '..1..2..3...2...'],
   ['..1..2..3.......', '2..1..0....5..1.', '..2..3..4.......', '3..2..1....5..0.'],
 ]
+// A pair of scores and four connecting bars per world. Keep the instruments
+// together so a change to one arrangement leaves its companion independent.
+function setScore({ voices, melody, arp, bass, ...chart }) {
+  const [lead, reply, mallet, percussion, fill] = voices
+  return {
+    ...chart, lead, reply, mallet, percussion, fill,
+    melody: melody.split(' '), bass: bass.split(' '), arp: arp.split(' '),
+  }
+}
+const worlds = {
+  // Short little steps between the cupboards. The answering tune is
+  // a mock-serious parade of giant feet under the high wooden mallets.
+  tiny: [
+    setScore({
+      voices: [marimba, trumpet, bell, block, bongo], bpm: 156, swing: .175,
+      chords: [F, C, Gm, C, Am, Dm, Bb, C], bridge: [Dm, A, Bb, Gm],
+      melody: '3..9.2..1...5.0. 2.1...5.0..2.... 3..9.2..1..2.3.. 8...3.2.....1... 2...3..4.8..3... 2.5..1..0..5.... 1..1.2..3.2..1.. 5.....2.1...0...',
+      bass: '0....2..1....2.. 0..2..0.2..1..2.', arp: '...5...2...5...2 .2...1...0...2..',
+      kick: 'x.....x.x....x..', rhythm: '.xx..x...xx..x..',
+    }),
+    setScore({
+      voices: [trombone, bell, sax, block, clap], bpm: 149, swing: .21,
+      chords: [Dm, Bb, F, A, Dm, G, C, C], bridge: [Gm, A, Dm, Bb],
+      melody: '0..0..2.1..5.... 2.....1..0...2.. 0..0..2.3...9... 2.1...2.....6.1. 5..1..2.1..5..0. 2..3....9..2.... 2...9..2.1..5... 3..2..1...5.....',
+      bass: '0...2.3...2...1. 0..2....0...2.2.', arp: '..1...2...3...2. ...2.....1....0.',
+      kick: 'x...x...x.x.....', rhythm: '..x.x.x....x.x..',
+    }),
+    ['.1..2.1..0...5..', '2..6..1.....2...', '3.9..2...5.1....', '2.1.5...0.......'],
+  ],
+  // One long arc of brass per measure, low gravity on the drums.
+  orbit: [
+    setScore({
+      voices: [trumpet, bell, bell, metal, snare], bpm: 133, swing: .025,
+      chords: [A, E, Fsm, D, Bm, G, D, E], bridge: [Fsm, E, D, Bm],
+      melody: '5.....2.....8... ..3.....2...1... 5.....2.....4... 8.....3.9....... 3...2.....5...1. 0.....1.2...3... 4.....8.3...2... 6.....1.5.......',
+      bass: '0.......2.....3. 0.....3...2...1.', arp: '..0.5...2.8...2. 3...8.2...5.1...',
+      kick: 'x.....x....x....', rhythm: '....x..x.....x..', backbeat: halfTime,
+    }),
+    setScore({
+      voices: [bell, sax, marimba, hat, bongo], bpm: 141, swing: .048,
+      chords: [D, A, Bm, E, Fsm, D, Bm, E], bridge: [A, G, D, E],
+      melody: '....4.3..8..2... ..9...2.1.....5. ....4.3..8..3... ..2.9.....5..... 1...2..3...4.8.. 3.....9...2..... 1..2..3..4....8. 2.....1.6..1....',
+      bass: '0..3....2.....2. 0...1...2..3....', arp: '0...2...5...3... ..1...5...2...3.',
+      kick: 'x...x..xx.....x.', rhythm: '..x..x..x....xx.',
+    }),
+    ['..2.1...0.......', '....3...9...2...', '1...5....2....9.', '6..2....1.......'],
+  ],
+  // Fold the second half of a melody back on its opening notes.
+  atlas: [
+    setScore({
+      voices: [sax, marimba, marimba, clap, block], bpm: 142, swing: .156,
+      chords: [Bb, Gm, Eb, F, Cm, Eb, F, D], bridge: [Gm, Cm, Eb, F],
+      melody: '1..2..9...3..... 2.1...5.....0... 0..5..1...2..... 3....9..2..1.... 1..2..9...4..3.. 8..3..2.....1... 2...5...0..5..1. 2..6..1.....0...',
+      bass: '0.....2..3..2... 0..1..2.3...2...', arp: '3...2...1...5... ..0...1...2...3.',
+      kick: 'x....x..x...x...', rhythm: '.x....x..x..x.x.',
+    }),
+    setScore({
+      voices: [marimba, sax, bell, bongo, clap], bpm: 152, swing: .106,
+      chords: [Gm, Dm, Eb, Bb, Gm, Ab, Cm, F], bridge: [Eb, F, Gm, Dm],
+      melody: '1.5.0....2..3... .9..2..1........ 1.5.0....2..4... 3...2.1..0...... ..2...9.3..4..3. ..2.1.0...1..... 5.1..2....7..3.. 8...3..2....6.1.',
+      bass: '0...2..3..2...1. 0....2..3.2.1...', arp: '....9...2..5.... 1..2...3.....5..',
+      kick: 'x.....x.x.....x.', rhythm: 'x..x.xx...x..x..',
+    }),
+    ['1...9...2...3...', '5.1.2....3......', '3....2..1.5.....', '3...2...9...1...'],
+  ],
+  // A very dry rhythm section. Chords get progressively more chromatic
+  // as the line paints over the white floor.
+  paint: [
+    setScore({
+      voices: [trumpet, sax, bell, clap, hat], bpm: 151, swing: .087,
+      chords: [C, Em, Bb, F, Ab, Eb, Db, G], bridge: [Dm, Bb, Ab, G],
+      melody: '..3.3..2...5.... 2.....1...0..1.. ..3.3..2...7.... 9..2...1........ 3.3..2...8.4.... ..3..8..2..9.... 1..1..2.3....9.. 2.1...0..5......',
+      bass: '0..2..0..3...2.. 0.3...2...1.2..3', arp: '1....2....9...2. ...5.....2....1.',
+      kick: 'x..x....x.xx....', rhythm: '...x..x..x.....x',
+    }),
+    setScore({
+      voices: [sax, trumpet, trombone, clap, block], bpm: 145, swing: .23,
+      chords: [Am, D, G, Em, Fm, Db, Dm, G], bridge: [Bb, F, Ab, C],
+      melody: '7.2.....0..1.2.. ...1...5.0...... 9.2.....3..2.1.. 5...0...1.2..... 7.2...1...5..0.. 0.5..1..2....... ..2..3.7..2..1.. 0...5.1.....2...',
+      bass: '0.02..1...2...3. 0..2..3.2..1...2', arp: '....1..0....1... .0...2....1.....',
+      kick: 'x.x..x..x..x...x', rhythm: '..x...xx..x.xx..',
+    }),
+    ['..2..9...3.2....', '1.1.5...0....1..', '..2..9...4.3....', '2...1...0..5....'],
+  ],
+  // The platter carries a displaced snare. When the button is pressed
+  // the brass breaks into a faster, brighter answer.
+  vinyl: [
+    setScore({
+      voices: [sax, trombone, marimba, hat, clap], bpm: 127, swing: .246,
+      chords: [Em, A, Em, B, G, C, Fsm, B], bridge: [Am, B, Em, A],
+      melody: '2..7.3....7...2. ..1....5..0..... 2..7.3....7...3. ..2...6...1.5... 9.2..3..2....1.. 2....9.3...2.... 7.2..1..0...2... .1..5...0.......',
+      bass: '0..3..0.2..7..2. 0....2.3..2..0.2', arp: '..1..2....3..2.. 3...2..1...5.0..',
+      kick: 'x....x..x..x..x.', rhythm: 'x.x..x.x.x..xxx.', backbeat: '....x..x.....x..',
+    }),
+    setScore({
+      voices: [trombone, trumpet, sax, hat, snare], bpm: 134, swing: .183,
+      chords: [A, G, Fsm, B, Em, D, C, B], bridge: [C, B, Am, E],
+      melody: '0.2...1..5.0.... ....2..1..2..3.. 0.2...1..5.0..2. 2.....6..1..5... 2.7..2..1...5.0. ...1..2...3.9... 2.3..9..2...1... 0.1..2.......0..',
+      bass: '0.0..2..3..2.1.. 0..2.3...2...0.2', arp: '...7..2.....1... ..3....7..2...5.',
+      kick: 'x.x....xx.x....x', rhythm: '.x.x.x..xx.x.x.x',
+    }),
+    ['2.3..7..2..1.0..', '...6....1...5...', '.0.1...2.7...2..', '..2.1....5.0....'],
+  ],
+  // A two-bar figure unwinds as it traverses the rift.
+  time: [
+    setScore({
+      voices: [bell, trumpet, trombone, block, metal], bpm: 145, swing: .024,
+      chords: [Dm, Bbm, F, A, Gm, Ab, Dm, A], bridge: [Bb, Am, Ab, Gm],
+      melody: '0...2.3..8..4... ..3...5..2...... 4..8..3.2...0... ..6...1..5...... 0...2.3..8..2... ..3...1..2....9. 2...1..3..2...0. ..6...1.....0...',
+      bass: '0..1...2...3.... 3...2...1..0....', arp: '..1.....2.....5. 2...0...5...1...',
+      kick: 'x...x..x...x....', rhythm: 'x...x...x...x...', backbeat: halfTime,
+    }),
+    setScore({
+      voices: [trumpet, bell, sax, metal, hat], bpm: 163, swing: .02,
+      chords: [Bb, A, Dm, F, Bb, Gm, Eb, A], bridge: [Ab, Eb, F, Dm],
+      melody: '...1..2..9....3. .4..8..3.....2.. 2....3..8..4.... 3..9....2..1.... ...1..2..9....4. ..7..2...1..5... 2....1..5..0.... ..6.1....2..0...',
+      bass: '0.3..2.1..2..3.. 3..2..1.2..3..0.', arp: '0....1..2...1... ..2....1..5....0',
+      kick: 'x.x...xx..x..x..', rhythm: '..xx..x..xx..x..',
+    }),
+    ['2.3.4...8.3.2...', '..2..1....5..0..', '0.5.1...2.9.3...', '..3..7....2..1..'],
+  ],
+  // Opposing horn stabs line up at the two poles of the measure.
+  magnetic: [
+    setScore({
+      voices: [trombone, sax, bell, metal, snare], bpm: 168, swing: .044,
+      chords: [Fsm, G, Fsm, D, Bm, A, G, Db], bridge: [D, Bm, E, Db],
+      melody: '0.0...2.3.3...2. ...1..5....2.... 0.0...2.4.4...3. ..2.1....0...... 2.2...1.0.0...1. ..2...3..9.2.... 3..8..2.1..5..0. ..6..1..2.......',
+      bass: '0.0..3..2.2..0.. 0..3..1.2..3..2.', arp: '...2...0...2...3 ..1...5...1...2.',
+      kick: 'x..x..x.x..x..xx', rhythm: '.x....x..x....x.',
+    }),
+    setScore({
+      voices: [bell, trombone, marimba, metal, block], bpm: 174, swing: 0,
+      chords: [D, A, Bm, Db, Fsm, E, Bm, Db], bridge: [A, E, G, D],
+      melody: '..3.1.2...3.9... 3...2..9..1..... ..3.1.2...4.8... 3..2....6.1..... ..0.1.2...3.7... 3...2..1..5.0... 3.2..1..2....7.. 6.1..5.0........',
+      bass: '0..1..2.3..2..1. 0..2..0.0..2..3.', arp: '1..2...3.2..3..2 .0..2..1..0..5..',
+      kick: 'x..x...xx..x...x', rhythm: 'x..x.x..x..x.x..',
+    }),
+    ['2..1...0..2...3.', '0..2..3..7..2...', '3.8..3..2.9..2..', '1..6..2.1.......'],
+  ],
+  // The fairground tune lurches by a semitone on the broken carousel.
+  park: [
+    setScore({
+      voices: [trumpet, bell, trombone, bongo, clap], bpm: 153, swing: .233,
+      chords: [Cm, G, Cm, Ab, Fm, Bb, Db, G], bridge: [Eb, Ab, Db, G],
+      melody: '3..2..1..5..0... 2..1..2..3...... 3..2..1..5..2... 4..8..3..2...... 7..2..1..5..0... 3..2..9..2...1.. 1..5..0..2..1... 6..1..5..0......',
+      bass: '0...2..0..1..2.. 0..2..0..2..3...', arp: '..1..2..1..2..1. ..0..2..0..2..0.',
+      kick: 'x.....x.....x.x.', rhythm: '...x..x..x..x..x',
+    }),
+    setScore({
+      voices: [marimba, sax, bell, bongo, metal], bpm: 164, swing: .093,
+      chords: [Eb, Fm, G, Cm, Fm, Db, G, G], bridge: [Cm, Ab, Fm, G],
+      melody: '1..5..0...9..3.. ..2..1..5....... 2..1..0...2..3.. 7..3..2...1..... 0..5..1...2..7.. ..3.9...2....1.. 1...2...6...1..2 3.2..1..5...0...',
+      bass: '0.2...3..1..2... 0....1..2....3..', arp: '3....8...3....9. .2..1..0...2..3.',
+      kick: 'x..x.x..x.x..x..', rhythm: 'x...x.x....xx...',
+    }),
+    ['3..2..3...4...8.', '..3.9...2.......', '1..2..3...2...1.', '..6.1...0.......'],
+  ],
+  // Interlocking wheels rotate over a steady clock. The brass moves
+  // every five sixteenths while the mallets alternate three and four.
+  clock: [
+    setScore({
+      voices: [trombone, marimba, bell, block, metal], bpm: 157, swing: 0,
+      chords: [Bm, E, G, Fs, Bm, A, Em, Fs], bridge: [D, A, Bm, Fs],
+      melody: '0....2....1....2 ....3....9....2. ...1....5....0.. ..6....1....2... 0....2....3....7 ....2....1....5. ...2....7....3.. ..6....1....0...',
+      bass: '0..2...1..3...2. 0...2..3...1..2.', arp: '..0..1...2..3... .3..2...1..0....',
+      kick: 'x....x....x....x', rhythm: 'x.x.x.x.x.x.x.x.',
+    }),
+    setScore({
+      voices: [marimba, trumpet, trombone, block, snare], bpm: 167, swing: .018,
+      chords: [G, D, A, Bm, Em, D, G, Fs], bridge: [Em, A, D, Fs],
+      melody: '3.2..1.5..0..2.. ..1..2.9..3..... 3.2..1.5..0..1.. ..3..2.1..0..... 1.5..0.1..2..7.. ..3..9.2..1..5.. 2.3..9.2..1..5.. ..6..1.5..0.....',
+      bass: '0...0..2.3...2.. 0..3..1.2...2...', arp: '0..1..2..1..2... 2..1..0..2..1...',
+      kick: 'x...x.x.x..x.x..', rhythm: 'x...xx..x...xx..',
+    }),
+    ['0.1..2....9.3...', '2....3.9..2.....', '..3..7....2..1..', '6..1....5...0...'],
+  ],
+  // Insect wings on one side, raindrops on the other. Offset the replies
+  // to leave a little quiet between leaves.
+  garden: [
+    setScore({
+      voices: [sax, marimba, bell, bongo, block], bpm: 137, swing: .205,
+      chords: [G, Am, D, Bm, Em, C, Bb, D], bridge: [C, Bm, Am, D],
+      melody: '5..1....9..2.... ...1..5.0....1.. 5..1....3..9..2. ....3...2...1... 0...5..1..2..3.. ...9...2.1..5... 2..1....5..0..1. ....6...1.......',
+      bass: '0....1..2...3... 0..2...1..2...3.', arp: '....3..8.....9.. .0...2.....3..2.',
+      kick: 'x....x.x....x...', rhythm: 'x..xx...x..x...x',
+    }),
+    setScore({
+      voices: [bell, sax, marimba, bongo, hat], bpm: 143, swing: .129,
+      chords: [C, G, Am, D, Em, A, C, D], bridge: [Em, Am, D, G],
+      melody: '...2..1...5..0.. .2..3..8....3... ...2..1...5..1.. .2..9..3....2... 0..1..2..7..3... ...2...1..5..0.. .3.9...2..1..5.. 1..6..1...2.....',
+      bass: '0..2.....1..2... 0....2..3..1..2.', arp: '0...2..1....5..1 ..1...0..2...1..',
+      kick: 'x...x..x..x.....', rhythm: '..x..x.x...x.x..',
+    }),
+    ['5..1...2..9.....', '....3..2.1...0..', '..7...2...5..1..', '0.1..2....3.....'],
+  ],
+  // A single three-note question, initially full-size, reappears in
+  // miniature while the karts cross the bench and circuit board.
+  nested: [
+    setScore({
+      voices: [trumpet, marimba, bell, hat, metal], bpm: 159, swing: .08,
+      chords: [D, Fsm, Em, A, Bm, G, Bb, A], bridge: [Em, G, Bm, A],
+      melody: '2...5.1....2.... 0..1.2..3....... 2...5.1....3.... 9..2....6..1.... 2.51....7.2.3... ..2.51..9...2... 5..1....3..2.1.. ..6.1..2....0...',
+      bass: '0..3.2....1.2... 0...2..3..1...2.', arp: '1..2....5..1..2. .0....1..2...3..',
+      kick: 'x.x...x...x...xx', rhythm: '.x.x...xx..x..x.',
+    }),
+    setScore({
+      voices: [marimba, trumpet, sax, block, clap], bpm: 165, swing: .047,
+      chords: [Bm, G, Em, Fs, G, D, Em, A], bridge: [Bb, F, G, A],
+      melody: '.2.51....7..3... 9...3..8...3.... .2.51....2..1... 0..6...1..5..... .9.21....2..3... 1...5..0...2.3.. .7.21...0.5..1.. 6...1..2...3....',
+      bass: '0...1.2..3..0..2 0..2..3..2...1..', arp: '0...1..2....3... ..2...5.0.....1.',
+      kick: 'x.x....xx..x..x.', rhythm: 'x..x...x..x..xx.',
+    }),
+    ['2...5..1....7...', '2.5.1...9..3....', '.2.51...3.7..2..', '2..5.1..6..1....'],
+  ],
+}
+const scores = routes.map(({ world }, id) => worlds[world] ?? [charts[id], answers[id], interludes[id]])
+
 const breaks = ['x..x.xx.', 'x.xx..xx', '..x.x.xx', 'x..xx..x']
 const flights = ['012.3834', '0.12.384', '102312.4', '0.2.1938']
 
@@ -781,7 +1000,7 @@ function ensemble([pitch, third], shift = 0) {
 }
 
 const book = (seed, id, section) =>
-  (seed ^ section ^ (seed >>> (id + 3))) & 1 ? answers[id] : charts[id]
+  scores[id][(seed ^ section ^ (seed >>> (id + 3))) & 1]
 
 // Three shots. Quote the opening hook, run up the dominant,
 // then resolve with space for the music to decay before the countdown.
@@ -850,9 +1069,9 @@ function lounge(index, seed, podium) {
     step = index % 16
   const cycle = Math.floor(section / 2)
   const guest = section % 2
-  const id = (seed + cycle) % charts.length
+  const id = (seed + cycle) % scores.length
   const chart = guest
-    ? book(seed, id, Math.floor(cycle / charts.length))
+    ? book(seed, id, Math.floor(cycle / scores.length))
     : lobby[(cycle + (podium === 1 ? 1 : 0)) % lobby.length]
   const combo = ensemble(chart.chords[pos])
   const { root, third, notes, add, play, breathe } = combo
@@ -876,6 +1095,15 @@ function lounge(index, seed, podium) {
   return { notes, root, third, duration: swing(guest ? lobby[0] : chart, step, podium ? 12 : 0) }
 }
 
+// The accompaniment changes material as the little kart changes rooms.
+// Leave the main line audible through the door and give it back to its
+// original player in the street.
+const rooms = {
+  kitchen: block, dishwasher: bell, stairs: marimba, living: sax,
+  leaves: marimba, hose: bell, meadow: sax, lawn: trombone,
+  garage: trombone, bench: block, circuit: bell, usb: marimba, aquarium: sax, drain: bongo,
+}
+
 export function arrange(index, seed, id, lap, event, menu = false, scene = {}) {
   if (menu) return lounge(index, seed, scene.podium)
   const bar = Math.floor(index / 16)
@@ -893,8 +1121,9 @@ export function arrange(index, seed, id, lap, event, menu = false, scene = {}) {
   const turn = pos === 7 && step >= 8
   const variant = (choice + (pos >> 1)) % 2
   const answer = bridge || (pos !== 0 && (pos + choice) % 4 === 3)
-  const phrase = bridge ? interludes[id][pos] : chart.melody[pos]
-  const tone = phrase[step]
+  const phrase = bridge ? scores[id][2][pos] : chart.melody[pos]
+  const cursor = scene.reverse ? 15 - step : step
+  const tone = phrase[cursor]
   const low = chart.bass[variant][step]
   const { tunnel, storm, flight, water, sprint, last, dark, glow, ice = 0, powder } = scene
   const bright = flight || glow
@@ -931,14 +1160,25 @@ export function arrange(index, seed, id, lap, event, menu = false, scene = {}) {
   // Slip a dotted-eighth reflection into the lead's rests. The line
   // crosses from left-hand glass to right-hand wood on packed snow.
   // The road fades it in and out without disturbing the bass or clock.
-  if (ice && !turn && step >= 3 && tone === '.' && phrase[step - 3] !== '.')
-    play(powder ? marimba : bell, phrase[step - 3], 0.152 * ice)
+  if (ice && !turn && step >= 3 && tone === '.') {
+    const echo = phrase[scene.reverse ? cursor + 3 : cursor - 3]
+    if (echo !== '.') play(powder ? marimba : bell, echo, 0.152 * ice)
+  }
   if (chart.arp && !hush && !turn) {
     const degree = chart.arp[(variant + pos + lap) % 2][step]
     if (degree !== '.') {
-      play(chart.mallet, degree, 0.129 * backing)
+      const voice = rooms[scene.room] ?? chart.mallet
+      if (voice === block || voice === bongo) add(voice, tones[degree] - 7, 0.133 * backing)
+      else play(voice, degree, 0.129 * backing)
       if (id === 5 && (step === 3 || step === 9)) play(bell, degree, 0.076, 0.074)
     }
+  }
+  // Raised paper, painted lanes and powered mechanisms gradually bring
+  // in the other arrangement's player, answering only in the lead's rests.
+  if (scene.response && tone === '.' && !hush && !turn) {
+    const other = book(seed, id, section + 1)
+    const response = other.melody[pos][step]
+    if (response !== '.') play(other.reply, response, 0.133 * scene.response)
   }
   if (!hush && (step === 6 || step === 14) && (!(pos % 2) || driving)) {
     add(trombone, 55 + root, 0.123 * backing)
@@ -961,5 +1201,5 @@ export function arrange(index, seed, id, lap, event, menu = false, scene = {}) {
   if (storm && (step === 3 || step === 15)) play(trombone, step === 3 ? 0 : 2, 0.14)
   if (sprint && step % 4 === 3) add(snare, step * 0.31 - 5, 0.093 + step * 0.003)
   const duration = swing(chart, step, Math.min(lap, 2) * 5 + (last ? 3 : 0) + (sprint ? 5 : 0))
-  return { notes, duration, root, third }
+  return { notes, duration: duration / (scene.pulseRate ?? 1), root, third }
 }

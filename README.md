@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="#race-formats">Race formats</a> ·
   <a href="#controls">Controls</a> ·
   <a href="#host-a-race">Host up to 12 players</a> ·
   <a href="https://github.com/LLM-4-People/turbo-tails/releases/latest/download/turbo-tails.zip">Server ZIP</a> ·
@@ -17,16 +18,16 @@
   <a href="CREDITS.md">Credits</a>
 </p>
 
-**Try three laps of Baie Azur.** Put Roxy in the Sprint for a quick launch. Hold a drift through the first bend, then release it for a turbo. Roxy charges the boost 30% faster. Each lap brings a different stretch of sky, deep water or glacial ice. The game shuffles their order at the start.
+**Try three laps of Tiny Trouble in Hot Potato.** Launch off a giant spoon, dodge the cat’s paw and bump a rival to pass the potato before it explodes. Put Roxy in the Sprint for a quick start. Hold a drift through a bend, then release it for a turbo. Roxy charges the boost 30% faster.
 
 <p align="center">
   <a href="docs/grid.webp"><img src="docs/grid.webp" width="49%" alt="12 karts on the starting grid at Baie Azur"></a>
   <a href="docs/race.webp"><img src="docs/race.webp" width="49%" alt="Kiko driving the Raie at Canyon Solaire"></a>
 </p>
 
-- **Choose a line.** A shortcut might mean jumping a gap. The longer road has boost pads. Watch for fog, sandstorms and ice on the next lap.
+- **Choose a line.** A shortcut might mean jumping a gap. The longer road has boost pads. Each race shuffles stretches of sky, deep water and ice. Watch for fog and sandstorms.
 - **Pick your kart.** Pair 12 drivers with 12 karts. Collect 13 kinds of items from question-mark bubbles and stack them for later.
-- **Make a cup.** Set 1–5 laps on any of 12 circuits. Queue up to 12 races, leave a slot for a surprise and chase the points lead. Watch the finish replay before the next race.
+- **Make a cup.** Choose from 23 circuits and queue up to 12 races. Leave a slot for a surprise. Each round awards points by place, with a bonus for the podium.
 
 ## Play
 
@@ -37,6 +38,43 @@ For two players on one device, choose **Split screen** on the title screen. Shar
 **Tutorial** waits for you to complete each move. In **Garage**, pick your driver and kart for the next race.
 
 Use the **globe** on the title screen or **Settings → General → Language** to switch languages. Your browser remembers the choice. Select **Automatic** to follow your browser’s language again.
+
+### Race formats
+
+On the circuit screen, select **Mode** to change the rules. Choose up to 5 laps. In a cup, the same format applies to every round.
+
+| Mode | How to play |
+| --- | --- |
+| Classic | Cross the finish line first on the final lap. |
+| Elimination | Every 20 seconds, the last kart still racing is out. Cross the finish line to stay safe. The last survivor can win early. |
+| Hot Potato | The potato explodes every 12 seconds. Bump a rival to pass it on and race to the finish. Each explosion briefly stuns the carrier. |
+| The Heist | Bump the carrier to steal the loot. Each gate you cross with it earns a point. Highest score wins. Parking for 4 seconds can cost you the loot. |
+| Leapfrog | Draft in pairs, with a final trio if needed. Your team scores when its last kart clears a gate. Most points wins. Teammates share their place and cup points. |
+| Race Your Echo | At least 2 laps. Draft behind your ghost and pass it for a boost once per lap. Your ghost follows your previous lap. |
+| Chaos | One surprise for all. Pass for turbo, drift jumps, super draft, bumper blasts or double drift charge. In a cup, each rule appears once before any repeats. |
+
+**Knocked out in Elimination?** Your camera follows your split-screen partner if they’re still racing, otherwise a frontrunner. You can still orbit and switch views. Fast-forward starts 2 seconds after the last human driver is out and can reach 12× speed. Online rooms stay at normal speed while a player reconnects.
+
+**The Heist** and **Leapfrog** award points every quarter lap, including the finish. Rivals can keep scoring until everyone finishes or time runs out. Finish order breaks ties, then distance. Leapfrog uses each team’s last kart to break ties.
+
+<details>
+<summary>Driving tips for 11 interactive circuits</summary>
+
+| Circuit | Lap length | What to try |
+| --- | ---: | --- |
+| Tiny Trouble | 2.2 km | Tip the spoon and dodge the cat’s paw. |
+| Pocket Orbit | 3.6 km | Catch the moon’s pull and leap through the core. |
+| The Pop-Up Atlas | 2.7 km | Hit the tab to unfold a ramp and a shortcut. |
+| Wet Paint | 2.3 km | Avoid wet paint. Follow dry streaks for grip. |
+| Needle Drop | 2.5 km | Hit 45 RPM and launch off the rim. |
+| Time Fracture | 3.8 km | Ride the blue rifts. Rewind to open the ruins. |
+| Magnetic Mayhem | 4.4 km | Ride the magnetic wall onto the ceiling. |
+| Abandoned Wonderpark | 3.9 km | Catch a moving cabin. Escape the collapsing house. |
+| Inside the Machine | 3.2 km | Catch a gear to lift the pendulum. |
+| Garden Giants | 2.9 km | Ride the hose jet and catch the butterfly. |
+| World Within | 5.2 km | Shrink in the garage and aim for the tank jets. |
+
+</details>
 
 ## Controls
 
@@ -77,7 +115,7 @@ npm ci
 npm start
 ```
 
-Open **[localhost:3000](http://localhost:3000)** and create a room in **Multiplayer**. Share the server address and 5-character room code with friends. Each player can choose a language on their own device.
+Open **[localhost:3000](http://localhost:3000)** and create a room in **Multiplayer**. Share the server address and 5-character room code with friends. Each player can choose a language on their own device. After a server update, have everyone refresh their game tab before joining so all players use the same multiplayer protocol.
 
 For local play on the full server, choose **Multiplayer → Split screen**.
 
@@ -100,11 +138,11 @@ npm run --silent insights -- Turbo-Tails-races.ndjson > race-report.html
 docker logs turbo-tails | npm run --silent insights > race-report.html
 ```
 
-The second command uses a container named `turbo-tails`. Open the HTML file locally. Start with **Where to look first** to see how many attempts had stalls, slow frames, long launches or connection trouble. Compare solo and split screen within the same renderer. Select a linked attempt count or a slow stage in **Mode and renderer** to inspect just that group. Use **Compare attempts** to check differences by build, circuit, car, driver, display and input.
+The second command uses a container named `turbo-tails`. Open the HTML file locally. Start with **Where to look first** to see how many attempts had stalls, slow frames, long launches or connection trouble. Compare solo and split screen within the same renderer. Select a linked attempt count or a slow stage in **Mode and renderer** to inspect just that group. Use **Compare attempts** to check differences by build, circuit, race format, car, driver, display and input.
 
 Frames longer than 20 ms count as slow. Those longer than 100 ms also count as stalls. The dashboard shows which part of a slow frame took more than half of its time. Check input and simulation, feedback such as audio and rumble, drawing commands, and time between callbacks. Mixed frames have no single majority. The browser measures how long drawing commands take to submit. GPU execution time remains unknown. A gap between accepted server updates includes browser scheduling as well as network delays.
 
-The dashboard can read earlier reports alongside new ones. Earlier reports contribute only to measures they contain. A report represents a single player's attempt. Several players can report the same race, so counts cannot identify unique players. Online action estimates use confirmed snapshots and may combine events occurring between updates. Frame timing excludes countdowns, background intervals and network holds. The build label comes from the loaded client in local exports and the receiving server in server logs.
+The dashboard can read earlier reports alongside new ones. Earlier reports contribute only to measures they contain. Race format comparisons exclude tutorials and earlier reports without a format. A report represents a single player's attempt. Several players can report the same race, so counts cannot identify unique players. Online action estimates use confirmed snapshots and may combine events occurring between updates. Frame timing excludes countdowns, background intervals and network holds. The build label comes from the loaded client in local exports and the receiving server in server logs.
 
 ## Check 4K performance
 

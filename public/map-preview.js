@@ -1,4 +1,5 @@
 import { instance } from './instance.js'
+import { routes } from './catalog.js'
 import * as words from './dictionary.js'
 import { tr } from './i18n.js'
 import { circuits, curve, makeTrack, mod } from './track.js'
@@ -6,6 +7,11 @@ import { sectionAt, sectionsOnLap, tau } from './math.js'
 import { calmForecast, weatherTypes } from './weather.js'
 import { channel, express, paths, scenic } from './branches.js'
 import { gapTone, passages, routeChoices, routeColor, routeTone, tones, weatherTone } from './route-map.js'
+
+export function landmarkCanvas(id) {
+  const name = routes[id]?.world
+  return name ? `<canvas width="1" height="1" aria-hidden="true" data-landmark="${name}"></canvas>` : ''
+}
 
 export const chartWidth = 440, chartHeight = 220
 // Include the rotating driver's arrow and its halo when fitting the roads.

@@ -339,14 +339,15 @@ test('NDJSON exports checked snapshots without storage metadata or arbitrary bui
   const data = new Map()
   const { journal, files, downloads, runTimer } = tab(data, false, 'private')
   journal.append(newReport(1))
+  journal.append(newReport(2))
   const [key] = data.keys()
-  const [first] = journal.records
+  const [first, timed] = journal.records
   assert.equal(first.build, 'development')
   data.set(key, '{')
   assert.deepEqual(journal.records, [])
   data.set(key, JSON.stringify([
     null, { ...first, build: 'private' }, { ...first, turboTails: { ...race(2), log: 'private' } },
-    { ...first, name: 'private' }, { turboTails: race(3), build: version },
+    { ...first, name: 'private' }, timed, { turboTails: race(3), build: version },
   ]))
   journal.records.push({ name: 'private' })
   assert.ok(journal.download())
@@ -354,7 +355,7 @@ test('NDJSON exports checked snapshots without storage metadata or arbitrary bui
   assert.equal(link.download, 'Turbo-Tails-races.ndjson')
   const file = files.get(link.href)
   assert.equal(file.type, 'application/x-ndjson')
-  assert.equal(await file.text(), JSON.stringify(first) + '\n' +
+  assert.equal(await file.text(), JSON.stringify(first) + '\n' + JSON.stringify(timed) + '\n' +
     JSON.stringify({ turboTails: race(3), build: version }) + '\n')
   runTimer()
   assert.equal(files.size, 0)

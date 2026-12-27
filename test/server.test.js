@@ -173,17 +173,18 @@ test('a configured public site overrides direct URLs without exposing LAN invita
 })
 test('an outdated simulation is asked to reload before it can join a room', async (t) => {
   const host = await listen(t)
-  const retired = ['turbo-tails.v1', 'turbo-tails.v2', 'turbo-tails.v3'].flatMap(id => [id, id + '.json'])
+  const retired = ['turbo-tails.v1', 'turbo-tails.v2', 'turbo-tails.v3', 'turbo-tails.v4'].flatMap(id => [id, id + '.json'])
   for (const protocol of [[], ...retired, 'turbo-tails.retired']) {
     const ws = new WebSocket(raceUrl(host), protocol)
     t.after(() => ws.close())
     await once(ws, 'open')
-    for (const type of ['host', 'join', 'resume']) {
+    for (const type of ['watch', 'host', 'join', 'resume']) {
       const reply = once(ws, 'message')
       ws.send(JSON.stringify({ type, code: 'ABCD' }))
       const [event] = await reply
       const message = JSON.parse(event.data)
       assert.equal(message.type, 'error')
+      assert.equal(message.code, 'version')
       assert.match(message.error, /Recharge la page/)
     }
   }

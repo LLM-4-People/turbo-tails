@@ -3,10 +3,13 @@ import test from 'node:test'
 import { chaseFrame, rigs } from '../public/camera.js'
 import { archFloor, gateSpacing, guardRail } from '../public/environment.js'
 import { gantry } from '../public/gantry.js'
+import { routes } from '../public/catalog.js'
+import { worldGrid } from '../public/world-grid.js'
+import { worldModel } from '../public/world-model.js'
 import { biomeFor, circuitLength, circuits, hoverHeight, hz } from '../public/track.js'
 
 function course(circuit = 0) {
-  return { id: biomeFor(circuit), circuit, length: circuitLength(circuit) }
+  return { id: biomeFor(circuit), circuit, length: circuitLength(circuit), world: routes[circuit].world }
 }
 function mesh(track, { row = 0, tick = 0, depth = 15, compact = false, vectors } = {}) {
   const faces = []
@@ -118,4 +121,57 @@ test('split views reuse vectors and never move the mesh as running lights change
   assert.deepEqual(mesh(track, { tick: 360, vectors }), reference)
   assert.ok(vectors.every((v, i) => v === storage[i]))
   assert.deepEqual(Object.keys(track), Object.keys(course(8)))
+})
+
+function grid(track, z, depth = 27, side = -1, t = 12) {
+  const points = [], structure = []
+  const layout = { sites: [{ side, d: 38 }], height: () => 0 }
+  const world = { layout, at: (d,x,y) => [x,y,d-z+depth] }
+  const p = { d: z - depth, x: 0, v: 35 }
+  const draw = {
+    quad(a,b,c,d,color,material) {
+      assert.ok(Number.isInteger(color) && color >= 0 && color <= 0xffffff)
+      for (const v of [a,b,c,d]) {
+        assert.ok(v.every(Number.isFinite))
+        const point = [...v]
+        points.push(point)
+        if (material === -5) structure.push(point)
+      }
+    }
+  }
+  const m = worldModel(draw, world, { track, players: [p] }, p, t)
+  worldGrid(m,z,z,z % gateSpacing,z % gateSpacing === 0,3)
+  return { points, structure }
+}
+
+test('every world has its own sculpted arch and cheering stand with room to see the opening landmark', () => {
+  const arches = new Set(), stands = new Set()
+  const worlds = routes.flatMap((r,i) => r.world ? [course(i)] : [])
+  for (const track of worlds) {
+    const gate = grid(track,0)
+    const stand = grid(track,15)
+    // Compare coordinates alone so a recolour cannot count as a different silhouette.
+    arches.add(JSON.stringify(gate.structure))
+    stands.add(JSON.stringify(stand.structure))
+    assert.ok(gate.structure.length > 0 && stand.structure.length > 0)
+    assert.ok(stand.points.length > stand.structure.length)
+    assert.deepEqual(grid(track,15), stand)
+    assert.notDeepEqual(grid(track,15,27,-1,43).points, stand.points)
+    for (const side of [-1,1]) {
+      assert.ok(grid(track,15,27,side).points.every(([x]) => -side*x > guardRail && Math.abs(x) < 17))
+      assert.ok(grid(track,30,27,side).points.every(([x]) => side*x > guardRail && Math.abs(x) < 17))
+    }
+    for (const z of [9,18,27,36]) assert.equal(grid(track,z).points.length,0)
+    for (const depth of [24,175]) {
+      const crown = grid(track,0,depth)
+      const later = grid(track,gateSpacing,depth)
+      assert.ok(crown.points.every(([x,y]) => Math.abs(x) > 6 && y > archFloor))
+      assert.ok(later.points.every(([x,y]) => Math.abs(x) > 6 && y > archFloor + 2))
+      assert.ok(crown.points.length / 4 <= (depth > 110 ? 120 : 212))
+      const audience = grid(track,30,depth)
+      assert.ok(audience.structure.length / 4 <= (depth > 110 ? 136 : 230))
+    }
+  }
+  assert.equal(arches.size,worlds.length)
+  assert.equal(stands.size,worlds.length)
 })

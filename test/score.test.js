@@ -48,7 +48,7 @@ test('each circuit has its own opening, two scores, reprises and scene arrangeme
         }
       }
     }
-    assert.ok(voices.has([10, 12, 6, 6, 11, 5, 10, 10, 12, 6, 11, 5][id]), 'voice on circuit ' + id)
+    assert.ok(voices.has([10, 12, 6, 6, 11, 5, 10, 10, 12, 6, 11, 5, 12, 6, 5, 13, 9, 6, 11, 10, 12, 10, 5][id]), 'voice on circuit ' + id)
     assert.ok(bars.size >= 48, 'distinct melodies on circuit ' + id)
     themes.add(JSON.stringify(melody))
   }

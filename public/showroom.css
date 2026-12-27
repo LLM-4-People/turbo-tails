@@ -308,6 +308,8 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
 }
 .map .lane-name b {
   font-size: clamp(17px, min(5.72cqw, 24cqh), 81px);
+  white-space: normal;
+  text-wrap: balance;
 }
 .lane-name .icon {
   rotate: 90deg;
@@ -382,10 +384,10 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
     inset 0 -0.18em 0.42em #00102c75;
   border: 0.08em solid #fff9;
 }
-.circuit .map12 i {
+.circuit .map-random i {
   container-type: size;
 }
-.circuit .map12 i::after {
+.circuit .map-random i::after {
   content: '?';
   font: var(--bold);
   font-size: 82cqh;
@@ -450,8 +452,6 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
 }
 .rail > .circuit:only-child .lane-name b {
   font-size: min(8cqw, 9.5cqh, 104px);
-  white-space: normal;
-  text-wrap: balance;
 }
 .rail > .circuit:only-child .quirk {
   font-size: clamp(11px, min(3.6cqw, 4.4cqh), 48px);
@@ -1217,7 +1217,7 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
     linear-gradient(180deg, #021535aa, transparent 30%),
     linear-gradient(80deg, #03113252, #091e40ad 60%, #051739d9);
 }
-.cyclorama.map12 {
+.cyclorama.map-random {
   background:
     repeating-conic-gradient(#ffffff0d 0 25%, transparent 0 50%) center / 8vmin 8vmin,
     var(--panorama);
@@ -1422,6 +1422,12 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
   background: linear-gradient(90deg, transparent, #618eb577 13% 89%, transparent);
   z-index: -1;
 }
+.circuit .catalog {
+  --columns: var(--half);
+}
+.circuit .catalog::before {
+  display: none;
+}
 .model {
   flex: none;
   width: calc((100% + var(--gutter)) / var(--columns) - var(--gutter));
@@ -1452,8 +1458,8 @@ body:has(#modal[open][data-preview]) #home:not([hidden]) ~ #world:not([hidden]) 
   text-wrap: balance;
 }
 .circuit .model .miniature {
-  width: min(100%, 20dvh);
-  aspect-ratio: 1.18;
+  width: min(100%, 15dvh);
+  aspect-ratio: 1.5;
 }
 .circuit .model .miniature::before {
   display: none;
@@ -1572,10 +1578,32 @@ body #modal[data-screen='browse'] button.model:is(:focus-visible, .pad) {
     font-size: clamp(10.5px, min(3.2vw, 2.1dvh), 37px);
   }
   .circuit .model .miniature {
-    width: min(100%, 11dvh);
+    width: min(100%, 9dvh);
+  }
+  .circuit .catalog {
+    --columns: round(up, var(--count) / 3, 1);
   }
   .circuit .catalog .model b {
     font-size: clamp(9px, min(2.55vw, 1.85dvh), 34px);
+  }
+}
+@media (aspect-ratio < 1/1) and (max-width: 474px) {
+  .circuit .catalog {
+    --columns: round(up, var(--count) / 4, 1);
+  }
+}
+/* On compact screens the inspection panel already gives the full title.
+   Keep each thumbnail's accessible name without squashing the forecast. */
+@media (max-width: 970px), (max-height: 520px) {
+  .circuit .catalog .model b {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .circuit .catalog .model {
+    min-height: min(36px, 10dvh);
   }
 }
 @media (max-width: 700px) {
@@ -1658,6 +1686,22 @@ body #modal[data-screen='browse'] button.model:is(:focus-visible, .pad) {
   }
   .showroom .quirk {
     font-size: 10.5px;
+  }
+  .setup .course-tools .course-chart {
+    max-height: max(24px, var(--stage-end) - 3 * var(--control) - 24px);
+  }
+}
+/* A long title can span two lines on the short circuit rail. Both
+   arrows and the difficulty and distance beneath it stay unobstructed. */
+@container (height < 86px) {
+  .map .lane-name b {
+    font-size: clamp(11px, min(5.4cqw, 20cqh), 16px);
+    line-height: 1;
+  }
+}
+@container (height < 64px) {
+  .map .lane-title {
+    display: none;
   }
 }
 :is(.display, .browse) .miniature i:not(:has(.persona, [data-kart])) {

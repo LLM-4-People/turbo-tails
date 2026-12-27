@@ -1,3 +1,5 @@
+import { siteSound } from './site-sound.js'
+
 const phrases = {
   pick: [
     [1, 3],
@@ -51,6 +53,10 @@ const variations = {
   glacier: [[3, 2, 0], [2, 0, 3], [0, 2, 3]],
   soar: [[0, 2, 3], [1, 3, 5], [2, 4, 5]],
   float: [[3, 2], [4, 1], [2, 0]],
+  shuffle: [[0, 4, 1], [3, 1, 5], [1, 5, 3]],
+  cash: [[3, 5, 6], [2, 4, 6], [1, 3, 5]],
+  team: [[0, 2, 3], [1, 3, 4], [2, 4, 5]],
+  echo: [[1, 3], [0, 2], [2, 4]],
 }
 
 // Each octave repeats the root, third and fifth.
@@ -132,6 +138,7 @@ export function createFoley(random) {
       }
     }
 
+    if (key.startsWith('site.')) return siteSound(key.slice(5), output, intensity, root, r)
     if (Object.hasOwn(phrases, key)) {
       const call = pick(key, phrases[key])
       if (key === 'reserve') hit(12, 3 * r, 0.31)
@@ -139,6 +146,48 @@ export function createFoley(random) {
       if (key === 'overflow') hit(13, 2, 0.4)
       if (key === 'event') play([1, 0], call, 0.26, 0.083)
       else play(['star', 'pick', 'guard'].includes(key) ? [6, 5] : [5, 6], call, 0.314)
+    } else if (key === 'collapse') {
+      hit(11, -2, 0.31, 0, 0.28, -13)
+      burst(2770 * r, 131, 0.71, 0.34, 0.021, 0.105)
+      hit(7, -5, 0.48, 0.133, 0.31, -5)
+      for (let i = 0; i < 4; i++) hit(12, 4 - i * 5, 0.22 - 0.029 * i, (0.19 + i * 0.083) * r)
+    } else if (key === 'change' || key === 'shuffle') {
+      const change = key === 'change'
+      burst(421, 3010 * r, 0.41, 0.16, 0, 0.129)
+      play(change ? [5, 6] : [2, 4], change ? [4, 2, 4] : pick(key), 0.205, 0.094, 0.072)
+    } else if (key === 'crack') {
+      hit(11, -8 * r, 0.32 * intensity, 0.046, 0.21, -17)
+      hit(12, -6, 0.27 * intensity, 0.138)
+      hit(12, -9, 0.19 * intensity, 0.201)
+    } else if (key === 'mend') {
+      hit(11, 3, 0.29, 0, 0.074)
+      hit(12, 0, 0.28, 0.079)
+      play([5], [2, 3], 0.21, 0.052, 0.087)
+    } else if (key === 'clock') {
+      hit(12, -2 + intensity * 9, 0.364 * intensity, 0, 0.083)
+      hit(7, -2, 0.281 * intensity, 0.063)
+    } else if (key === 'fuse') {
+      burst(2490 * r, 5580, 0.62, 0.18)
+      hit(10, 7, 0.34, 0.061, 0.216, -13)
+      hit(12, -5, 0.314, 0.17)
+    } else if (key === 'detonate') {
+      // The impact itself is mixed with the kart's ordinary hit cue.
+      burst(4110 * r, 119, 0.67, 0.32, 0, 0.062)
+      hit(7, -10, 0.48, 0.114, 0.42, -7)
+    } else if (key === 'toss' || key === 'steal') {
+      burst(284, 3800 * r, 0.33, 0.173)
+      play(key === 'toss' ? [4, 5] : [5, 6], [2, 4], 0.27, 0.073)
+    } else if (key === 'lost' || key === 'out') {
+      play([2, 4], key === 'out' ? [3, 2, 1, 0] : [2, 0], 0.281, 0.106)
+      if (key === 'out') hit(7, -7 * r, 0.326, 0.329, 0.4, -5)
+    } else if (key === 'cash' || key === 'team') {
+      play(key === 'cash' ? [5, 6] : [1, 0], pick(key), 0.258, 0.078)
+      hit(13, 2 * r, 0.24, 0.161)
+    } else if (key === 'echo') {
+      const line = pick(key)
+      play([6], line, 0.24, 0.062)
+      play([5], line, 0.145, 0.062, 0.153)
+      play([6], line, 0.082, 0.062, 0.306)
     } else if (key === 'tap') {
       hit(12, (r - 1) * 22, 0.333, 0, 0.052)
       hit(5, 12 + chord(pick(key), third) + root, 0.115, 0.015, 0.053)

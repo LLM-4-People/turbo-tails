@@ -17,6 +17,7 @@ import {
 } from './branches.js'
 import { envelope, inTransit } from './altitude.js'
 import { skiDepth, snow } from './glacier.js'
+import { scoreMotion } from './race-cues.js'
 import { diveState } from './submerge.js'
 import { skyView } from './stratosphere.js'
 import { clamp, sectionAt, smooth } from './math.js'
@@ -123,7 +124,7 @@ function sceneFor(w, p) {
 
 function air(ctx, seat, { random, touchdown, impact }) {
   let bed, road, wind, below, lit, release, near, landing, swirl, lap, contact, velocity, lateral
-  let engine, driving
+  let engine, driving, listener
   function adjust(levels) {
     if (!levels.engine) engine?.silence()
     if (!levels.effects) lap = undefined
@@ -144,7 +145,19 @@ function air(ctx, seat, { random, touchdown, impact }) {
   }
 
   function drive(w, p, scene, balance, playback, levels, motor) {
+    // A spectator camera can move to another kart without crossing the
+    // waterline, changing laps or striking the guard rail. Reuse the same
+    // ambience loops and let the new gearbox select its first gear quietly.
+    if (driving && listener !== p.id) {
+      engine?.silence()
+      lap = undefined
+      below = scene.immersion > 0.5
+      lit = release = true
+      near = 1
+      swirl = ctx.currentTime + 0.13
+    }
     driving = true
+    listener = p.id
     const now = ctx.currentTime
     const { immersion, pressure, walls, shade } = scene
     target(seat.presence, -immersion * (7 + 7.5 * pressure), now, 0.038)
@@ -418,7 +431,10 @@ export function raceSound(ctx, studio, levels, foley, recording) {
       const scene = sceneFor(w, p)
       if (!p.finish)
         pressure = Math.min(pressure ?? Infinity, scene.immersion * (0.4 + 0.6 * scene.pressure))
-      if (!focus && (!p.finish || i === local.length - 1)) focus = scene
+      if (!focus && (!p.finish || i === local.length - 1)) {
+        focus = scene
+        if (w.track.world && levels.music) scoreMotion(w, p, scene)
+      }
       if (effects && !p.finish) {
         seat(i)
         const balance = local.length === 2 ? (i ? 0.54 : -0.54) : 0

@@ -1,7 +1,7 @@
 import { sides, tau } from './math.js'
 import { instance } from './instance.js'
 import * as words from './dictionary.js'
-import { decimal, suffix, tr } from './i18n.js'
+import { suffix, tr } from './i18n.js'
 import { touchKeys } from './controls.js'
 import { createChaseView } from './orbit.js'
 import { cameraFor, cameraNames, createRaceView } from './camera.js'
@@ -12,6 +12,11 @@ import { itemTile } from './bonus.js'
 import { bottleIcon } from './bottle.js'
 import { fizzStrength, incomingBottle, sway, tossTicks } from './fizz.js'
 import { minimap } from './minimap.js'
+import { contestCue, gateScore, highlighted, objective, raceDistance, spectatorPanel } from './contest-hud.js'
+import { spectatorFeeds, spectatorViews } from './spectate.js'
+import { damage, mutationCue } from './impact.js'
+import { impactTokens, mutationNotice, repairNotice } from './impact-hud.js'
+import { worldCue } from './world-hints.js'
 import { routeCard } from './signs.js'
 import { trickCue } from './tricks.js'
 import { createVehicle } from './vehicle.js'
@@ -28,13 +33,15 @@ import { overlay } from './replay.js'
 import { flyover, shot } from './flyover.js'
 import { createRenderer, panoramaPanels, skyFrame } from './gpu.js'
 import { panoramaOverlap } from './shaders.js'
+import { paintHorizon } from './world-sky.js'
 import {
   terrainKind, flyoverTicks, fromSeed, mod, clamp, circuits, hz, sight, items, tournis,
   itemVerbs, bonusReady, events, nextEvent, driftThreshold, cruiseSpeed,
 } from './track.js'
 import { standings, draftThreshold, driverLabel } from './game.js'
 import { common, scenery, regionFor, createArtwork } from './artwork.js'
-import { daylight } from './vista.js'
+import { clearApproach } from './world-art.js'
+import { daylight, skyLights } from './vista.js'
 
 const ink = '#081936',
   yellow = '#ffdb18',
@@ -408,6 +415,7 @@ export function createGraphics({
     const panorama = row ? art.tempest : circuit < 3 ? art.horizon : art.vistas
     // Cover the exposed corners when the camera banks.
     skyFrame(width, horizon, bank, 0, turn, painting)
+    if (track.world && !polar) return paintHorizon(c, track.world, light, painting, width, yaw, t, panoramaPanels)
     const left = width / 2 - painting.edge
     const bleed = Math.abs(bank) * width / 2
     if (polar && !panorama.width) {
@@ -576,7 +584,7 @@ export function createGraphics({
 
   // Both renderers submit labels back to front. Give the nearest racer
   // priority and keep the identity badge when a full name won't fit.
-  function nameplates(c, names, width, badgesOnly) {
+  function nameplates(c, names, width, badgesOnly, game, mode) {
     if (!names.length) return
     const height = Math.min(window.innerHeight, (720 * window.innerWidth) / width)
     const minScale = clamp(400 / height, 0.76, 1.28)
@@ -584,7 +592,7 @@ export function createGraphics({
     for (let i = names.length - 1; i >= 0; i--) {
       const plate = names[i]
       const { driver, x, y, k, alpha = 1 } = plate
-      if (alpha <= 0 || x < 12 || x > width - 12 || y < 40 || y > 642 || k <= 0) continue
+      if (game?.out[driver.id] || alpha <= 0 || x < 12 || x > width - 12 || y < 40 || y > 642 || k <= 0) continue
       const scale = Math.max(minScale, Math.min(k / 30, 1.04))
       const r = (plate.r = plateHeight * scale / 2)
       let room = Math.min(x, width - x) - 2
@@ -620,6 +628,16 @@ export function createGraphics({
         driverBadge(c, 0, 0, key, hue)
         c.restore()
       }
+      if (mode && highlighted(game, mode, driver.id)) {
+        // Outline the badge without changing its cached AI or player color.
+        c.globalAlpha = alpha * Math.min(1, (room - compact) / 8)
+        const size = full ? half : compact
+        c.beginPath()
+        c.roundRect(x - plate.half, y - 2 * r - 2, 2 * size, 2 * r, 10 * scale)
+        c.strokeStyle = mode.color
+        c.lineWidth = 3
+        c.stroke()
+      }
       mark(x - plate.half - 4, y - 2 * r - 6, 2 * plate.half + 8, 2 * r + 10)
     }
     c.restore()
@@ -638,8 +656,12 @@ export function createGraphics({
     world.immersion = camera.immersion = wet
     const reach = sight - wet * (sight - 105) - cold[0] * (sight - 127)
     softwareScene ??= createSoftware(document, studio)
-    const { surface, labels, sky } = softwareScene(w, p, width, horizon, world, art, t, Math.max(air, cold[0]), camera, reach, viewScale)
+    const { surface, labels, sky, paper } = softwareScene(w, p, width, horizon, world, art, t, Math.max(air, cold[0]), camera, reach, viewScale)
     if (wet < 1) {
+      if (paper) {
+        c.save()
+        c.filter = 'grayscale(' + paper + ')'
+      }
       if (bank) {
         // Match the roll about the lens used by all projected vertices.
         c.save()
@@ -647,7 +669,7 @@ export function createGraphics({
       }
       if (cold[0] < 1) backdrop(c, track, width, horizon + air * 280, turn, t, 0, yaw, bank, sky)
       c.globalAlpha = 1 - air
-      if (air < 1 && cold[0] < 1) {
+      if (!track.world && air < 1 && cold[0] < 1) {
         const bottom = sky + Math.abs(bank) * width / 2
         groundDetail(c, terrainKind[id], width, horizon, depth, turn + yaw * 630 / Math.PI, t, skyLights[track.circuit], bottom)
       }
@@ -658,6 +680,7 @@ export function createGraphics({
         c.globalAlpha = 1
       }
       if (bank) c.restore()
+      if (paper) c.restore()
       if (air) {
         c.globalAlpha = air
         rect(c, gradient(c, horizon, 510, '#cbecff00', '#abeaffdd', '#d7f7ff'), 0, 0, width, 720)
@@ -688,12 +711,9 @@ export function createGraphics({
       rect(c,'#'+type.haze.toString(16).padStart(6,'0'),0,0,width,720)
       c.globalAlpha=1
     }
-    if(light.exit)rect(c,'rgba(255,249,230,'+light.exit*.77+')',0,0,width,720)
+    if(light.exit)rect(c,'rgba(255,249,230,'+light.exit*.77*clearApproach(track,p.d)+')',0,0,width,720)
     return labels
   }
-
-  const hex = color => '#' + color.toString(16).padStart(6, '0')
-  const skyLights = daylight.map(({ haze, trim, verge }) => trim && ({ haze: hex(haze), verge: hex(verge) }))
 
   function portrait(c, skin, x, y, r) {
     const face = cached('face' + skin, 160, 160, (ctx) => {
@@ -705,11 +725,11 @@ export function createGraphics({
     })
     c.drawImage(face, x - r, y - r, 2 * r, 2 * r)
   }
-  function position(c, w, p, slot, rank, lap, { edge, nameEnd }, pulse, lapPulse, local, camera) {
-    const count = w.players.length
+  function position(c, w, p, slot, rank, lap, { edge, nameEnd }, pulse, lapPulse, local, camera, mode) {
+    const count = mode?.count ?? w.players.length
     // Reserve room throughout the field so position changes never move
     // the denominator or let a two-digit rank touch the portrait.
-    const extra = count >= 10 ? 26 : 0
+    const extra = (mode?.format === 'elimination' ? w.players.length : count) >= 10 ? 26 : 0
     c.save()
     const fit = Math.min(1, (edge - 203) / (228 + extra))
     c.scale(fit, 1)
@@ -725,14 +745,17 @@ export function createGraphics({
     }
     c.restore()
     // Reuse the lap panel briefly, keeping the road and finish clock clear.
-    plate(c, edge - 194, 24, 182, 48, camera ? yellow : ice)
-    if (camera) label(c, camera, edge - 98, 48, 24, yellow, 'center', 0, false, 160)
+    const countdown = mode && w.deadline && !p.finish
+    plate(c, edge - 194, 24, 182, 48, countdown ? '#ff6b71' : camera ? yellow : ice)
+    if (countdown) label(c, tr(words.hudFinishCountdown, finishSeconds(w)), edge - 98, 48, 22, 'white', 'center', 0, false, 160)
+    else if (camera) label(c, camera, edge - 98, 48, 24, yellow, 'center', 0, false, 160)
     else {
       flag(c, edge - 173, 36, 5.4)
       label(c, tr(words.mapLap).toUpperCase(), edge - 115, 49, 18, 'white', 'center', 0, false, 56)
       label(c, lap, edge - 69, 51, 42 + lapPulse * 8, yellow)
       label(c, '/ ' + w.laps, edge - 33, 54, 22)
     }
+    if (mode && (!p.finish || mode.gate)) return objective(c, mode, edge, pens)
     if (w.deadline && !p.finish) {
       plate(c, edge - 170, 72, 148, 34, '#ff6b71')
       label(c, tr(words.hudFinishCountdown, finishSeconds(w)), edge - 92, 88, 19, 'white', 'center', 0, false, 134)
@@ -829,13 +852,19 @@ export function createGraphics({
     return angle
   }
   // Keep the gap in race distance even as the two markers wrap across the line.
-  function rivalGap(c, p, order, rank, x, y, local) {
+  function rivalGap(c, p, order, rank, x, y, local, mode) {
+    if (mode?.gate) {
+      mark(x - 25, y - 24, 153, 62)
+      return gateScore(c, mode, x, y, pens)
+    }
     const ahead = order[rank - 2]
     const next = ahead?.finish ? null : ahead
-    const target = next ?? order[rank]
-    if (!target) return
+    const holder = mode?.format === 'potato' && !mode.alert && mode.target
+    const target = holder || next || order[rank]
+    if (!target || (mode?.format === 'elimination' && target.finish)) return
     mark(x - 25, y - 24, 153, 62)
-    const tone = next ? yellow : ice
+    const forward = holder ? holder.d > p.d : next
+    const tone = holder ? mode.color : forward ? yellow : ice
     const band = cached('gap' + tone, 366, 114, (ctx) => {
       ctx.scale(3, 3)
       plate(ctx, 0, 0, 111, 34, tone)
@@ -845,12 +874,10 @@ export function createGraphics({
     c.drawImage(band, -3, -17, 122, 38)
     portrait(c, target.skin, 0, 0, 20)
     driverBadge(c, 0, 19, driverLabel(target, local), target.bot ? silver : ice)
-    const gap = Math.abs(target.d - p.d)
-    const distance = gap < 1 ? tr(words.hudCloseGap)
-      : gap > 999 ? tr(words.kilometers, decimal(gap / 1000)) : tr(words.meters, Math.round(gap))
+    const distance = raceDistance(Math.abs(target.d - p.d))
     label(c, distance, 54, 1, 19, 'white', 'center', 0, false)
     c.translate(97, 0)
-    c.scale(1, next ? 1 : -1)
+    c.scale(1, forward ? 1 : -1)
     poly(c, tone, -7, 2, 0, -6, 7, 2, 7, 7, 0, 0, -7, 7)
     c.restore()
   }
@@ -936,13 +963,34 @@ export function createGraphics({
   }
   const hudLayout = createHudLayout(window, signal)
   const changes = new WeakMap()
-  const pens = { ink, silver, yellow, ice, label, plate, gradient, stripe, oval, glint, raceLabel }
-  function hud(c, w, p, width, slot, touch, settings, pad, local, camera, order) {
+  const pens = {
+    ink, silver, yellow, ice, label, plate, gradient, stripe, oval, glint, raceLabel,
+    portrait, driverBadge, mark, finishSeconds,
+  }
+  function hud(c, w, p, width, slot, touch, settings, pad, local, camera, order, mode) {
     const { speedometer = visualDefaults.speedometer } = settings
     const seat = slot === 2 ? 1 : 0
     const { tick, track } = w
-    const rank = order.indexOf(p) + 1
+    const rank = mode?.rank ?? order.indexOf(p) + 1
     const lap = clamp(1 + Math.floor(p.d / track.length), 1, w.laps)
+    const layout = hudLayout(width, slot, touch, settings, w.lesson)
+    const { x, y, scale, W, H, edge, bottom, narrow, overhead, mapX, mapTop, mapWidth, belt } = layout
+    c.save()
+    if (x || y) {
+      c.translate(x, y)
+      // Dirty rectangles use device pixels in the same translated frame.
+      left += x * unit
+      top += y * unit
+    }
+    c.scale(scale, scale)
+    unit *= scale
+    if (mode && p.id !== local[seat]) {
+      // The other seat may be driving this kart. Leave its camera,
+      // position animations and item prompts entirely independent.
+      spectatorPanel(c, w, p, w.players[local[seat]], local, layout, mode, lap, pens)
+      c.restore()
+      return
+    }
     let prev = changes.get(p)
     if (!prev) {
       prev = { rank, lap, pass: -999, line: -999, camera: 0, viewUntil: -Infinity }
@@ -959,24 +1007,13 @@ export function createGraphics({
     const pulse = pulseAt(tick - prev.pass, 20)
     const since = Math.max(0, tick - prev.line)
     const lapPulse = pulseAt(since, 30)
-    const layout = hudLayout(width, slot, touch, settings, w.lesson)
-    const { x, y, scale, W, H, edge, bottom, narrow, overhead, mapX, mapTop, mapWidth, belt } = layout
-    c.save()
-    if (x || y) {
-      c.translate(x, y)
-      // Dirty rectangles use device pixels in the same translated frame.
-      left += x * unit
-      top += y * unit
-    }
-    c.scale(scale, scale)
     const header = overhead && tick > 42 ? mapTop + mapWidth / 2 + 42 : narrow ? 150 : 49
     const view = tick < prev.viewUntil && cameraNames[camera]
-    unit *= scale
     if (!w.lesson) {
       // Split-screen names share a row with the clock and event hints.
       mark(0, 0, slot ? W : 256, slot ? 144 : 116)
       if (!slot) mark(edge - 214, 0, 226, 122)
-      position(c, w, p, slot, rank, lap, layout, pulse, lapPulse, local, view)
+      position(c, w, p, slot, rank, lap, layout, pulse, lapPulse, local, view, mode)
     }
     let itemScale = 0
     if (!p.finish) {
@@ -996,11 +1033,11 @@ export function createGraphics({
     if (tick > 42) {
       if (mapWidth) {
         mark(mapX - 8, mapTop - 8, mapWidth + 16, mapWidth / 2 + 16)
-        minimap(c, w, p, mapX, mapTop, mapWidth, pens)
+        minimap(c, w, p, mapX, mapTop, mapWidth, pens, mode)
       }
       if (!p.finish && (settings.rivalGap ?? visualDefaults.rivalGap)) {
         const gapY = narrow ? [72, 150, 207][speedometer] : 34
-        rivalGap(c, p, order, rank, narrow ? 57 : 230, bottom - gapY, local)
+        rivalGap(c, p, order, rank, narrow ? 57 : 230, bottom - gapY, local, mode)
       }
     }
     c.translate(W / 2, 0)
@@ -1035,6 +1072,11 @@ export function createGraphics({
         return
       }
       const titleY = Math.max(175, header + 25, H * 0.24)
+      if (mode?.out) {
+        enamel(c, tr(words.hudEliminated), 0, titleY, 66, '#ffab83', mode.color, W - 42)
+        c.restore()
+        return
+      }
       enamel(c, tr(words.hudFinish), 0, titleY, 78)
       label(
         c,
@@ -1068,12 +1110,21 @@ export function createGraphics({
       const notice = p.route === glacier && p.fx === 'ice' ? p.frost && feedback.frost : feedback[p.fx]
       const age = tick - p.stamp
       const picked = tick - p.pickup
+      const award = p.item && !p.rescue && p.pickup && picked >= 0 && picked < hz &&
+        p.activeSince <= p.pickup && (!notice || p.stamp < p.pickup)
+      const recent = age >= 0 && age < 40 && notice && !p.rescue
       if (offset) mark(0, header - 62, W, offset + 118)
       const y = Math.max(header + (offset || 27), H * 0.22)
       const span = cueWidth(layout, itemScale, y)
       let cue = true
       const stunt=trickCue(p)
       const incoming = incomingBottle(w, p)
+      const form = mutationCue(w)
+      const part = damage(w, p)
+      if (form || part) {
+        mark(W / 2 - 75, bottom - 58, 102, 56)
+        impactTokens(c, form, part, bottom, pens)
+      }
       if (incoming) {
         plate(c, -119, y - 23, 226, 46, '#ed91ff')
         prizeDisc(c, tournis, -94, y - 4, 25, 0)
@@ -1087,29 +1138,33 @@ export function createGraphics({
         stripe(c,-22,y-4,139,8,'#55769c')
         stripe(c,-22+139*stunt.start,y-4,139*(stunt.end-stunt.start),8,yellow)
         stripe(c,-25+139*stunt.progress,y-10,6,20,'white')
-      } else if (p.item && !p.rescue && p.pickup && picked >= 0 && picked < hz &&
-        p.activeSince <= p.pickup && (!notice || p.stamp < p.pickup)) {
-        awardCue(c, p, picked, y)
-      } else if (age >= 0 && age < 40 && notice && !p.rescue) {
-        const message = tr(notice)
-        c.globalAlpha = clamp((40 - age) / 8, 0, 1)
-        const lift = y - age * 0.25
-        if (p.fx === 'sky' || p.fx === 'drift' || p.fx === 'overflow')
-          enamel(c, message.toUpperCase(), 0, lift, 36, '#62ffdf', '#0bc1ad', span)
-        else label(c, message, 0, lift, 31, yellow, 'center', 6, true, span)
-      } else if (
-        track.rings?.some((o) => o.index === 0 && o.d > p.d && o.d - p.d < Math.max(47, p.v * 1.6))
-      ) {
-        label(c, tr(words.hudAimForRings), 0, y, 26, yellow, 'center', 5, true, span)
-      } else if (route !== null && event && !p.rescue) {
-        const warning = tick < next.start
-        const remaining = (warning ? next.start : next.end) - tick
-        const text = tr(words.hudEventCountdown, eventText(next)[0], Math.ceil(remaining / hz))
-        label(c, text, 0, y, 20, warning ? ice : yellow, 'center', 5, false, span)
-      } else if (!p.route && p.terrain === 0 && age > 40 && age < 100) {
-        const key = touch ? touchKeys.drift : raceLabel(seat, 'drift', pad, !!slot)
-        label(c, tr(words.hudSurfKey, key), 0, y, 23, ice, 'center', 4, false, span)
-      } else cue = false
+      } else if (!worldCue(c, w, p, y, span, pens, !!(form?.warning || award || recent))) {
+        if (form?.warning) {
+          mutationNotice(c, form, y, span, pens)
+        } else if (award) {
+          awardCue(c, p, picked, y)
+        } else if (recent) {
+          const message = tr(notice)
+          c.globalAlpha = clamp((40 - age) / 8, 0, 1)
+          const lift = y - age * 0.25
+          if (p.fx === 'sky' || p.fx === 'drift' || p.fx === 'overflow')
+            enamel(c, message.toUpperCase(), 0, lift, 36, '#62ffdf', '#0bc1ad', span)
+          else label(c, message, 0, lift, 31, yellow, 'center', 6, true, span)
+        } else if (
+          track.rings?.some((o) => o.index === 0 && o.d > p.d && o.d - p.d < Math.max(47, p.v * 1.6))
+        ) {
+          label(c, tr(words.hudAimForRings), 0, y, 26, yellow, 'center', 5, true, span)
+        } else if (route !== null && event && !p.rescue) {
+          const warning = tick < next.start
+          const remaining = (warning ? next.start : next.end) - tick
+          const text = tr(words.hudEventCountdown, eventText(next)[0], Math.ceil(remaining / hz))
+          label(c, text, 0, y, 20, warning ? ice : yellow, 'center', 5, false, span)
+        } else if (part && !p.rescue) repairNotice(c, part, y, span, pens)
+        else if (!p.route && p.terrain === 0 && age > 40 && age < 100) {
+          const key = touch ? touchKeys.drift : raceLabel(seat, 'drift', pad, !!slot)
+          label(c, tr(words.hudSurfKey, key), 0, y, 23, ice, 'center', 4, false, span)
+        } else cue = false
+      }
       if (cue) mark(0, y - 54, W, 100)
     }
     c.restore()
@@ -1274,13 +1329,15 @@ export function createGraphics({
     // continue moving through the handover at the first start light.
     const overview = fly && !fly.grid
     if (overview && active) gpu.preparePilots(w.players, local)
-    const seats = overview ? [local[0]] : local
+    const seats = overview ? [local[0]] : fly || reel || w.lesson ? local : spectatorFeeds(w, local)
     const frame = overview ? { ...w, tick: start + flyoverTicks, players: [] } : w
     const split = seats.length === 2,
       horizontal = split && width < height
     const sw = horizontal || !split ? width : width / 2,
       sh = horizontal ? height / 2 : height
     const order = !fly && !reel && standings(w)
+    const paired = split && seats[0] === seats[1] &&
+      spectatorViews(local, seats[0], seat => chaseView(w, seat, settings, connected(seat, pads, true)))
     if (active && !reel && !w.lesson && w.tick > 42) {
       painted = 0
       remaining = width * height
@@ -1304,7 +1361,7 @@ export function createGraphics({
       camera.flyover = angle
       camera.replay = reel?.shot
       const pad = connected(i, pads, split)
-      if (!reel && !overview) camera.chase = chaseView(w, i, settings, pad, angle?.grid)
+      if (!reel && !overview) camera.chase = paired ? paired[i] : chaseView(w, i, settings, pad, angle?.grid)
       if (p.dizzy && !reel && !fly) camera.sway = sway(p, w.tick) * (camera.chase?.movement ?? 1)
       let names
       if (active) {
@@ -1320,7 +1377,8 @@ export function createGraphics({
         c.restore()
         continue
       }
-      if (!reel && w.tick > 42) nameplates(c, names, viewport, camera.nameplates === 1)
+      const mode = order && !w.lesson && contestCue(w, p, order)
+      if (!reel && w.tick > 42) nameplates(c, names, viewport, camera.nameplates === 1, w.contest, mode)
       if (waterVisor(c,w,p,viewport,camera)) painted = -1
       if (airVisor(c,w,p,viewport,camera)) painted = -1
       if (roadVisor(c,w,p,viewport,camera)) painted = -1
@@ -1328,7 +1386,7 @@ export function createGraphics({
       else {
         if (p.finish) painted = -1
         if (effects(c, viewport, w.tick, p, camera)) painted = -1
-        hud(c, w, p, viewport, split ? i + 1 : 0, touch, settings, pad, local, camera.chase?.index ?? 0, order)
+        hud(c, w, p, viewport, split ? i + 1 : 0, touch, settings, pad, local, camera.chase?.index ?? 0, order, mode)
       }
       c.restore()
     }
