@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { enableSound, loadPreferences } from '../public/preferences.js'
 import { sonyFilters } from '../public/sony-output.js'
 import { soundEnabled, soundOptions } from '../public/sound-options.js'
-import { visualOptions } from '../public/visual-options.js'
+import { visualDefaults, visualOptions } from '../public/visual-options.js'
 
 test('local options retain the existing mix, camera slots and controller opt-ins', () => {
   const defaults = loadPreferences()
@@ -49,6 +49,16 @@ test('invalid data falls back field by field and cannot inject unknown settings'
   assert.deepEqual(saved, defaults)
   for (const malformed of ['bad', null, false, []])
     assert.deepEqual(loadPreferences(malformed), loadPreferences())
+})
+
+test('course-specific shading is opt-in and leaves the selected resolution alone', () => {
+  assert.equal(visualDefaults.optimizedShading, false)
+  for (const value of [undefined, null, 1, 'true', {}, false, true]) {
+    const saved = loadPreferences({ definition: 2, optimizedShading: value })
+    assert.equal(saved.optimizedShading, value === true)
+    assert.equal(saved.definition, 2)
+    assert.deepEqual(loadPreferences(JSON.parse(JSON.stringify(saved))), saved)
+  }
 })
 
 test('every audio and display slider accepts the complete declared range', () => {

@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { build, stop } from 'esbuild'
+import { shaderBundle } from '../scripts/ground-pairs.js'
 import { parseModule, walk } from '../scripts/javascript.js'
 import { compactEntry, compactShaders, compactStyles, mathModule } from '../scripts/client.js'
 
@@ -29,11 +30,7 @@ test('compiled race, garage and reflection shaders keep their GLSL tokens', asyn
     'import { passes } from "./lighting.js"',
     'globalThis.stages = [...materials, driverProgram, studioProgram, ...passes].flat()',
   ]
-  const { outputFiles: [file] } = await build({
-    stdin: { contents: entry.join('\n'), resolveDir: join(import.meta.dirname, '../public') },
-    target: 'esnext', minifyWhitespace: true, minifyIdentifiers: true, minifySyntax: true,
-    inject: [mathModule()], format: 'iife', bundle: true, write: false,
-  })
+  const bundled = await shaderBundle(entry)
   // Compare after JS interpolation, including operator pairs and line endings
   // for preprocessor directives. Ignore only the compiler's own marker lines.
   const tokens = source => source.replace(/^\/\/ @(?:end)?glsl\n/gm, '').replace(/\/\/[^\n]*/g, '')
@@ -43,10 +40,10 @@ test('compiled race, garage and reflection shaders keep their GLSL tokens', asyn
     runInNewContext(source, scope)
     return Array.from(scope.stages, tokens)
   }
-  const packed = compactEntry(file.text)
-  assert.match(file.text, /\/\/ @glsl/)
+  const packed = compactEntry(bundled)
+  assert.match(bundled, /\/\/ @glsl/)
   assert.doesNotMatch(packed, /\/\/ @glsl/)
-  assert.deepEqual(stages(packed), stages(file.text))
+  assert.deepEqual(stages(packed), stages(bundled))
 })
 
 test('the page compiler preserves public keys, imports, captures and notices', () => {
@@ -149,16 +146,19 @@ test('bundled math uses native values and respects local names and random draws'
   assert.equal(scope.local({ sin: value => value * 3 }), 6)
 })
 
-test('the mesh worker can build karts without loading race rules or track generation', async t => {
+test('the mesh worker builds karts without the garage UI, race rules or track generation', async t => {
   t.after(stop)
   const { metafile } = await build({
     absWorkingDir: join(import.meta.dirname, '../public'),
     entryPoints: ['sculptor.js'], format: 'esm', bundle: true, metafile: true, write: false,
   })
-  assert.ok(metafile.inputs['garage.js'])
-  // Shared vehicle animation can use bottle sway. Choosing items for
-  // teams and constructing their circuits belong on the race side.
-  for (const name of ['game.js', 'track.js', 'tactics.js', 'worlds.js', 'race-rules.js'])
+  assert.ok(metafile.inputs['garage-model.js'])
+  // Vehicle attachments use the same timings as the race. Building them
+  // should not pull in scoring, ghost recording or the gallery renderer.
+  for (const name of [
+    'garage.js', 'programs.js', 'contest.js', 'contest-echo.js',
+    'game.js', 'track.js', 'tactics.js', 'worlds.js', 'race-rules.js',
+  ])
     assert.ok(!metafile.inputs[name], name)
 })
 

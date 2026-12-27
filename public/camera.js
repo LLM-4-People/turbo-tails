@@ -3,7 +3,7 @@ import { labels } from './i18n.js'
 import { clamp, mix, mod, sectionAt, smooth } from './math.js'
 import { curve, glideLanding, hoverHeight, roadHalfWidth, sight } from './track.js'
 import { archFloor, guardRail, vergeStart, viewBounds } from './environment.js'
-import { cameraCenter, chaseMotion, linePan, medianShift, narrowView, pitchOffset, recoveryPan, riderLine, stabilizeChase } from './channels.js'
+import { cameraCenter, chaseMotion, linePan, medianShift, narrowView, recoveryPan, riderLine, stabilizeChase } from './channels.js'
 import { bendRadians } from './catalog.js'
 import { depth } from './branches.js'
 import { deckLift, rampRise } from './gaps.js'
@@ -143,7 +143,10 @@ export function chaseFrame(view, width, focal, boom, skyline, ground, camera) {
   // Undo its quadratic climb before easing through the lip.
   const ramp = racing && camera.deck ? smooth(Math.sqrt(camera.deck / rampRise)) : 0
   const uphill = Math.min(88, grade + 18 * smooth(grade / 9) + 14 * edge + 20 * ramp)
-  const framing = mix(uphill, 88, narrow + (1 - narrow) * wing) + 23 * wing * smooth((grade - 24) / 32)
+  // Deployed wings pitch with the road even when the sky horizon
+  // lowers for altitude. Allow for the near rim on that grade too.
+  const framing = mix(uphill, 88, narrow + (1 - narrow) * wing)
+    + (wing ? 50 * wing * smooth((pitchShift(camera) - 24) / 32) : 0)
   const opening = camera?.opening ?? 0
   const wobble = camera?.sway ?? 0
   const ski = camera?.line?.ski ?? 0
@@ -268,15 +271,18 @@ export function projector(w, p, camera, lens, viewport, rise, view, rig, pool) {
   const magnetic = track.world === 'magnetic'
   const { heightAt, pitch, line } = camera
   const { orbit = false, weight = 0 } = rig ?? {}
+  const followRoad = (1 - weight) * (1 - (line?.k || 0))
   const gain = camera.exhibit || camera.flyover || camera.replay ? 0 :
-    (1 - weight) * (camera.chase?.movement ?? 1) * recoveryPan(p) * (1 - (line?.k || 0))
-  const lead = camera.exhibit?.aim ?? (camera.look || 0) * gain * smooth((view.zoom || 0) * 25)
+    followRoad * (camera.chase?.movement ?? 1) * recoveryPan(p)
+  // Steering and corner anticipation rotate about the same pivot.
+  // Moving each row by its distance times the pan would shear a bend.
+  const lead = camera.exhibit?.aim ?? ((camera.look || 0) * gain * smooth((view.zoom || 0) * 25)
+    + (view.pan || 0) * followRoad)
   const base = heightAt(p.d) + (line?.y ?? 0) + (camera.deck ?? deckLift(track, p.d))
   const radius = camera.exhibit?.rear ?? camera.replay?.rear ?? rig?.rear ?? trailing(lens, view.pace)
   const points = pool?.points ?? []
   const vectors = pool?.vectors
   let cursor = 0
-  const pan = view.pan * (1 - weight)
   const height = camera.exhibit?.eye ?? camera.replay?.eye ?? rig?.eye ?? radius * (294 + view.pace * 30) / lens
   // Follow a deliberate dive through its full depth so the near rim
   // stays visible. Ease in below neutral and leave upward trim free.
@@ -322,14 +328,26 @@ export function projector(w, p, camera, lens, viewport, rise, view, rig, pool) {
   const bias = (anchor - center) * (1 - weight)
   const bankLimit = 10
   const banking = .094
+  // Tilt every row by one grade. A distance limit bends the road into
+  // a moving crest. Ease the tilt itself on very steep climbs instead.
+  const tilt = .76 * pitch / Math.sqrt(1 + 16 * pitch * pitch)
   const start = curve(track, p.d)
   const bend = start + (p.d - metre) * (curve(track, p.d + 1) - start)
   const bank = bend * banking
   const shift = bank * clamp(anchor - bias, -bankLimit, bankLimit)
-  const origin = orbit ? metre : first
-  for (let direction = 1; direction >= (orbit ? -1 : 1); direction -= 2) {
-    let x = 0, z = 0, angle = 0
+  // Include the fraction of a turn behind the axle. Its arc starts
+  // along the same tangent as the preceding row in either direction.
+  const fraction = p.d - metre
+  const turn = projectedBend(start, deckSpread(sectionAt(track.forks, track.length, metre), metre))
+  const heading = -fraction * turn
+  // On the small planet the surface normal must also be vertical at
+  // the axle. Centre its interpolated chord exactly before wrapping.
+  const bearing = sphere ? heading + .5 * turn : .5 * heading
+  const x0 = -fraction * Math.sin(bearing), z0 = -fraction * Math.cos(bearing)
+  for (let direction = 1; direction >= -1; direction -= 2) {
     const backwards = direction < 0
+    const origin = backwards ? metre - 1 : metre
+    let x = x0, z = z0, angle = heading
     // Long courses can show two forks at once. Keep each shoulder
     // aligned to its own deck, advancing only at the next boundary.
     let fork, boundary = origin
@@ -339,31 +357,36 @@ export function projector(w, p, camera, lens, viewport, rise, view, rig, pool) {
         fork = sectionAt(track.forks, track.length, d, backwards ? 0 : count - 1 - i, backwards ? i : 0)
         if (fork) boundary = backwards ? Math.ceil(fork.start) - 1 : Math.ceil(fork.end)
       }
-      const delta = d - p.d
-      const gap = direction * delta
+      const gap = direction * (d - p.d)
       const spread = deckSpread(fork, d)
       const curvature = curve(track, d)
-      // In the first metre, both the change in heading and the distance
-      // travelled on the arc are proportional to its visible fraction.
-      const arc = clamp(gap, 0, 1)
-      const k = arc * projectedBend(curvature, spread) * (backwards ? -weight : 1)
-      const a = angle + .5 * k * arc
-      const u = x - anchor - pan * delta - (line ? direction * linePan(line, gap, weight) : 0)
-      const v = z + origin - p.d
+      // Curvature belongs to the segment starting at d, even when we
+      // traverse it backwards. A long turn may double back out of sight.
+      const k = projectedBend(curvature, spread)
+      const a = angle + direction * .5 * k
+      const dx = Math.sin(a), dz = Math.cos(a)
+      if (backwards) {
+        x -= dx
+        z -= dz
+        angle -= k
+      }
+      const u = x - anchor - (line ? direction * linePan(line, gap, weight) : 0)
       const extra = line?.extra?.(d) ?? 0
-      const depthAt = v + extra
+      const depthAt = z + extra
       const q = points[i] ??= {}
       q.x = rotate ? u * cos - depthAt * sin + bias : u
-      q.y = heightAt(d) - base - pitchOffset(pitch * direction, gap) - eye + shift
-      q.z = rotate ? u * sin + depthAt * cos + radius : v + rear + extra
+      q.y = heightAt(d) - base - tilt * (d - p.d) - eye + shift
+      q.z = rotate ? u * sin + depthAt * cos + radius : depthAt + rear
       q.spread = spread
       q.s = Math.sin(angle - yaw)
       q.c = Math.cos(angle - yaw)
       q.slope = curvature * banking
-      if (sphere) orbitRow(q, x, v, sin, cos)
-      x += direction * Math.sin(a)
-      z += direction * Math.cos(a)
-      angle = clamp(angle + k, -1.29, 1.29)
+      if (sphere) orbitRow(q, x, z, sin, cos)
+      if (!backwards) {
+        x += dx
+        z += dz
+        angle += k
+      }
     }
   }
   function frame(d, out) {
@@ -388,9 +411,7 @@ export function projector(w, p, camera, lens, viewport, rise, view, rig, pool) {
     }
     return out
   }
-  // Wide mountains and the outer deck can exceed a bend's turning
-  // radius. Rotate just their shoulder with the road, and rotate the
-  // remaining span with the camera alone.
+  // Very distant backdrop peaks can extend beyond the bend radius.
   function offset(q, x, arm, out) {
     out[0] = q.x + x * cos + arm * (q.c - cos)
     out[2] = q.z + x * sin - arm * (q.s + sin)
@@ -409,11 +430,10 @@ export function projector(w, p, camera, lens, viewport, rise, view, rig, pool) {
   }
   function point(q, x, y, out, banked) {
     out[1] = q.y + y - banked * q.slope
-    if (q.spread) offset(q, x, x + (banked - x) * q.spread, out)
-    else {
-      out[0] = q.x + x * q.c
-      out[2] = q.z - x * q.s
-    }
+    // Rotate the entire deck. Capping the horizontal axis along with
+    // the bank makes the outer arm of a split turn with the camera.
+    out[0] = q.x + x * q.c
+    out[2] = q.z - x * q.s
     if (sphere) orbitPoint(q, out)
     return out
   }
@@ -432,7 +452,7 @@ export function projector(w, p, camera, lens, viewport, rise, view, rig, pool) {
   }
   // The reflection pass evaluates the local pavement height as a
   // function of camera-space x and z. Rotate its gradient as well.
-  const grade = pitch * .24
+  const grade = pitch - tilt
   const across = -bank * cos - grade * sin
   const along = grade * cos - bank * sin
   const coilRoad = magnetic ? magneticRoad(w, at) : undefined

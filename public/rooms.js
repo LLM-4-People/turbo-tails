@@ -5,6 +5,7 @@ import { cupActive, cupStandings } from './cup.js'
 import { teamsFor } from './contest.js'
 import { lineup, mapClass, pointsTable } from './playlist.js'
 import { hasRaceRules, publishedRules } from './race-editor.js'
+import { courseHint } from './briefing.js'
 import * as words from './dictionary.js'
 import { tr } from './i18n.js'
 
@@ -17,6 +18,13 @@ export function reactionText(index) {
 }
 
 export const pointsLabel = (n) => n === 1 ? tr(words.roomPoint, n) : tr(words.roomPoints, n)
+
+// The guide and live ballot can only describe a known circuit. The
+// flyover supplies the seeded details when the final draw is available.
+export function courseBriefing(id) {
+  const hint = courseHint(id)
+  return hint ? `<span class="course-hint">${hint}</span>` : ''
+}
 
 // A reconnecting driver still owns a seat. Show only the AI drivers that
 // will actually be added when the host starts with this lobby.
@@ -278,7 +286,7 @@ export function roomScreens({ icon, button, action, avatar, course, details }) {
     const badge = lead && team == null ? `<em data-kind="${lead.self ? 'self' : lead.kind}">${lead.text}</em>` : ''
     return `<div class="race-line raceBanner ${mapClass(track)}">
       ${mosaic}<div><small>${winner ? tr(words.roomCupWinner) : round}</small>
-      <b>${winner ? leader : chosen}</b>${winner ? badge : ''}
+      <b>${winner ? leader : chosen}</b>${winner ? badge : courseBriefing(track)}
       <span>${details(options)}</span></div>
       ${
         active

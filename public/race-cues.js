@@ -117,7 +117,7 @@ function driver(w, p, seat, prev, live, cue, local) {
   if (!prev.out && recent(w, c.out[id])) cue('out', 1, seat)
   prev.out = c.out[id]
   const held = id === c.carrier
-  if (live && held !== prev.held && !p.finish) {
+  if (live && c.carrier >= 0 && held !== prev.held && !p.finish) {
     const hot = format === 'potato'
     if (held) cue(hot ? 'fuse' : 'steal', 1, seat)
     else if (!hot || !recent(w, earned)) cue(hot ? 'toss' : 'lost', 1, seat)

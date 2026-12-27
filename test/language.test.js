@@ -4,10 +4,15 @@ import { decimal, labels, language, ordinal, suffix, tr, useLanguage } from '../
 import * as words from '../public/dictionary.js'
 import { languages, readLanguage } from '../public/locale.js'
 import { prepareLanguage } from '../public/languages.js'
+import { itemTip } from '../public/bonus.js'
+import { touchKeys } from '../public/controls.js'
+import { createMobile } from '../public/mobile.js'
+import { reactions, roomErrors } from '../public/paddock.js'
 import { reactionText, roomError } from '../public/rooms.js'
 import { createGame, step, idle } from '../public/game.js'
-import { items, hz } from '../public/track.js'
-import { routes } from '../public/catalog.js'
+import { items, hz, traits } from '../public/track.js'
+import { biomes, circuits, routes } from '../public/catalog.js'
+import { circuitNames, lineup } from '../public/playlist.js'
 import { contestTuning } from '../public/contest.js'
 import { formatName, formatTip, minimumLaps, raceFields } from '../public/race-rules.js'
 
@@ -141,12 +146,79 @@ test('all three locales see their own item and room messages and simulate the sa
     for (const code of ['unknown', '__proto__', undefined])
       assert.equal(roomError({ code, error: 'original' }), tr(words.menuServerChanged))
     samples.push({
-      messages: [roomError({ code: 'roomFull', error: 'original' }), reactionText(0), items[2]],
+      messages: [
+        ...Object.keys(roomErrors).map(code => roomError({ code, error: 'original' })),
+        ...reactions.map((_, i) => reactionText(i)),
+        ...traits.skin, ...traits.car, ...items.slice(1).map((_, i) => itemTip(i + 1)),
+        items[2], touchKeys.drift, touchKeys.brake, touchKeys.use,
+      ],
       state: JSON.stringify(world.players),
     })
   }
-  for (let i = 0; i < 3; i++) assert.equal(new Set(samples.map(x => x.messages[i])).size, 3)
+  for (const [i, message] of samples[0].messages.entries()) {
+    assert.ok(samples.every(x => x.messages[i]))
+    assert.equal(new Set(samples.map(x => x.messages[i])).size, samples.length, message)
+  }
   assert.equal(new Set(samples.map(x => x.state)).size, 1)
+})
+
+test('live touch controls relabel a held item, tilt permission and auto-gas without a state change', t => {
+  const window = browser()
+  globalThis.document = window.document
+  t.after(() => { delete globalThis.document })
+  const nodes = new Map()
+  function find(selector) {
+    if (!nodes.has(selector)) nodes.set(selector, {
+      querySelector: find, dataset: {}, classList: { add() {}, toggle() {} },
+      setAttribute(key, value) { this[key] = value },
+    })
+    return nodes.get(selector)
+  }
+  Object.assign(document, { hasFocus: () => true, querySelector: find })
+  window.isSecureContext = true
+  window.DeviceMotionEvent = { requestPermission() { assert.fail('Translation must not request permission') } }
+  const session = {
+    world: {}, controls: { touchDriving: true }, settings: { touchTilt: true, touchGas: true, touchMode: 1 },
+  }
+  const mobile = createMobile(window, session, (_, label) => label, () => '')
+  const driver = { item: 2 }
+  const use = find('[data-action="use"]')
+  const gas = find('[data-action="gas"]')
+  for (const code of Object.keys(languages)) {
+    useLanguage(document, code)
+    mobile.translate()
+    mobile.show(true)
+    mobile.bonus(driver)
+    assert.ok(mobile.guide().includes(tr(words.touchEnable)))
+    assert.equal(find('[data-go=tilt]')['aria-label'], tr(words.touchEnable))
+    assert.equal(gas['aria-label'], tr(words.touchAutoGas))
+    assert.equal(gas.dataset.auto, tr(words.prefsAutomatic))
+    assert.equal(use.title, tr(words.gameShieldTip))
+    assert.equal(use['aria-label'], tr(words.gameUseItem, tr(words.shield)))
+  }
+})
+
+test('course names follow the active pack in the picker, cup, race and preview text', t => {
+  globalThis.document = browser().document
+  t.after(() => { delete globalThis.document })
+  const codes = Object.keys(languages)
+  for (const { title } of routes) {
+    assert.ok(Array.isArray(title))
+    assert.equal(new Set(title).size, codes.length, title[0])
+  }
+  const all = [...routes.keys(), -1]
+  for (const [index, code] of codes.entries()) {
+    useLanguage(document, code)
+    const titles = routes.map(route => route.title[index])
+    assert.equal(new Set(titles).size, routes.length)
+    assert.deepEqual([...circuits], titles)
+    assert.deepEqual([...biomes], titles.slice(0, biomes.length))
+    assert.deepEqual(routes.map(route => route.name), titles)
+    assert.deepEqual([...circuitNames], [...titles, words.random[index]])
+    const cup = lineup(all)
+    for (const title of circuitNames) assert.ok(cup.includes('</b>' + title + '</li>'), title)
+    assert.ok(tr(words.homeSocialImageAlt).includes(titles[0]))
+  }
 })
 
 test('format descriptions and circuit guidance follow a live language switch and the race rules', t => {

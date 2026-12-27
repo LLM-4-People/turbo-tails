@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { glacier, sky, junction, water } from '../public/branches.js'
 import { glacierSection } from '../public/blizzard.js'
-import { roadFork } from '../public/divide.js'
+import { laneMark, roadFork } from '../public/divide.js'
 import { gantry } from '../public/gantry.js'
 import { cameraFor, chaseFrame, createRaceView, projector, raceView, rigs } from '../public/camera.js'
 import { environment, labelVisibility, objectVisibility, viewBounds, visibility } from '../public/environment.js'
@@ -266,12 +266,20 @@ test('both shoulders share their profile, lighting and fixed anchors through det
       at: (d, x, y = 0) => [x, y, z(d)],
     }
     const near = new Set(), far = new Set()
+    const road = Symbol('pavement'), lines = []
     let strips = 0, post = 0
     const draw = {
-      simple: true, atlas, billboard() {}, material() { return 0 },
+      simple: true, atlas, billboard() {}, material() { return road },
       corners: Array.from({ length: 4 }, () => [0, 0, 0]),
       distance(gap, limit) { return limit === undefined },
       quad(a, b, c, d, color, material, uv) {
+        if (material === road) {
+          const [l, from, r, to] = uv
+          assert.deepEqual([a, b, c, d], [
+            world.at(from, l), world.at(from, r), world.at(to, r), world.at(to, l),
+          ])
+          if (from === start) lines.push([l, r])
+        }
         if (color === 0xffbf45) post = Math.abs(a[0] - b[0])
         if (material !== -11 || uv[3] - uv[1] !== 3) return
         const front = uv[1] === start
@@ -283,17 +291,27 @@ test('both shoulders share their profile, lighting and fixed anchors through det
     }
     surroundings(draw, world, w, p, 0, 0, null)
     assert.deepEqual(near, far)
-    return { near, strips, post }
+    assert.deepEqual(lines, [[-8, -laneMark], [-laneMark, laneMark], [laneMark, 8]])
+    const profile = [...near].map(pt => pt.split(',').map(Number))
+    return { near, strips, post, profile }
   }
+  // At most five centimetres per metre of camera travel, in either
+  // direction, even on the very last row of an accent or bevel.
+  const close = (a, b) => a.every(([x, y]) => b.some(([u, v]) => Math.hypot(u - x, v - y) < .05))
   for (const compact of [false, true]) for (const direction of [-1, 1]) {
     const { near: anchors, strips } = section(compact, direction, 170)
-    assert.equal(strips, 6)
+    assert.equal(strips, 10)
+    for (const s of [-1, 1]) {
+      for (const [x, h] of [[8, 0], [8.74, .155], [9.58, .1], [9.11, -1.85],
+        [9.24, .86], [9.35, .97], [9.69, .97]]) assert.ok(anchors.has([s * x, h].join()))
+    }
     let previous = section(compact, direction, 55)
     assert.equal(previous.strips, 18)
     assert.ok(previous.post > .3)
     for (let d = 56; d <= 170; d++) {
       const current = section(compact, direction, d)
       for (const anchor of anchors) assert.ok(current.near.has(anchor))
+      assert.ok(close(current.profile, previous.profile) && close(previous.profile, current.profile))
       assert.ok(Math.abs(current.post - previous.post) < .02)
       previous = current
     }

@@ -7,15 +7,16 @@ export const eventWidth = 420
 export const inventoryHeight = stack => stack ? 190 : 158
 export const inventoryWidth = stack => stack ? 197 : 334
 
-// On short split views, fit the stack next to or below both the fork
-// arrows and the pickup callout. Hold its size even when the signs leave.
+// Keep the entire tray, including the temporary pickup caption, beside
+// or below route signs and urgent cues. Don't resize it as signs change.
 export function inventoryScale(width, belt, header, stack) {
   const height = inventoryHeight(stack)
   if (!stack) return Math.min(1, (belt - 116) / height)
   const right = width / 2 - 16, below = belt - header
-  const arrows = Math.max(right - 220, below - 78)
-  const award = Math.max(right - 124, below - 152)
-  return Math.min(height, belt - 116, arrows, award) / height
+  const tray = inventoryWidth(stack)
+  const arrows = Math.max((right - 220) / tray, (below - 78) / height)
+  const cues = Math.max((right - 144) / tray, (below - 152) / height)
+  return Math.min(1, (belt - 116) / height, arrows, cues)
 }
 
 // Allow full-size feedback above the items. Beside them, leave space

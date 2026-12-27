@@ -90,6 +90,7 @@ function finishLink(gl,{program,vs,fs}) {
     if (!vars.has(key)) vars.set(key, gl.getUniformLocation(program, key))
     return vars.get(key)
   }
+  uniform.program = program
   uniform.use = () => gl.useProgram(program)
   return uniform
 }

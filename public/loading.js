@@ -18,7 +18,7 @@ export function sceneLoader({ modal, button, icon, notice, restoreControl, graph
   const document = modal.ownerDocument
   const window = document.defaultView
   let pending
-  const failure = () => notice(tr(words.resultImagesUnavailable))
+  const failure = id => notice(sceneProgress(id).retryable ? tr(words.resultTrackUnavailable) : tr(words.resultImagesUnavailable))
   ready.catch(() => { if (!pending) failure() })
 
   function clear(restore = false) {
@@ -100,7 +100,7 @@ export function sceneLoader({ modal, button, icon, notice, restoreControl, graph
     }
     // No minimum display time, and no flash of UI for a quick decode.
     job.timer = window.setTimeout(() => show(job, driver), 140)
-    loadScene(id).then(
+    loadScene(id, !!resume).then(
       () => {
         if (pending !== job) return
         clear()
@@ -109,8 +109,7 @@ export function sceneLoader({ modal, button, icon, notice, restoreControl, graph
       () => {
         if (pending !== job) return
         clear(true)
-        if (sceneProgress(id).retryable) notice(tr(words.resultTrackUnavailable))
-        else failure()
+        failure(id)
       }
     )
     return true

@@ -59,6 +59,10 @@ export const visualOptions = [
     choices: labels(definitions.map(mode => mode.label)), default: 1,
   },
   {
+    section: 'hud', key: 'optimizedShading', label: words.prefsTrackShading,
+    hint: words.prefsTrackShadingHint, default: false,
+  },
+  {
     section: 'effects', key: 'speedEffects', label: words.prefsSpeedEffects,
     hint: words.prefsSpeedEffectsHint,
     ...percent(0, 100),

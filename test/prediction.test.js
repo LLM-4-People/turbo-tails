@@ -1,10 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createGame, step, standings } from '../public/game.js'
-import { fromSeed, hz, roadHalfWidth } from '../public/track.js'
+import { fromSeed, hz, maxRacers, roadHalfWidth, visibleObjects } from '../public/track.js'
 import { express, scenic, sky, water, glacier, junction, rescueTicks, reformTick } from '../public/branches.js'
 import { glacierTerrain } from '../public/glacier.js'
 import { snapshot, restore } from '../public/protocol.js'
+import { createStateEncoder, decodeState } from '../public/wire.js'
 import { predictRace } from '../public/prediction.js'
 import { contestTuning, spectatorPace } from '../public/contest.js'
 import { createRaceCues } from '../public/race-cues.js'
@@ -15,7 +16,7 @@ import { createInterpolation } from '../public/interpolation.js'
 import { cameraRoll } from '../public/replay.js'
 import { raceMeter } from '../public/race-meter.js'
 import { newReport } from '../public/race-report.js'
-import { itemRoad } from './item-fixture.js'
+import { itemRoad, stack } from './item-fixture.js'
 
 const gas = { gas: 1 }
 
@@ -492,6 +493,73 @@ test('a press between simulation steps spends exactly one item, even through rec
   race.advance(gas)
   assert.deepEqual([p.item, p.reserve, p.spare], [3, 0, 0])
   assert.ok(p.shield && p.boost)
+})
+
+test('a simultaneous online refill keeps the cones, pads and next row ahead of every seat', () => {
+  const row = id => 101 + Math.floor(id / 3) * 30
+  const lane = id => [0, -.63, .63][id % 3]
+  const seen = (view, p) => {
+    const objects = []
+    visibleObjects(view, p, o => objects.push(o))
+    return objects
+  }
+  const make = () => {
+    const w = itemRoad(73, maxRacers)
+    w.boxes = 'double'
+    w.gear = 'turbo'
+    for (const p of w.players) {
+      const id = p.id, held = id % 4
+      Object.assign(p, { d: row(id) - 3, x: lane(id), v: 45,
+        item: held ? 2 : 0, reserve: held > 1 ? 7 : 0, spare: held > 2 ? 5 : 0 })
+      w.track.objects.push({ d: row(id), x: lane(id), type: 'box' })
+      if (id % 3 === 2) w.track.objects.push(
+        { d: row(id) + 12, x: 0, type: 'cone' },
+        { d: row(id) + 12, x: .62, type: 'boost' }
+      )
+    }
+    w.track.objects.push({ d: row(maxRacers), x: 0, type: 'box' })
+    return w
+  }
+  const server = make(), client = make()
+  const slot = maxRacers - 1
+  const race = predictRace(client, slot, cameraRoll(client, [slot]))
+  const encode = createStateEncoder()
+  const first = decodeState(encode(snapshot(server)))
+  race.sync(first, true)
+  const before = server.players.map(p => seen(server, p))
+  const ahead = view => {
+    for (const p of view.players) {
+      // Only the bubble this driver took may disappear, even before the
+      // host acknowledges a simultaneous use, overflow or double reward.
+      const expected = before[p.id].filter(o => o.d !== row(p.id) || o.x !== lane(p.id))
+      assert.deepEqual(seen(view, p), expected)
+    }
+  }
+  let prior = first
+  for (const parity of [1, 0]) {
+    const inputs = server.players.map(p => ({ gas: 1, use: p.id % 2 === parity }))
+    const seq = race.sent(inputs[slot])
+    race.advance(inputs[slot])
+    ahead(race.display())
+    step(server, inputs)
+    ahead(server)
+    const now = snapshot(server)
+    now.ack = server.players.map(() => seq)
+    const next = decodeState(encode(now, prior.tick, prior), prior)
+    assert.deepEqual(next, now)
+    race.sync(next)
+    const view = race.display()
+    ahead(view)
+    for (const p of view.players) {
+      const original = server.players[p.id]
+      assert.deepEqual([p.boxD, p.boxX], [row(p.id), lane(p.id)])
+      assert.deepEqual(stack(p), stack(original))
+      assert.equal(p.pickup, first.tick + 1)
+    }
+    // A slower connection can still use its own older reference frame.
+    assert.deepEqual(decodeState(encode(now, first.tick, first), first), now)
+    prior = next
+  }
 })
 
 test('camera easing cannot pull a kart off a pickup or alter its simulation position', () => {

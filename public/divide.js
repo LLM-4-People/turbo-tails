@@ -19,6 +19,11 @@ const surveyKey = Symbol('fork survey')
 const forkKey = Symbol('fork projection')
 const white = 0xffffff
 const rails = [0, 9]
+// The broad panels retain the inner shoulder and the top of the beam
+// at every range. End a bevel on a shared anchor at each change of detail.
+const shoulder = [0, 0, 2, 2, 5, 5, 7, 7, 8]
+const broad = shoulder.concat(shoulder.map(i => i + 9))
+const beveled = broad.map((_, i) => i)
 const inland = [0, 0, 0],
   surf = [1, 0, 0]
 const gold = 0xffc02c,
@@ -231,7 +236,7 @@ function project(world, row, view = [[], []]) {
   return view
 }
 
-function ribbon(draw, world, id, a, b, first, last, i, detail, t, tether, hatch) {
+function ribbon(draw, world, id, a, b, first, last, i, front, rear, t, tether, hatch) {
   const { quad, billboard } = draw
   const v = a.arms[i].v,
     u = b.arms[i].v
@@ -265,9 +270,12 @@ function ribbon(draw, world, id, a, b, first, last, i, detail, t, tether, hatch)
     quad(p[lo.fold], p[0], q[0], q[hi.fold], white, material,
       [lo.uFold, lo.mark, 8 * side, hi.mark, hi.uFold],
       1, lo.foldWeather, lo.outsideWeather, hi.outsideWeather, hi.foldWeather)
-  const strip = (j, k, col, m = -11) =>
-    quad(p[j], p[k], q[k], q[j], col, m,
-      [v[j][1] - lo.q.y, z, v[k][1] - lo.q.y, end, u[j][1] - hi.q.y, u[k][1] - hi.q.y])
+  const detail = front === beveled || rear === beveled
+  const strip = (j, k, col, m = -11) => {
+    const l = front[j] ?? j, r = front[k] ?? k, x = rear[j] ?? j, y = rear[k] ?? k
+    quad(p[l], p[r], q[y], q[x], col, m,
+      [v[l][1] - lo.q.y, z, v[r][1] - lo.q.y, end, u[x][1] - hi.q.y, u[y][1] - hi.q.y])
+  }
   for (const j of rails) {
     if (outside(p[j], q[j])) continue
     if (fast && !j && (a.drop || b.drop)) {
@@ -278,12 +286,12 @@ function ribbon(draw, world, id, a, b, first, last, i, detail, t, tether, hatch)
       // The end plate follows the same bevels as the adjoining beam.
       if (a.drop !== b.drop) {
         const tip = a.drop ? q : p
-        if (detail === 2) {
+        if ((a.drop ? rear : front) === beveled) {
           quad(tip[0], tip[1], tip[2], tip[2], white)
           quad(tip[2], tip[3], tip[4], tip[8], dark)
           quad(tip[4], tip[5], tip[7], tip[8], alert)
           quad(tip[5], tip[6], tip[7], tip[7], white)
-        } else quad(tip[2], tip[detail ? 5 : 7], tip[7], tip[8], alert)
+        } else quad(tip[2], tip[5], tip[7], tip[8], alert)
       }
       const line = (arm, x) => world.at(arm.v[0][2], arm.v[0][0] - side * x, arm.q.y + 0.038)
       quad(line(lo, 0), line(lo, 0.58), line(hi, 0.58), line(hi, 0), alert)
@@ -303,24 +311,21 @@ function ribbon(draw, world, id, a, b, first, last, i, detail, t, tether, hatch)
     // radius, where its projected width crosses zero.
     const direction = side * (j ? -1 : 1)
     const facing = k => direction * (p[k][0] * q[k][2] - p[k][2] * q[k][0])
-    if (detail === 2) {
+    if (detail) {
       strip(j, j + 1, on ? paint : 0xced1dc)
       strip(j + 1, j + 2, on ? accent : white, -1)
       if (facing(j + 2) > 0) strip(j + 2, j + 3, dark)
-      strip(j + 3, j + 4, trim[id])
+      strip(j + 3, j + 4, front === rear ? trim[id] : paint)
       if (facing(j + 4) > 0) strip(j + 4, j + 5, paint)
       strip(j + 5, j + 6, accent, -1)
       strip(j + 6, j + 7, trim[id])
-    } else if (detail) {
+    } else {
       strip(j, j + 2, on ? accent : white, -1)
       strip(j + 2, j + 5, paint)
       strip(j + 5, j + 7, accent, -1)
-    } else {
-      strip(j, j + 2, on ? accent : white, -1)
-      strip(j + 2, j + 7, paint)
     }
     if (facing(j + 7) < 0) strip(j + 7, j + 8, dark)
-    if (detail === 2 && z % 15 === 0 && (!j || a.open > 0.92)) {
+    if (front === beveled && z % 15 === 0 && (!j || a.open > 0.92)) {
       const flash = 0.34 + 0.22 * Math.sin(0.17 * z - 0.084 * t)
       billboard(p[j + 5], 2.5, 1.4, undefined, accent, flash, -9)
     }
@@ -901,10 +906,11 @@ export function roadFork(draw, world, w, p, z, f, t) {
   const near = gap < (world.compact ? 78 : 127)
   const local = (z - f.start) / 3
   for (let i = 0; i < 2; i++) {
-    const here = !p.route || p.route === (i ? scenic : express) || b.rise < 0.58
-    const detail = near && here ? (world.compact ? 1 : 2) : !world.compact && gap < 158 ? 1 : 0
+    const here = !p.route || p.route === (i ? scenic : express)
+    const profile = row => !world.compact && Math.abs(row.d - p.d) < 127 && (here || row.rise < .58)
+      ? beveled : broad
     const hatch = !i && w.track.world && drawHatch(draw, world, w, f, a, b)
-    ribbon(draw, world, id, a, b, first, last, i, detail, t, p.tether && p.route === express, hatch)
+    ribbon(draw, world, id, a, b, first, last, i, profile(a), profile(b), t, p.tether && p.route === express, hatch)
     if (w.track.world) {
       if (local % 20 === 7 + i * 10 && depth(f, z) > 24) branchStage(draw, world, w, p, a, i, t)
       continue

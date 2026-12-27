@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { pickupVisibility } from './pickup-visibility-browser.js'
 import { orbitCanvasBrowser } from './orbit-canvas-browser.js'
 import { reportsBrowser } from './reports-browser.js'
 import { replayBrowser } from './replay-browser.js'
@@ -11,6 +12,7 @@ import { glyphs, observeGlyphs } from './glyphs.js'
 import { sessionBrowser } from './session-browser.js'
 import { loadingBrowser } from './loading-browser.js'
 import { selectionBrowser } from './selection-browser.js'
+import { briefingBrowser } from './briefing-browser.js'
 import { raceRulesBrowser } from './race-rules-browser.js'
 import { expansionBrowser } from './expansion-browser.js'
 import { nativeDefinition } from '../public/visual-options.js'
@@ -610,6 +612,7 @@ async function network() {
 }
 async function graphics() {
   const p = await page()
+  await p.evaluate(pickupVisibility)
   const results = await p.evaluate(async () => {
     const { render, loadScene } = game().graphics
     await loadScene()
@@ -766,6 +769,10 @@ async function graphics() {
       c.fillText = function (str, x, y, ...rest) {
         const pixel = this.getTransform().transformPoint({ x, y })
         const seat = overlay.width < overlay.height ? pixel.y >= overlay.height / 2 : pixel.x >= overlay.width / 2
+        if (['EN RÉSERVE', 'BONUS', 'DOUBLE BONUS', 'TURBO BONUS !'].includes(str)) {
+          const width = overlay.width < overlay.height ? overlay.width : overlay.width / 2
+          if (pixel.x % width < width * .64) throw Error('Pickup crossed into the racing line')
+        }
         labels[+seat].add(String(str))
         text.call(this, str, x, y, ...rest)
       }
@@ -782,7 +789,7 @@ async function graphics() {
         Object.assign(b, { item: 1, activeSince: 335, pickup: 335 })
         both()
         expect(0, items[2], itemVerbs[2], 'ENTRÉE / F', '2', '3', items[3], 'EN RÉSERVE')
-        expect(1, 'ESPACE', itemVerbs[1], 'Tournis en vue !')
+        expect(1, 'ESPACE', itemVerbs[1], 'Tournis en vue !', 'BONUS')
         if (labels[0].has('Tournis en vue !') || labels[1].has('EN RÉSERVE'))
           throw Error('Crossed bonus notifications in split screen')
         Object.assign(a, { item: tournis, reserve: 3, spare: 0, activeSince: 339 })
@@ -812,6 +819,10 @@ async function graphics() {
         both()
         expect(0, 'EN RÉSERVE', items[a.reserve])
         if (labels[0].has('DOUBLE BONUS')) throw Error('Promoting an item counted as a second pickup')
+        Object.assign(a, { fx: 'overflow', spare: 2 })
+        both()
+        expect(0, 'TURBO BONUS !', items[a.item], itemVerbs[a.item], '2', '3')
+        if (labels[0].has('EN RÉSERVE')) throw Error('Full stack announced an unearned reserve item')
       } finally {
         delete c.fillText
       }
@@ -981,6 +992,7 @@ async function setupChecks() {
   await sessionBrowser({ page, go })
   await loadingBrowser({page,go,wait})
   await selectionBrowser({page,go,wait})
+  await briefingBrowser({page,go,wait})
   await raceRulesBrowser({page,go,wait})
   await expansionBrowser({ page: racePage, go, wait })
 }

@@ -2077,7 +2077,8 @@ function vehicle(
         0x65f938,
         0xffda13,
       ][p.item] ?? white
-    const offset = p.boxD < 0 || p.d > p.boxD + 10 ? 0 : (p.boxX - p.x) * roadHalfWidth
+    // Let an off-centre burst settle towards the kart as the row recedes.
+    const offset = p.boxD < 0 ? 0 : (p.boxX - p.x) * roadHalfWidth * smooth(1 - (p.d - p.boxD) / 10)
     for (let i = 0; i < 16; i++) {
       const angle = i * 2.4 + p.pickup * 0.07
       const size = (0.18 + 0.07 * Math.cos(i * 17)) * (1 - k)

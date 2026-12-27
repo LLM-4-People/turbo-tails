@@ -376,7 +376,7 @@ export function pipeline(gl, [shadow, bright, output], elements) {
       gl.readBuffer(gl.NONE)
     }
     if (depth) resize.push(attachment(depth, true))
-    return (width, height) => {
+    return (width = w, height = h) => {
       gl.bindFramebuffer(fb, buffer)
       if (w !== width || h !== height) {
         w = width
@@ -416,7 +416,26 @@ export function pipeline(gl, [shadow, bright, output], elements) {
   gl.uniform1i(output('scene'), 6)
   gl.uniform1i(output('glow'), 8)
   gl.uniform1i(output('field'),12)
-  return ({ racers, drawBatch, reflects, castStart = 0, sky = 0, cover = 0, count, total, rect, compact, id, speed, lens, light, plane, sunPosition, weather, exposure }) => {
+  return ({ racers, drawBatch, reflects, castStart = 0, sky = 0, cover = 0, count, total, rect, compact, id, speed, lens, light, plane, sunPosition, weather, exposure, probe }) => {
+    // Exercise the real ground pipeline before either seat renders. Use a
+    // small corner of the existing offscreen attachment without resizing it.
+    if (probe) {
+      gl.enable(gl.SCISSOR_TEST)
+      gl.scissor(0,0,64,64)
+      gl.enable(gl.DEPTH_TEST)
+      gl.enable(gl.BLEND)
+      try {
+        scene()
+        gl.viewport(0,0,64,64)
+        probe(0)
+      } finally {
+        gl.disable(gl.SCISSOR_TEST)
+        gl.disable(gl.DEPTH_TEST)
+        gl.disable(gl.BLEND)
+        gl.bindFramebuffer(fb,null)
+      }
+      return
+    }
     const [x, y, width, height] = rect
     const size = compact ? shadowEdge / 2 : shadowEdge
     gl.disable(gl.BLEND)

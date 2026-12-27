@@ -1,24 +1,29 @@
-import { readFileSync } from 'node:fs'
-import { join, posix } from 'node:path'
+import { posix } from 'node:path'
 import project from '../package.json' with { type: 'json' }
 import { axes, buttonLabel, createBindings } from '../public/bindings.js'
+import { itemTip } from '../public/bonus.js'
 import { routes } from '../public/catalog.js'
 import { contestTuning } from '../public/contest.js'
 import { cupLimit } from '../public/cup.js'
 import * as messages from '../public/dictionary.js'
+import { courseApproved } from '../public/ground-approval.js'
 import { languages } from '../public/locale.js'
-import { racePath } from '../public/network.js'
+import { racePath, reconnectMs } from '../public/network.js'
 import { reportBytes, reportHistory, reportPath, slowMs, stallMs } from '../public/race-report.js'
 import { formatField, raceFormats } from '../public/race-rules.js'
 import { codeSize } from '../public/paddock.js'
-import { circuits, hz, items, kartSpecs, maxLaps, maxRacers, minRacers, pilotSpecs } from '../public/track.js'
+import { hz, items, kartSpecs, maxLaps, maxRacers, minRacers, pilotSpecs } from '../public/track.js'
+import { raceProtocol } from '../public/wire.js'
 import { clientArchive } from './delivery.js'
+import { english as en, englishCircuits as circuits } from './english.js'
 import { gallery, scenes } from './gallery-scenes.js'
-import { metaFields } from './preview.js'
 import { runtimeLimits, serverOptions } from './runtime.js'
 
-// Server-side lookups return the French source for circuit tips and controls.
-const en = Object.keys(languages).indexOf('en')
+// GitHub embeds an uploaded video when the URL occupies its own paragraph.
+// Keep the original attachment from PR #21, not its temporary CDN redirect.
+const gameplay = 'https://github.com/user-attachments/assets/c0405565-508b-4a8b-ba1a-157d45502573'
+
+// Server-side lookups return the French source for tips and controls.
 const words = new Map(Object.values(messages).filter(Array.isArray).map(row => [row[0], row[en]]))
 const label = text => words.get(text) ?? text
 function padButton(index) {
@@ -46,19 +51,17 @@ function controls() {
   }).join('\n')
 }
 
-export function readme(root) {
-  const game = readFileSync(join(root, 'public/index.html'), 'utf8')
-  const hero = posix.join('public', metaFields(game)['og:image'])
+export function readme() {
   const repo = project.repository.url.replace(/^git\+/, '').replace(/\.git$/, '')
   const [, owner, slug] = new URL(repo).pathname.split('/')
   const demo = `https://${owner.toLowerCase()}.github.io/${slug}/`
   const download = `${repo}/releases/latest/download/${project.name}.zip`
   const image = `ghcr.io/${owner}/${slug}`.toLowerCase()
   const details = {
-    elimination: 'The last survivor can win early.',
+    elimination: 'The last survivor wins early if nobody has finished.',
     potato: 'Each explosion briefly stuns the carrier.',
-    heist: 'Parking for ' + contestTuning.dropTicks / hz + ' seconds can cost you the loot.',
-    leapfrog: 'Teammates share their place and cup points.',
+    heist: 'If you already hold the loot when everyone else finishes, you can keep scoring.',
+    leapfrog: 'Teammates share their place and cup points. Teams rotate starting positions each round.',
     echo: 'Your ghost follows your previous lap.',
     chaos: 'In a cup, each rule appears once before any repeats.',
   }
@@ -66,9 +69,15 @@ export function readme(root) {
     const text = tip[en].replaceAll('{0}', formatField.parameters[key])
     return '| ' + name[en] + ' | ' + [text, details[key]].filter(Boolean).join(' ') + ' |'
   }).join('\n')
-  const worlds = routes.filter(route => route.world)
-  const guide = worlds.map(({ name, length, tip }) =>
-    '| ' + name + ' | ' + length / 1000 + ' km | ' + label(tip) + ' |').join('\n')
+  const guide = routes.map(({ title, length, difficulty, tip }) =>
+    '| ' + title[en] + ' | ' + length / 1000 + ' km | ' + difficulty + '/5 | ' + label(tip) + ' |').join('\n')
+  const pickups = items.flatMap((item, i) => item ? ['| ' + label(item) + ' | ' + label(itemTip(i)) + ' |'] : [])
+  const interactive = routes.filter(route => route.world).length
+  const approved = circuits.filter((_, i) => courseApproved(i))
+  const availability = approved.length
+    ? 'This build supports the trial on ' + approved.length + ' of ' + circuits.length + ' circuits.\n\n' +
+      '<details>\n<summary>Approved circuits</summary>\n\n' + approved.join(' · ') + '\n\n</details>'
+    : 'No circuits are approved in this build, so turning it on keeps standard shading everywhere.'
   const ci = repo + '/actions/workflows/ci.yml'
   const entry = posix.normalize(project.imports['#release'])
   const archive = posix.join(posix.dirname(entry), clientArchive)
@@ -85,35 +94,41 @@ export function readme(root) {
     return `  <a href="${src}"><img src="${src}" width="49%" alt="${view}"></a>`
   }).join('\n')
 
-  return `<h1 align="center">
-  <a href="${demo}"><img src="${hero}" width="100%" alt="Play ${messages.nameGame}"></a>
-</h1>
-
-<h2 align="center"><a href="${demo}">Play now in your browser</a></h2>
+  return `<h1 align="center"><a href="${demo}">${messages.nameGame}</a></h1>
 
 <p align="center">
-  3D kart racing · Solo or two-player split screen · No installation<br>
+  <a href="${demo}">Play now in your browser</a> · No installation<br>
+  Solo · Two-player split screen · <a href="#host-a-race">Host online races for up to ${maxRacers} drivers</a><br>
   ${Object.values(languages).join(' · ')}
 </p>
+
+${gameplay}
+
+Open the [${messages.nameGame} gameplay video directly (MP4, 14 seconds)](${gameplay}).
 
 <p align="center">
   <a href="#race-formats">Race formats</a> ·
   <a href="#controls">Controls</a> ·
-  <a href="#host-a-race">Host up to ${maxRacers} players</a> ·
+  <a href="#track-shading">Track shading</a> ·
   <a href="${download}">Server ZIP</a> ·
   <a href="${repo}/releases">Releases</a> ·
   <a href="CREDITS.md">Credits</a>
 </p>
 
-**Try three laps of ${messages.nameTinyTrouble} in ${messages.formatPotato[en]}.** Launch off a giant spoon, dodge the cat’s paw and bump a rival to pass the potato before it explodes. Put ${pilot.name} in the ${start.name} for a quick start. Hold a drift through a bend, then release it for a turbo. ${pilot.name} charges the boost ${charge}% faster.
+**Try three laps of ${messages.courseTinyTrouble[en]} in ${messages.formatPotato[en]}.** Launch off a giant spoon, dodge the cat’s paw and bump a rival to pass the potato before it explodes. Put ${pilot.name} in the ${start.name} for a quick start. Hold a drift through a bend, then release it for a turbo. ${pilot.name} charges the boost ${charge}% faster.
+
+- **Choose a line.** ${messages.menuForksTip[en]} A shortcut can involve jumping a gap. Watch for fog, sandstorms and stretches of sky, deep water or ice.
+- **Build a cup.** Pick from ${pilotSpecs.length} drivers, ${kartSpecs.length} karts and ${circuits.length} circuits. Queue up to ${cupLimit} races or leave a slot for a surprise. Each round awards points by place, with a bonus for the podium.
+- **Review the finish.** [Switch cameras, find your last pass and save a photo](#replay-your-finish).
+
+<details>
+<summary>See the starting grid at ${circuits[scenes[0].circuit]} and the race at ${circuits[scenes[1].circuit]}</summary>
 
 <p align="center">
 ${shots}
 </p>
 
-- **Choose a line.** A shortcut might mean jumping a gap. The longer road has boost pads. Each race shuffles stretches of sky, deep water and ice. Watch for fog and sandstorms.
-- **Pick your kart.** Pair ${pilotSpecs.length} drivers with ${kartSpecs.length} karts. Collect ${items.filter(Boolean).length} kinds of items from question-mark bubbles and stack them for later.
-- **Make a cup.** Choose from ${circuits.length} circuits and queue up to ${cupLimit} races. Leave a slot for a surprise. Each round awards points by place, with a bonus for the podium.
+</details>
 
 ## Play
 
@@ -123,11 +138,17 @@ For two players on one device, choose **${messages.splitScreen[en]}** on the tit
 
 **${messages.tutorial[en]}** waits for you to complete each move. In **${messages.garage[en]}**, pick your driver and kart for the next race.
 
-Use the **globe** on the title screen or **${messages.settings[en]} → ${messages.general[en]} → ${messages.language[en]}** to switch languages. Your browser remembers the choice. Select **${messages.automatic[en]}** to follow your browser’s language again.
+Use the **globe** on the title screen or **${messages.settings[en]} → ${messages.general[en]} → ${messages.language[en]}** to switch languages. Your browser remembers the choice. Select **${messages.automatic[en]}** to follow your browser’s language again. Circuit names and driving tips follow the language you choose.
+
+### Before the start
+
+Look for a driving tip under the circuit name. Surprise picks stay hidden until the draw. The opening flyover shows the distance and safe side for an upcoming hazard or suggests a move for that course. It also previews the first flight, dive or ice section. Accelerate to skip the flyover offline. Online, everyone starts together.
 
 ### Race formats
 
-On the circuit screen, select **${messages.formatTitle[en]}** to change the rules. Choose up to ${maxLaps} laps. In a cup, the same format applies to every round.
+On the circuit screen, select **${messages.formatTitle[en]}** and choose up to ${maxLaps} laps. All ${Object.keys(raceFormats).length} formats support solo, split screen and online play. A cup keeps the same format for every round.
+
+Use **${messages.raceRules[en]}** to mirror the turns, fix the layout for practice, adjust weather and event frequency, or choose **${messages.rulesNoAttacks[en]}** to leave offensive items out of the draw.
 
 | Mode | How to play |
 | --- | --- |
@@ -138,11 +159,24 @@ ${formats}
 **${messages.formatHeist[en]}** and **${messages.formatLeapfrog[en]}** award points every quarter lap, including the finish. Rivals can keep scoring until everyone finishes or time runs out. Finish order breaks ties, then distance. ${messages.formatLeapfrog[en]} uses each team’s last kart to break ties.
 
 <details>
-<summary>Driving tips for ${worlds.length} interactive circuits</summary>
+<summary>Driving tips for all ${circuits.length} circuits</summary>
 
-| Circuit | Lap length | What to try |
-| --- | ---: | --- |
+| Circuit | Lap length | Difficulty | What to try |
+| --- | ---: | ---: | --- |
 ${guide}
+
+</details>
+
+<details>
+<summary>How to use all ${pickups.length} items</summary>
+
+Drive through a question-mark bubble. Your new item lights up in the tray, leaving the racing line clear. ${messages.menuItemReserveTip[en]} Use the front item to move the next one up.
+
+You can collect once per row. Only the bubble you take disappears. The others dim for you and stay bright for rivals who can still collect them.
+
+| Item | Effect |
+| --- | --- |
+${pickups.join('\n')}
 
 </details>
 
@@ -152,13 +186,25 @@ ${guide}
 | --- | --- | --- |
 ${controls()}
 
-**${messages.menuAltitudeTip[en]}** Remap either player's controls in **${messages.settings[en]}**.
+**${messages.menuAltitudeTip[en]}** On snow, look for the faster ice lane. To retry an offline race, pause and choose **${messages.menuRestart[en]}**.
+
+Open **${messages.settings[en]} → ${messages.controls[en]}** and choose **${messages.testControllers[en]}** to check your inputs. Under **${messages.prefsConfigureInputs[en]}**, remap either player’s buttons or open **${messages.inputResponse[en]}** to adjust steering sensitivity and dead zones.
+
+${messages.menuCameraTip[en]}
 
 On a phone, hold it comfortably as the race starts. Tilt to steer, tap the wheel to recenter and brake to override automatic acceleration. Use HTTPS for motion controls and tap **${messages.touchEnable[en]}** if prompted. The arrows work without sensor access. Change tilt sensitivity and touch acceleration in **${messages.settings[en]} → ${messages.controls[en]}**. Keyboard and gamepad controls stay manual unless you enable driving assists.
 
+### Driving in v2
+
+- **Line up a turn.** Distant bends keep their shape as you approach. Lane stripes, curbs and rails stay aligned when the camera pans through a fork.
+- **Feel the grip.** Each tyre responds to the surface beneath it. Brake with two wheels on ice and the kart pulls toward the dry side. Ease off the brake as you turn, then countersteer to catch a slide.
+- **Watch the kart.** Tyre spray and skidding sounds change with the surface. Rear lights show braking and boost charge. The driver leans into turns and reacts to landings.
+- **Dodge moving cones.** Silver streaks gather around timed obstacles just before they disappear. Keep steering clear until they break into harmless sparks.
+- **Recover from a hit.** On the ${interactive} interactive circuits and in ${messages.formatChaos[en]}, a collision can bend a wheel or loosen a panel. Hit a boost pad or collect a question-mark bubble to repair the kart.
+
 ### ${vault}
 
-Look for cyan chevrons on the guardrails. ${vaultTip} When the chevrons double and turn gold, the gauge reads **${messages.hudStuntRelease[en]}**.
+Look for cyan markers on both guardrails uphill. ${vaultTip} The markers double and turn gold when the gauge reads **${messages.hudStuntRelease[en]}**.
 
 ### Replay your finish
 
@@ -174,6 +220,14 @@ Select **${messages.menuReplay[en]}** on the results screen to open the timeline
 | Return to results | ${messages.inputEscapeKey[en]} | ${padButton(1)} | ${messages.homeSkip[en]} |
 
 Press ↓ to jump to your last overtake in the clip. Press it again to see the finish. With no overtake, ↓ goes straight to the line. **${messages.replayPhoto[en]}** saves the current view as a JPEG without the playback controls.
+
+### Track shading
+
+**${messages.settings[en]} → ${messages.display[en]} → ${messages.prefsTrackShading[en]}** is an optional graphics trial. It’s off by default and saved in this browser. ${availability}
+
+On an approved circuit, WebGL 2 browsers with parallel shader compilation can prepare a track-specific ground shader in the background during setup or the opening flyover. The race uses standard shading if preparation or the test draw fails, or if you start before it’s ready. This option keeps the same lighting and materials. Performance depends on the device.
+
+**${messages.prefsResolution[en]}** is a separate setting in the same menu. ${messages.prefsResolutionHint[en]}
 
 ## Host a race
 
@@ -200,7 +254,11 @@ npm ci
 npm start
 \`\`\`
 
-Open **[localhost:${port}](http://localhost:${port})** and create a room in **${messages.multiplayer[en]}**. Share the server address and ${codeSize}-character room code with friends. Each player can choose a language on their own device. After a server update, have everyone refresh their game tab before joining so all players use the same multiplayer protocol.
+Open **[localhost:${port}](http://localhost:${port})** and create a room in **${messages.multiplayer[en]}**. Share the server address and ${codeSize}-character room code with friends. Each player can choose a language on their own device.
+
+**Connection dropped?** Leave the tab open while it reconnects. The server reserves your seat for ${reconnectMs / 1000} seconds. A bot drives for you during the interruption.
+
+**Upgrading a server?** Let active races finish first. After a server update, have everyone refresh their game tab and open a new room. The browser and server must use the same multiplayer protocol (\`${raceProtocol}\` in this build). That keeps them in sync when a lone kart remains in ${messages.formatPotato[en]} or ${messages.formatHeist[en]}.
 
 For local play on the full server, choose **${messages.multiplayer[en]} → ${messages.splitScreen[en]}**.
 
@@ -247,9 +305,19 @@ Samples longer than 30 seconds use ${maxLaps} laps so the race can stay active f
 [![CI](${ci}/badge.svg)](${ci}) · [Workflow](.github/workflows/ci.yml)
 
 - **Test** with \`npm test\`. For the complete browser and artwork checks, use the [CI toolchain](scripts/ci-verify.sh). It pins Chromium because browser versions can produce different pixels.
-- **Translate** by editing [the message catalog](public/dictionary.js). Each row holds French, English and Spanish in that order. Proper names have one spelling, shared by all players. Keep numbered placeholders such as \`{0}\` intact. The build sends a player just the selected language. Tests catch missing keys, placeholder mismatches and hardcoded labels.
+- **Check track shading** with \`npm run verify:ground\`. It checks the saved test results locally. Normal builds and game servers read the approved list without running GPU tests.
+- **Translate** by editing [the message catalog](public/dictionary.js). Each row holds French, English and Spanish in that order. Circuit titles use all three languages. Driver and kart names keep their original spellings. Keep numbered placeholders such as \`{0}\` intact. The build sends a player just the selected language. Tests catch missing keys, placeholder mismatches and hardcoded labels.
 - **Build** with \`npm run build\`. Keep \`${entry}\` and \`${archive}\` together and start the bundle with \`node ${entry}\`.
 - **Update docs** through the [README](scripts/readme.js) and [credits](scripts/credits.js) producers. [Register](scripts/docs.js) new Markdown files, run \`npm run docs\` and verify with \`npm run docs:check\`. Recreate the screenshots with \`npm run gallery\`.
+
+<details>
+<summary>Optional track shading tests for release maintainers</summary>
+
+Run \`npm run verify:ground -- --help\` for the [capture and import steps](scripts/ground-proof.js). Use the same checkout for the WebGL 2 and native comparisons. Review the generated Python script before running it on a trusted, idle NVIDIA RTX host. Import only trusted results.
+
+A circuit qualifies when the trial matches every reference pixel in both sets of test scenes. Measure frame times separately on target devices. To clear stale results and restore standard shading everywhere, run \`npm run verify:ground -- reset\`. Run \`npm run docs\` whenever the approved list changes.
+
+</details>
 
 Open a pull request against \`main\` and request an independent review. After checks pass on \`main\`, CI deploys the demo to GitHub Pages. The [release workflow](.github/workflows/release.yml) publishes the tested game ZIP and a container for Linux on amd64 and arm64. The same build is available by version, commit and \`latest\`.
 

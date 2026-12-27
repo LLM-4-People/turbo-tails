@@ -44,12 +44,19 @@ export function riderLine(track, p) {
       const aim = (channel(fork, d + sight, route, null) - q.center) / sight
       q.lead = (aim - q.yaw) * smooth((edge - apron) / (sight - apron))
     }
+    let sampled, shift
     q.extra = u => {
-      const gap = u - d, distance = Math.abs(gap)
-      const extra = routeLength(fork, route, d, u) - gap
-      if (distance < 30) return extra * mix(axle, ahead, smooth((distance - 6) / 24))
-      const far = distance / 30 - 1
-      return extra * ahead / (1 + far * far)
+      // Use the actual wheel path through 30 m, then settle onto one
+      // shared depth shift for the entire distant landscape.
+      const gap = u - d, distance = viewReach(Math.abs(gap), 42)
+      const reach = Math.sign(gap) * distance
+      if (reach === sampled) return shift
+      sampled = reach
+      const extra = routeLength(fork, route, d, d + reach) - reach
+      const far = (distance - 30) / 15
+      shift = distance < 30 ? extra * mix(axle, ahead, smooth((distance - 6) / 24))
+        : extra * ahead / (1 + far * far)
+      return shift
     }
   }
   if (p.route === glacier) q.ski = skiDepth(fork, p.d)
@@ -142,8 +149,6 @@ function viewReach(distance, limit) {
   return limit - (limit + half - distance) ** 2 / (4 * half)
 }
 
-export const pitchOffset = (pitch, gap) => pitch * viewReach(gap, 106) * .76
-
 export function linePan(line, delta, orbit = 0) {
   if (!line) return 0
   const reach = viewReach(delta, 36)
@@ -174,7 +179,15 @@ export function routed(world, track, r) {
   const lift = frozen ? 0 : elevation(f, d, r)
   // Chassis, cast shadow and ground markings have fixed dimensions
   // in metres, independent of the longitudinal scale of this branch.
-  const step = world.extra ? 2 / (2 + world.extra(d + 1) - world.extra(d - 1)) : 1
+  let step = 1
+  if (!f.kind && world.frame) {
+    // An offset lane travels less distance on the inside of a bend.
+    // Project the turn on its tangent so manual yaw cancels out.
+    const back = world.frame(d - 1), here = world.frame(d), ahead = world.frame(d + 1)
+    const turn = (ahead.s - back.s) * here.c - (ahead.c - back.c) * here.s
+    const extra = world.extra ? world.extra(d + 1) - world.extra(d - 1) : 0
+    step = 2 / (2 + extra - q.center * turn)
+  }
   const at=(u,x,h=0)=>{
     if (step !== 1) u = d + (u - d) * step
     const a=u===d ? q : channel(f,u,route)

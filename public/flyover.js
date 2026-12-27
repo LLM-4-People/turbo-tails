@@ -9,6 +9,7 @@ import { express, scenic, sky, skyLift, glacier } from './branches.js'
 import { frozenLane } from './glacier.js'
 import { fillSymbol, gapTone, passages, profile, paintProfile, routeChoices, routeColor, span, tones, weatherTone } from './route-map.js'
 import { calmForecast, weatherTypes } from './weather.js'
+import { raceBriefing } from './briefing.js'
 
 // The three camera moves occupy one phrase each in the opening fanfare.
 // Visit the first road split and full-width transformation in race order.
@@ -230,7 +231,7 @@ function wipe(c, width, height, t, reverse) {
   c.restore()
 }
 
-export function flyover(c, w, width, height, f, online, touch, fly = shot(w, f)) {
+export function flyover(c, w, width, height, f, online, touch, fly = shot(w, f), drift, brake) {
   const document = c.canvas.ownerDocument
   const { track, laps } = w
   const { circuit, length } = track
@@ -268,12 +269,16 @@ export function flyover(c, w, width, height, f, online, touch, fly = shot(w, f))
   c.fillStyle = shade
   c.fillRect(0, top - 118, W, H - top + 118)
   const inset = 42
+  // Keep the same two lines through the cuts. On narrow displays the
+  // first sits below the camera and pause buttons, even in split view.
+  const y = stacked ? 144 : online ? 54 : 94
+  const fade = c.createLinearGradient(0, 0, 0, y + 102)
+  fade.addColorStop(0, ink + 'ef')
+  fade.addColorStop(0.64, ink + 'bd')
+  fade.addColorStop(1, ink + '00')
+  c.fillStyle = fade
+  c.fillRect(0, 0, W, y + 102)
   if (!online) {
-    const fade = c.createLinearGradient(0, 0, 0, 132)
-    fade.addColorStop(0, ink + 'cb')
-    fade.addColorStop(1, ink + '00')
-    c.fillStyle = fade
-    c.fillRect(0, 0, W, 132)
     c.font = '700 23px Outfit'
     c.fillStyle = 'white'
     c.fillText(touch ? tr(words.weatherTapToSkip, touchKeys.gas) : tr(words.weatherAccelerateToSkip), inset + 36, 52)
@@ -286,6 +291,21 @@ export function flyover(c, w, width, height, f, online, touch, fly = shot(w, f))
     }
     c.fill()
   }
+  const [hint, passage] = raceBriefing(w, drift, brake)
+  const room = W - (stacked ? 2 * inset : 390)
+  c.font = '800 30px Outfit'
+  c.fillStyle = 'white'
+  c.fillText(hint, inset, y, room)
+  const { kind } = track.voyages[0]
+  const hue = routeColor(kind)
+  c.font = '700 27px Outfit'
+  c.fillStyle = hue
+  c.fillText(passage, inset + 40, y + 36, room - 40)
+  c.save()
+  c.translate(inset + 14, y + 26)
+  c.scale(0.72, 0.72)
+  fillSymbol(c, passages[kind].icon, hue)
+  c.restore()
   const shift = (1 - c.globalAlpha) * 55
   c.save()
   c.translate((stacked ? (W - 536) / 2 : inset) - shift, top)
@@ -296,15 +316,17 @@ export function flyover(c, w, width, height, f, online, touch, fly = shot(w, f))
   const distance = laps === 1 ? tr(words.weatherSingleLapSummary, km, laps) : tr(words.weatherMultiLapSummary, km, laps)
   const summary = w.cupLength > 1 ? tr(words.weatherCupRoundSummary, w.cupRound + 1, w.cupLength, distance) : distance
   c.fillText(summary, 59, 19, 460)
-  c.font = 'italic 900 76px Kanit'
   const title = circuits[circuit].toUpperCase()
+  const size = Math.min(76, Math.round(1050 / title.length))
+  const baseline = 72 + size * 0.35
+  c.font = 'italic 900 ' + size + 'px Kanit'
   c.fillStyle = ink + 'a0'
-  c.fillText(title, -4, 102, 526)
+  c.fillText(title, -4, baseline + 4, 526)
   const enamel = c.createLinearGradient(0, 50, 0, 102)
   enamel.addColorStop(0.3, 'white')
   enamel.addColorStop(1, '#c7e7ff')
   c.fillStyle = enamel
-  c.fillText(title, -4, 98, 526)
+  c.fillText(title, -4, baseline, 526)
   const { title: forecast, tip } = weatherTypes[track.weather[0]?.type] ?? calmForecast
   c.font = '800 24px Outfit'
   c.fillStyle = violet

@@ -1,3 +1,4 @@
+import { biomeFor, routes } from './catalog.js'
 import { canyon, clearCoat, hazeDepth, hazeMix } from './illumination.js'
 import { bevelU } from './world-model.js'
 import { worldFloor } from './world-material.js'
@@ -74,7 +75,20 @@ export function family(m) {
 export const panoramaOverlap = .068, shoreFade = 56
 export const materials = [ground,layers,sky,voyage,scenery,objects].map(type =>
   [type === objects ? surfaceVertex(true) : vertex,program(type)])
-function program(type) {
+
+// Keep a single shader template. Only the three immutable course selectors
+// are constants in the optional ground program. Weather, tunnel exposure,
+// derivatives and reflection inputs continue to use the current viewport.
+export function courseGround(course) {
+  if (!Number.isInteger(course) || !routes[course]) return null
+  const selectors = { course, circuit: biomeFor(course), themed: !!routes[course].world }
+  return [vertex, program(ground, selectors)]
+}
+
+function program(type, selectors) {
+  const selector = (kind, name) => selectors
+    ? `const ${kind} ${name}=${selectors[name]};`
+    : `uniform ${kind} ${name};`
   // A ground draw mixes pavement, architecture and sprites. Its flat
   // material selects exactly one of these blocks per primitive.
   const match = type === ground ? 'else if' : 'if'
@@ -94,15 +108,15 @@ ${type === sky ? '' : artSampling(grid)}
 uniform sampler2D vistas;
 uniform sampler2D skies;
 uniform sampler2D surfaces;
-uniform int circuit;
-uniform int course;
+${selector('int', 'circuit')}
+${selector('int', 'course')}
 uniform float clock;
 uniform vec3 haze;
 uniform vec3 sun;
 uniform vec3 trimLight;
 uniform vec3 roadTone;
 uniform vec3 vergeTone;
-uniform bool themed;
+${selector('bool', 'themed')}
 uniform vec3 skyTone;
 uniform vec3 scatter;
 uniform vec3 flora;
@@ -559,10 +573,12 @@ ${type & ground ? `  if(m==12){c=snowRun(c);
       film=localWeather(d);
       if(passage.w>0.)film*=1.-roofAt(d);
     }
+    // Reflection mip levels need the neighbouring rays at a wet/dry
+    // boundary. Extend only the sample footprint, never the water film.
+    bool wet=(kind==1. || kind==5.) && film+fwidth(film)>0.;
     vec3 sky=vec3(0.);
     float grazing=0.;
-    if(m==3 || m==8 || (m==5 && x>8.) || (hasPatch && circuit!=1 && circuit!=4) ||
-       (film>0. && (kind==1. || kind==5.))){
+    if(m==3 || m==8 || (m==5 && x>8.) || (hasPatch && circuit!=1 && circuit!=4) || wet){
       vec3 ray=normalize(view*vec3(1.,-1.,1.));
       sky=environmentMap(ray);
       grazing=sq(1.-abs(ray.y));

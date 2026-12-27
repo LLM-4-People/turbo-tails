@@ -5,7 +5,8 @@ import {
   frameGroups, frameStages, frameTimeLabel, reportBytes, reportSchema, slowMs, stallMs, validBuild, validReport,
 } from '../public/race-report.js'
 import { raceFormats } from '../public/race-rules.js'
-import { cars, circuits, pilots } from '../public/track.js'
+import { cars, pilots } from '../public/track.js'
+import { english, englishCircuits } from './english.js'
 import { isEntry } from './runtime.js'
 
 const buildLimit = 16
@@ -24,11 +25,10 @@ const outcomes = {
   finish: 'Finished', left: 'Left', close: 'Closed', restart: 'Restarted', timeout: 'Timed out',
   disconnect: 'Disconnected', error: 'Error',
 }
-const en = Object.keys(languages).indexOf('en')
 const groups = {
-  circuit: ['Circuit', circuits],
+  circuit: ['Circuit', englishCircuits],
   mode: ['Mode', { solo: 'Solo', split: 'Split screen', online: 'Online', tutorial: 'Tutorial' }],
-  format: ['Race format', Object.fromEntries(Object.entries(raceFormats).map(([id, [name]]) => [id, name[en]]))],
+  format: ['Race format', Object.fromEntries(Object.entries(raceFormats).map(([id, [name]]) => [id, name[english]]))],
   input: ['Input', { keys: 'Keyboard', pad: 'Controller', touch: 'Touch', tilt: 'Tilt' }],
   hidden: ['Page visibility', ['No hide events', 'Hidden at least once']],
   renderer: ['Renderer', { webgl: 'WebGL', canvas: 'Canvas' }],

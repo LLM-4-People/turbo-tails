@@ -1,5 +1,5 @@
 import { contestColors } from './contest-colors.js'
-import { contestTuning } from './contest.js'
+import { contestTuning } from './contest-tuning.js'
 import { rearAxle, rearTrack } from './chassis.js'
 import { mod, sides } from './math.js'
 import { projectionPool, spar, unitRing } from './mesh.js'

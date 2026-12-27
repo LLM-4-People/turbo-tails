@@ -1,6 +1,6 @@
 import { driverCount } from './sculpt.js'
 import { buildModel, meshKey, meshOrder } from './driver-model.js'
-import { garageModel, buildShell } from './garage.js'
+import { garageModel, buildShell } from './garage-model.js'
 
 function send(key, mesh) {
   self.postMessage({ ...key, mesh }, [mesh.vertices.buffer])

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { browserSession } from '../scripts/browser-session.js'
 import { buildClient } from '../scripts/client.js'
+import { groundPairs } from '../scripts/ground-pairs.js'
 import { regionFor, scenery } from '../public/artwork.js'
 import { circuitNames } from '../public/playlist.js'
 import { demoBrowser } from './demo-browser.js'
@@ -34,6 +35,7 @@ async function waitForPreview(page, atlas, downloads, errors) {
 
 // Exercise the exact compiled page and worker. No source imports or game
 // references are available in this browser, including on a cold selection.
+const [, { baseline: referenceGround }] = (await groundPairs())[0]
 const client = await buildClient()
 const { browser, url, close } = await browserSession({ client })
 const gate = Promise.withResolvers()
@@ -53,7 +55,19 @@ try {
       downloads.add(path)
     }
   })
-  await page.addInitScript(() => {
+  await page.addInitScript(reference => {
+    // Check what actually reaches the browser in the split ESM bundle.
+    // Both stages must match the compiler used by the offline GPU check.
+    const missing = new Set(reference)
+    const prototype = window.WebGL2RenderingContext?.prototype
+    if (prototype) {
+      const submit = prototype.shaderSource
+      prototype.shaderSource = function (shader, source) {
+        if (this.canvas.id === 'world') missing.delete(source)
+        return submit.call(this, shader, source)
+      }
+    }
+    window.groundMatches = () => !missing.size
     const contexts = new Set(), urls = new Set(), workers = new Set()
     let hud = 0
     const get = HTMLCanvasElement.prototype.getContext
@@ -93,7 +107,7 @@ try {
       workers: workers.size,
       peak,
     })
-  })
+  }, referenceGround)
   const atlas = '/art/' + scenery[regionFor(0)][0] + '.avif'
   const intercepted = Promise.withResolvers()
   await page.route(target => target.origin === url && target.pathname === atlas, async route => {
@@ -122,6 +136,7 @@ try {
     webgl: !!document.querySelector('#world:not([hidden])'), hud: resources().hud,
     visible: !!document.querySelector('#race').clientWidth,
   }))
+  if (showroom.webgl) assert.ok(await page.evaluate(() => groundMatches()), 'Ground shader text differs from GPU proof')
   assert.equal(showroom.hud, showroom.webgl ? 0 : 1)
   assert.equal(showroom.visible, !showroom.webgl)
   const rounds = []

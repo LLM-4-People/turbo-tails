@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { cameraNames } from '../public/camera.js'
 import { resultOut } from '../public/dictionary.js'
 import { tr } from '../public/i18n.js'
 import { pressTouchControl } from './page-session.js'
@@ -158,7 +159,8 @@ export async function tiltBrowser({ page, go, wait }) {
     await launch(false)
     await hold('left', () => steer(-1))
     await steer(0)
-    await go(p, 'pause')
+    await raceTools(p)
+    await wait(p, 'pause')
     await go(p, 'quit')
     await wait(p, 'home')
     await subscriptions(0)
@@ -245,5 +247,52 @@ export async function tiltBrowser({ page, go, wait }) {
     console.log('Mobile auto-gas, braking, tilt permission, rotation, centering, spectating and restart passed')
   } finally {
     await p.close()
+  }
+}
+
+// Playwright tap() only supplies a primary pointer. Keep a driving finger
+// down while the browser creates a second, independent contact on a tool.
+async function raceTools(p) {
+  const client = await p.context().newCDPSession(p)
+  const send = (type, ...touchPoints) => client.send('Input.dispatchTouchEvent', { type, touchPoints })
+  const center = async (locator, id) => {
+    const box = await locator.boundingBox()
+    return { id, x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  }
+  const camera = p.locator('#tools [data-go=camera]')
+  const view = () => p.evaluate(() => game().settings.cameras[0])
+  const next = before => (before + 1) % cameraNames.length
+  try {
+    const left = await center(p.locator('#touch [data-action=left]'), 1)
+    const lens = await center(camera, 2)
+    const begin = async (target = lens) => {
+      await send('touchStart', left)
+      await send('touchStart', left, target)
+    }
+    const initial = await view()
+    await begin()
+    await send('touchMove', left, { ...lens, y: lens.y + 65 })
+    await send('touchMove', left, lens)
+    await send('touchEnd')
+    await begin()
+    await send('touchCancel')
+    await begin()
+    await p.evaluate(() => window.dispatchEvent(new Event('blur')))
+    await send('touchEnd')
+    await p.evaluate(() => window.dispatchEvent(new Event('focus')))
+    assert.equal(await view(), initial)
+    await begin()
+    await send('touchEnd')
+    assert.equal(await view(), next(initial))
+    // Other engines may send a compatibility click after pointerup.
+    await camera.dispatchEvent('click', { detail: 1 })
+    assert.equal(await view(), next(initial))
+    await camera.tap()
+    assert.equal(await view(), next(next(initial)))
+    await begin(await center(p.locator('#tools [data-go=pause]'), 2))
+    await send('touchEnd')
+    assert.equal(await p.locator('#touch .down').count(), 0)
+  } finally {
+    await client.detach()
   }
 }

@@ -5,10 +5,11 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { parseArgs } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
-import { circuits, hz, maxLaps } from '../public/track.js'
+import { hz, maxLaps } from '../public/track.js'
 import { nativeDefinition } from '../public/visual-options.js'
 import { shadowEdge } from '../public/lighting.js'
 import { buildClient } from './client.js'
+import { englishCircuits } from './english.js'
 import { launchProfile, prepareProfile } from './browser-session.js'
 import { raceRanges } from './runtime.js'
 import { localServer } from './local-server.js'
@@ -65,7 +66,7 @@ async function run(profile, context, server, url, options) {
   await prepareProfile(page, settings)
   const meter = await clientMeter(pid)
   const result = {
-    options, circuit: circuits[options.circuit], browser: browser.version(), node: process.version,
+    options, circuit: englishCircuits[options.circuit], browser: browser.version(), node: process.version,
     platform: process.platform, ...graphics(gpu), sampled: new Date().toISOString(),
   }
   async function sample(name, task) {

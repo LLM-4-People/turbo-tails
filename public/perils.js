@@ -97,7 +97,7 @@ export function perilAt(track, d, lead = 0, tail = 0) {
 export const warningLead = speed => clamp(speed * 2, 95, 218)
 
 // Bots read only the unsafe side. Resolve both lines on the driver's screen.
-class Warning {
+export class Warning {
   constructor(f, d) {
     this.caption = f.title
     this.hue = f.hue

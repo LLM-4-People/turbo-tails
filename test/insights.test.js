@@ -5,9 +5,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { newReport, reportBytes, reportSchema } from '../public/race-report.js'
-import { cars, circuits, pilots } from '../public/track.js'
+import { routes } from '../public/catalog.js'
+import { cars, pilots } from '../public/track.js'
 import { insights } from '../scripts/insights.js'
 
+const circuits = routes.map(route => route.title[1])
 const entry = (data = {}, build = 'development') =>
   JSON.stringify({ turboTails: { ...newReport(data.version), ...data }, build })
 const render = lines => insights([], [Buffer.from(lines.join('\n'))])

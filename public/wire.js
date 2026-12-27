@@ -4,7 +4,7 @@ import { packetView, floatBytes } from './binary.js'
 
 // Bump both encodings together whenever the same seed and inputs would
 // simulate differently. A stale tab must never predict the wrong road.
-export const raceProtocol = 'turbo-tails.v6'
+export const raceProtocol = 'turbo-tails.v7'
 export const textProtocol = raceProtocol + '.json'
 
 // Frequent effects take one byte. Unknown strings are
