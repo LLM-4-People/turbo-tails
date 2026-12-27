@@ -17,9 +17,10 @@ export function sceneLoader({ modal, button, icon, notice, restoreControl, graph
   const { ready, loadScene, sceneReady, sceneProgress } = graphics
   const document = modal.ownerDocument
   const window = document.defaultView
-  let pending
+  let pending, requested = false
   const failure = id => notice(sceneProgress(id).retryable ? tr(words.resultTrackUnavailable) : tr(words.resultImagesUnavailable))
-  ready.catch(() => { if (!pending) failure() })
+  // Once a screen asks for a scene, only its live job can post errors.
+  ready.catch(() => { if (!requested) failure() })
 
   function clear(restore = false) {
     if (!pending) return
@@ -90,6 +91,7 @@ export function sceneLoader({ modal, button, icon, notice, restoreControl, graph
   }
 
   function wait(id, driver, resume) {
+    requested = true
     if (pending && pending.id === id && pending.resume === resume) return true
     clear()
     if (sceneReady(id)) return false

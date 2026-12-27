@@ -177,12 +177,31 @@ export async function selectionBrowser({ page, go, wait }) {
           return {
             lang: document.documentElement.lang,
             name: input.value,
+            truncation: getComputedStyle(input).textOverflow,
             clear: rect('.identity span').right <= rect('#name').left + parseFloat(getComputedStyle(input).paddingLeft),
             hint: innerWidth >= 540 || innerHeight > innerWidth || rect('.level p').bottom <= rect('.racers').top,
             tap: document.elementFromPoint(x, y)?.closest('.stage') === stage,
           }
         })
-        assert.deepEqual(result, { lang, name: 'WideMatchX12', clear: true, hint: true, tap: true }, lang + ' at ' + width)
+        assert.deepEqual(result, { lang, name: 'WideMatchX12', truncation: 'ellipsis', clear: true, hint: true, tap: true }, lang + ' at ' + width)
+      }
+    }
+    // Model a browser minimum font without touching the renderer or
+    // launch flags. The list may scroll but both ends must be usable.
+    await p.addStyleTag({ content: '.lane-title, .quirk, .choice { font-size: 20px !important }' })
+    for (const [width, height] of [[320, 568], [480, 320]]) {
+      await p.setViewportSize({ width, height })
+      await p.locator('.reflow .setup').waitFor()
+      for (const key of ['browse-skin', 'pick-power-2']) {
+        const option = p.locator('[data-go="' + key + '"]')
+        await option.scrollIntoViewIfNeeded()
+        assert.ok(await option.evaluate(el => {
+          const hit = b => {
+            const { x, y, width, height } = b.getBoundingClientRect()
+            return document.elementFromPoint(x + width / 2, y + height / 2)?.closest('button') === b
+          }
+          return hit(el) && hit(document.querySelector('[data-go=launch]'))
+        }), key + ' and launch at ' + width)
       }
     }
     console.log(

@@ -14,6 +14,7 @@ import {
   reactions,
   roomCode,
   roomErrors,
+  roomHost,
   roomSymbols,
 } from './public/paddock.js'
 import { snapshot } from './public/protocol.js'
@@ -326,6 +327,13 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
       }, limits.directoryRefreshMs)
     }
     if (room.members.length && !room.game) {
+      // A held seat keeps both its vote and its place in host succession.
+      room.hostHeld = false
+      let heldVotes
+      for (const seat of room.reserves.values()) {
+        if (seat.order < room.members[0].order) room.hostHeld = true
+        if (seat.vote >= 0) (heldVotes ??= []).push(seat.vote)
+      }
       broadcast(room, {
         type: 'lobby',
         code: room.code,
@@ -335,6 +343,8 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
         options: room.options,
         cup: room.cup ?? undefined,
         recovering: room.recovering || undefined,
+        hostHeld: room.hostHeld || undefined,
+        heldVotes,
         // A bot may have crossed the line for a driver who can still return.
         heldSlots: room.recovering && cupActive(room.cup)
           ? [...room.reserves.values()].map((seat) => seat.slot)
@@ -461,6 +471,7 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
             public: m.public === true,
             round: 1,
             revision: 0,
+            ballotRevision: 0,
             nextSeat: 0,
             reserves: new Map(),
           }
@@ -533,10 +544,11 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
         s.input = input
         s.seq = Number.isSafeInteger(m.seq) && m.seq > 0 ? m.seq : 0
       } else if (!room.game) {
-        const host = room.members[0] === s
-        // A ready click or profile confirmation can cross a rules change in flight.
-        const current = (m.revision ?? 0) === room.revision
-        if (m.type === 'start' && host && canStart(room)) {
+        const host = roomHost(room) === s
+        // Ready, start and voting actions can cross a host edit in flight.
+        const revision = m.revision ?? 0
+        const current = revision === room.revision
+        if (m.type === 'start' && host && current && canStart(room)) {
           start(room)
           schedule(room)
         } else if (m.type === 'setup' && !cupLocked(room)) {
@@ -553,8 +565,11 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
               room.revision++
               for (const member of room.members) if (member !== s) member.ready = false
             }
-            if (newSeries || next.circuit !== room.options.circuit)
+            if (newSeries || next.circuit !== room.options.circuit) {
+              // Other settings leave the current ballot open.
+              room.ballotRevision = room.revision
               for (const member of room.members) member.vote = -1
+            }
             if (newSeries) {
               // A guest still catching up needs the old finish until the next start.
               room.cup = null
@@ -568,6 +583,7 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
         } else if (
           m.type === 'vote' &&
           !room.options.playlist &&
+          Number.isInteger(revision) && revision >= room.ballotRevision && revision <= room.revision &&
           Number.isInteger(m.circuit) &&
           m.circuit >= -1 &&
           m.circuit < circuits.length &&

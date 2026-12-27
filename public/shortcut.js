@@ -61,18 +61,21 @@ export function shortcutVisitors(w, start, end, visit) {
   }
 }
 
-export function guideShortcut(w, move) {
-  if (shortcutClosedAt(w) === null) return
-  const { p } = move
-  const d = p.d + move.distance
+// Project an approach without spending a crossing or moving the driver.
+// Live motion and recorded echoes meet the same moving edge.
+export function shortcutX(w, d, x) {
+  if (shortcutClosedAt(w) === null) return x
   const f = sectionAt(w.track.forks, w.track.length, d, shortcutTaper)
-  if (!f) return
   const state = shortcutStatus(w, f)
-  if (!state) return
+  if (!state) return x
   const edge = shortcutEdge(state.sweep, f.start - d)
-  if (f.side * move.x <= edge) return
-  move.x = f.side * edge
-  if (p.lateral * f.side > 0) p.lateral = 0
+  return f.side * x > edge ? f.side * edge : x
+}
+
+export function guideShortcut(w, move) {
+  const { p, x } = move
+  move.x = shortcutX(w, p.d + move.distance, x)
+  if (move.x !== x && p.lateral * x > 0) p.lateral = 0
 }
 
 export function enterShortcut(w, p, f, x) {

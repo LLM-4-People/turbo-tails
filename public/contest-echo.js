@@ -1,7 +1,8 @@
 import { instance } from './instance.js'
 import { hoverHeight, hz } from './chassis.js'
-import { junction, express, scenic, sky, water, samePath, join } from './branches.js'
-import { clamp, mix } from './math.js'
+import { junction, express, scenic, sky, water, samePath, join, laneX, roadX } from './branches.js'
+import { clamp, mix, smooth } from './math.js'
+import { shortcutStatus, shortcutTaper, shortcutX } from './shortcut.js'
 import { flightHeight, gapAt, requiredSpeed } from './gaps.js'
 
 const history = Symbol('previous laps')
@@ -41,7 +42,8 @@ function predict(w,samples) {
     // Freeze at a seam until the next packet confirms the chosen path.
     if (d >= w.end || junction(w.track,d) !== junction(w.track,s.d)) continue
     e.d = d
-    e.x = clamp(s.x + age*s.across,-1,1)
+    const x = clamp(s.x + age*s.across,-1,1)
+    e.x = s.route ? x : shortcutX(w,d,x)
     e.altitude = s.altitude + age*s.rise
   }
 }
@@ -82,6 +84,15 @@ function record(w,p,tape,tuning) {
     const target = fork?.kind || 0
     if (target !== e.route && (e.route === sky || e.route === water)) e.altitude = 0
     e.route = target
+    if (!fork) {
+      // Ease the local deck coordinate back onto the full-width road.
+      if (tape.closed) {
+        const exit = e.d - tape.fork.end
+        if (exit >= 0 && exit < shortcutTaper)
+          e.x = mix(roadX(e.x,-tape.fork.exit),e.x,smooth(exit / shortcutTaper))
+      }
+      e.x = shortcutX(w,e.d,e.x)
+    }
     const gap = !fork && gapAt(w.track,e.d)
     if (gap) {
       const span = gap.end - gap.start
@@ -92,7 +103,9 @@ function record(w,p,tape,tuning) {
     // Pick a lane once at entry. Steering on last lap's straight must
     // never send the ghost hopping between two separated bridges.
     if (fork !== tape.fork) {
-      if (e.route === express || e.route === scenic) tape.route = e.route
+      tape.closed = shortcutStatus(w,fork)?.closed
+      if (tape.closed) tape.route = scenic
+      else if (e.route === express || e.route === scenic) tape.route = e.route
       else {
         const lane = { x:e.x }
         join(lane,fork,e.x)
@@ -102,6 +115,11 @@ function record(w,p,tape,tuning) {
     }
     if (e.route === sky || e.route === water) e.altitude = 0
     e.route = tape.route
+    // On a forced detour, start where the barrier guided the trace.
+    // Recover its recorded steering without changing elapsed progress.
+    const entry = e.d - fork.start
+    if (tape.closed && entry < shortcutTaper)
+      e.x = mix(laneX(e.x,-fork.side),e.x,smooth(entry / shortcutTaper))
   }
   return e
 }

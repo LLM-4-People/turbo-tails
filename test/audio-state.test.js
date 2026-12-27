@@ -4,6 +4,7 @@ import { createAudio } from '../public/audio.js'
 import { createFoley } from '../public/foley.js'
 import { fromSeed } from '../public/math.js'
 import { strikePath, strikes } from '../public/recordings.js'
+import { audioFixture } from './audio-fixture.js'
 import { recording, target } from '../public/soundstage.js'
 
 test('a warm recording decodes and prepares once, including across device changes', async () => {
@@ -168,4 +169,60 @@ test('bottle cues vary the cork and bubbles with short unpitched percussion', ()
       }
     }
   }
+})
+
+test('a scene change cancels the sound test while waiting for samples or a browser gesture', async t => {
+  for (const wait of ['decode', 'activation']) {
+    const gate = Promise.withResolvers()
+    const { audio, unlock, notes, settle, timers } = audioFixture(t, { [wait]: gate.promise })
+    unlock({}, true)
+    await settle()
+    assert.equal(notes.length, 0)
+    audio.silence()
+    assert.equal(timers.size, 0)
+    gate.resolve()
+    await settle()
+    assert.equal(notes.length, 0)
+    unlock({}, true)
+    assert.deepEqual(notes.map(n => n.slot), [5, 5, 0, 6])
+  }
+})
+
+test('hiding cuts off scheduled previews and victory cues and suppresses late online results', async t => {
+  const { audio, unlock, notes, settle, document } = audioFixture(t)
+  unlock()
+  await settle()
+  for (const key of ['finish', 'place', 'preview']) {
+    document.hidden = false
+    if (key === 'preview') unlock({}, true)
+    else audio.cue(key)
+    assert.ok(notes.some(note => note.time > .1))
+    document.hidden = true
+    audio.silence()
+    assert.ok(notes.splice(0).every(note => note.source.stopped <= .05))
+    audio.cue('finish')
+    assert.equal(notes.length, 0)
+  }
+})
+
+test('a late browser resume releases a muted device and a new gesture cancels a pending release', async t => {
+  const gate = Promise.withResolvers()
+  const { audio, unlock, notes, settle, expire, timers } = audioFixture(t, { activation: gate.promise })
+  unlock({}, true)
+  unlock({ sound: false })
+  gate.resolve()
+  await settle()
+  assert.equal(timers.size, 1)
+  await expire()
+  assert.equal(audio.audioState(), 'suspended')
+  assert.equal(notes.length, 0)
+  unlock()
+  await settle()
+  assert.equal(audio.audioState(), 'running')
+  unlock({ masterVolume: 0 })
+  assert.equal(timers.size, 1)
+  unlock({ masterVolume: 75 })
+  assert.equal(timers.size, 0)
+  await expire()
+  assert.equal(audio.audioState(), 'running')
 })

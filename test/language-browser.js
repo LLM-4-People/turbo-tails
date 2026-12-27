@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { menuServerChanged, roomVersionMismatch } from '../public/dictionary.js'
+import { racePath } from '../public/network.js'
+import { english } from '../scripts/english.js'
 import { checkPreviewText, waitForLanguage } from './page-session.js'
 
 async function deviceLanguage(page, language) {
@@ -91,6 +94,22 @@ export async function languageBrowser(browser, url) {
 
   const offline = await browser.newPage({ locale: 'en-US' })
   try {
+    // Exercise both directions of a rolling update on an isolated socket.
+    await offline.context().routeWebSocket('**' + racePath, socket => socket.onMessage(data => {
+      socket.send(JSON.stringify(JSON.parse(data).type === 'watch'
+        ? { type: 'error', code: 'version', error: roomVersionMismatch[0] }
+        : { type: 'identity', simulation: 'turbo-tails.v7' }))
+    }))
+    // An entry failure occurs before the game's language loader exists.
+    // The document itself must offer a working way back into this URL.
+    await offline.route('**/main.js*', route => route.abort(), { times: 1 })
+    const link = url + '/?retry=1'
+    await offline.goto(link)
+    await offline.locator('#retry:focus').waitFor()
+    await offline.locator('#retry').click()
+    await waitForLanguage(offline)
+    assert.equal(offline.url(), link)
+    assert.equal(await offline.locator('#retry').isVisible(), false)
     await offline.route('**/words-*.json', route => route.abort())
     await offline.goto(url)
     await offline.locator('#retry:focus').waitFor()
@@ -107,8 +126,16 @@ export async function languageBrowser(browser, url) {
     await offline.unroute('**/words-en-*.json')
     await offline.locator('[data-go=language-en]').click()
     await expectLanguage(offline, 'en')
+    const notice = row => offline.locator('#notice:visible').filter({ hasText: row[english] }).waitFor()
+    await offline.locator('#home [data-go=multi]').click()
+    await offline.locator('#modal [data-go=rooms]').click()
+    await notice(roomVersionMismatch)
+    await offline.locator('#modal [data-go=host]').click()
+    await offline.locator('#modal [data-go=launch]').click()
+    await notice(menuServerChanged)
+    await offline.locator('#modal [data-go=host]').waitFor()
   } finally {
     await offline.close()
   }
-  console.log('Language detection, switching, control layouts, single-column delivery and retry passed')
+  console.log('Language detection, switching, control layouts, single-column delivery, retry and reload prompts passed')
 }

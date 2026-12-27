@@ -235,12 +235,43 @@ export async function tiltBrowser({ page, go, wait }) {
     await auto.waitFor()
     await wheel.waitFor()
     await subscriptions(1)
-    await p.evaluate(() => { game().world.tick = 0 })
+    await p.evaluate(() => {
+      const world = game().world
+      world.tick = 0
+      for (const rival of world.players) if (rival.bot) rival.d += 100
+    })
     await rolling()
-    await p.evaluate(() => { devices[0] = pad(0) })
-    await p.locator('#touch').waitFor({ state: 'hidden' })
+    // A controller arriving while a finger is still down takes over
+    // without the newly hidden steering button fighting its stick.
+    await hold('left', async () => {
+      await steer(-1)
+      await p.evaluate(() => { devices[0] = pad(0) })
+      await p.locator('#touch').waitFor({ state: 'hidden' })
+      assert.equal(await p.locator('#touch .down').count(), 0)
+      await p.evaluate(() => { devices[0].axes[0] = 1 })
+      await steer(1)
+    })
     assert.equal(await p.locator('#tools [data-go=camera]').isVisible(), false)
     await subscriptions(0)
+    await p.evaluate(() => { devices[0] = null })
+    await wait(p, 'pause')
+    await p.evaluate(() => { game().world.players[0].v = 0 })
+    await p.keyboard.press('Escape')
+    await wait(p, 'race')
+    await wheel.waitFor()
+    assert.equal(await auto.isVisible(), false)
+    assert.equal(await p.evaluate(() => game().world.players[0].v), 0)
+    // Also resume directly from the disconnect pause, before the next
+    // simulation step can observe that the previous seat has gone.
+    await p.keyboard.press('ArrowLeft')
+    assert.equal(await p.evaluate(() => game().controls.touchDriving), false)
+    await p.evaluate(() => { devices[0] = pad(0) })
+    await p.locator('#touch').waitFor({ state: 'hidden' })
+    await p.evaluate(() => { devices[0] = null })
+    await wait(p, 'pause')
+    await p.locator('[data-go=resume]').tap()
+    await auto.waitFor()
+    await rolling()
     await p.evaluate(() => game().dispose())
     await subscriptions(0)
     assert.equal(await p.locator('#touch').isVisible(), false)

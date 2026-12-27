@@ -37,7 +37,7 @@ export function applyThrottle(input) {
 // simulation, prediction and the server, without touching a racer or track.
 export function createAssist() {
   let previousConnection, disconnected = false, manualDrift = false, nextBonus = 0
-  return (world, p, input, options, connection, active, touchGas = false) => {
+  function assist(world, p, input, options, connection, active, touchGas = false) {
     // A spare can replace a pad in the same poll. Wait for the driver to
     // take control again, including on the keyboard or touch screen.
     if (previousConnection && previousConnection !== connection) disconnected = true
@@ -64,4 +64,14 @@ export function createAssist() {
         world.tick >= Math.max(p.activeSince + bonusDelay, nextBonus)) input.use = true
     if (input.use) nextBonus = world.tick + bonusDelay
   }
+  assist.waiting = () => disconnected
+  // A local disconnect pauses before the next driving sample. Retire the
+  // old connection too, or that first sample will suspend assistance again.
+  assist.resumeTouch = () => {
+    if (!previousConnection && !disconnected) return false
+    previousConnection = undefined
+    disconnected = false
+    return true
+  }
+  return assist
 }

@@ -85,6 +85,8 @@ test('the play guide follows the race formats, timing rules and interactive circ
   }
   assert.ok(guide.includes('Fast-forward starts ' + contestTuning.spectatorDelay / hz + ' seconds'))
   assert.ok(guide.includes(contestTuning.spectatorMax + '× speed'))
+  assert.ok(guide.includes(contestTuning.dropTicks / hz + ' seconds below ' + contestTuning.minPace * 3.6 + ' km/h'))
+  assert.ok(guide.includes(contestTuning.dropGates + ' gates behind'))
   assert.doesNotMatch(guide, /undefined|NaN|\{\d+\}/)
   for (const { title: [, name], length, difficulty, tip } of routes) {
     assert.ok(guide.includes('| ' + name + ' | ' + length / 1000 + ' km | ' + difficulty + '/5 | ' + english(tip) + ' |'), name)

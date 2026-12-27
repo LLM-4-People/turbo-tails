@@ -4,7 +4,6 @@ body[data-device] .identity span {
 }
 body[data-device] .identity #name {
   padding-inline: 0.8em var(--control);
-  text-overflow: ellipsis;
 }
 body[data-device] .rename-open {
   position: absolute;
@@ -23,6 +22,7 @@ body[data-device] .rename-open {
 }
 .name-deck {
   container-type: inline-size;
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: var(--gap);
 }
@@ -44,6 +44,7 @@ body[data-device] .rename-open {
   border-radius: 0.14em;
   white-space: pre;
   min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -102,6 +103,7 @@ body[data-device] .rename-open {
   grid-column: span 2;
   flex-direction: column;
   gap: 0.19em;
+  min-height: max-content;
   height: calc(1.29 * var(--key-height));
   line-height: 1;
 }
@@ -141,9 +143,44 @@ body[data-device] .rename-open {
 
 .name-keys .pad-key {
   font-size: 0.7em;
+  min-height: 1.12lh;
 }
 .name-keys .pad-key:is([data-key='square'], [data-key='triangle']) {
   font-size: 0.8em;
+}
+/* Leave the full line available to a wide name on short displays. */
+@container (27ch <= width < 36ch) {
+  .name-keys:lang(es) [data-go='rename-space'] {
+    margin-right: 20px;
+  }
+  .name-keys:lang(es) [data-go='rename-save'] {
+    margin-left: -20px;
+  }
+  .name-preview.full {
+    gap: .25em;
+    padding-inline: .4em;
+  }
+  .name-preview.full .avatar {
+    display: none;
+  }
+}
+@container (width < 27ch) {
+  .name-preview .avatar {
+    grid-row: 2;
+    width: 1.5em;
+  }
+  .name-preview b {
+    grid-area: 1 / 1 / 2 / 4;
+  }
+  .name-preview small {
+    grid-area: 2 / 2;
+    justify-self: start;
+  }
+  .name-keys > :nth-last-child(-n + 4) {
+    grid-column: span 4;
+    height: auto;
+    padding-block: .3em;
+  }
 }
 @media (max-height: 310px) {
   #modal[data-screen='rename'] {

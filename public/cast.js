@@ -28,11 +28,21 @@ export function createCast({ window = globalThis, idleMs = 9000 } = {}) {
     building = false
   }
 
+  // A module can load without installing a message handler. Give each
+  // reply a full foreground interval, even on a slow or suspended phone.
+  function watch() {
+    if (timer !== undefined) window.clearTimeout(timer)
+    timer = undefined
+    if (!builder) return
+    const busy = ready || building
+    if (!busy || !window.document?.hidden)
+      timer = window.setTimeout(busy ? failed : release, idleMs)
+  }
+  window.document?.addEventListener?.('visibilitychange', watch)
+
   function dispatch(job) {
     if (lazy || disposed) return
     try {
-      if (timer !== undefined) window.clearTimeout(timer)
-      timer = undefined
       if (!builder) {
         const { Worker } = window
         const worker = new Worker(new URL('./sculptor.js', import.meta.url), { type: 'module' })
@@ -51,10 +61,11 @@ export function createCast({ window = globalThis, idleMs = 9000 } = {}) {
             else shells[meshKey(data.car, data.detail)] = data.mesh
             building = false
           } else models[data.key] ??= data.mesh
-          if (!ready && !building) timer = window.setTimeout(release, idleMs)
+          watch()
         }
       }
       builder.postMessage(job)
+      watch()
     } catch {
       failed()
     }
@@ -101,6 +112,7 @@ export function createCast({ window = globalThis, idleMs = 9000 } = {}) {
   function dispose() {
     if (disposed) return
     disposed = true
+    window.document?.removeEventListener?.('visibilitychange', watch)
     release()
     ready?.()
     ready = undefined

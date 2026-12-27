@@ -410,8 +410,8 @@ export function pathCurve(track,d,path,base,section,out) {
 }
 
 export const gateSide=(x,split)=>Math.sign(x)||-split
-const laneX=(x,side)=>clamp(x*2-side,-.94,.94)
-const roadX=(x,side)=>(x+side)*.5
+export const laneX=(x,side)=>clamp(x*2-side,-.94,.94)
+export const roadX=(x,side)=>(x+side)*.5
 
 // A trap can land just across an entrance or a merge. Keep it on the
 // lane behind its owner when the two points use different coordinates.
@@ -499,13 +499,19 @@ function slot(d, low = 0) {
 export const cutEdgeDepth=90
 export const cutEdge=(f,d)=>cutBridge(f)&&d>=f.start+cutEdgeDepth&&d<f.end-cutEdgeDepth?f.side:0
 export const scenicPads=3
+export const padRadius = .24
 
 // A pair either closes one half of the cut or frames a centre gate.
 // Keep the bridge reward on the guarded half, away from the drop.
 function shortcut(rows,f,turn) {
   const margin=Math.round(.3*(f.end-f.start))
-  const gate=(d,side)=>{
-    for(const x of side?[.16*side,.68*side]:[-.58,.58])rows.push({d,x,type:'cone',route:express})
+  const gate=(d,side,boost=false)=>{
+    // Both cones can become ramps. Share the exit clearance between
+    // the turbo and the whole cone pair, keeping their spacing intact.
+    const separation = boost ? (2 * padRadius + .01) / channel(f,d,express).scale : .58
+    const inner = side ? .16 + (separation - .58) / 2 : separation
+    for(const x of side?[inner*side,(inner+.52)*side]:[-inner,inner])rows.push({d,x,type:'cone',route:express})
+    if (boost) rows.push({d,x:(inner-separation)*side,type:'boost',route:express})
   }
   const bridge=cutBridge(f)
   const side=bridge?f.side:turn
@@ -519,8 +525,7 @@ function shortcut(rows,f,turn) {
     d=slot(slot(d-run)+run)
     rows.push({d:slot(d-run),x:exit*.25,type:'ramp',route:express})
   }else d=slot(d)
-  gate(d,exit)
-  rows.push({d,x:-.42*exit,type:'boost',route:express})
+  gate(d,exit,true)
 }
 
 export function routeRows(forks,voyages,objects,seed) {

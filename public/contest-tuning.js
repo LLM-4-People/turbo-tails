@@ -5,6 +5,6 @@ export const contestTuning = Object.freeze({
   towRange: 34, towLane: 0.26, towMin: 2.5, towTicks: 18,
   echoRange: 24, echoLane: 0.25, echoTicks: 10, headStart: hz / 2,
   pulseTicks: 2 * hz, pulseRange: 18, passTicks: hz,
-  dropTicks: 4 * hz, minPace: 6,
+  dropTicks: 4 * hz, dropGates: 2, minPace: 6,
   spectatorDelay: 2 * hz, spectatorMax: 12, spectatorRamp: hz,
 })

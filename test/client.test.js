@@ -146,6 +146,22 @@ test('bundled math uses native values and respects local names and random draws'
   assert.equal(scope.local({ sin: value => value * 3 }), 6)
 })
 
+test('large declaration batches keep calls, dependencies and initializers in source order', () => {
+  const lines = [
+    'const calls = []',
+    'globalThis.before = [second(), first(), third()]',
+    'function first(){calls.push(1);return "' + 'terrain'.repeat(1800) + '"}',
+    'calls.push(4)',
+    'function second(){calls.push(2);return "' + 'racers'.repeat(2000) + '"}',
+    'function third(){calls.push(3);return "' + 'terrain'.repeat(1800) + '" + second()}',
+    'globalThis.result = JSON.stringify([before, calls])',
+  ]
+  const source = lines.join('\n')
+  const packed = compactEntry(source)
+  assert.equal(packed, compactEntry(source))
+  assert.equal(runInNewContext(packed), runInNewContext(source))
+})
+
 test('the mesh worker builds karts without the garage UI, race rules or track generation', async t => {
   t.after(stop)
   const { metafile } = await build({

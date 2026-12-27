@@ -33,7 +33,7 @@ export function createAudio({ window, signal, random = fromSeed(newSeed()) }) {
   let ctx, master, studio, road, settings, levels, bank
   let prepared, preview, previewTimer, muteTimer, closing
   const menuSeed = Math.floor(random() * 65536)
-  let menuBeat = 0
+  let grid, menuBeat = 0
   let beat = 0,
     introBeat = 0,
     nextBeat = 0,
@@ -61,6 +61,18 @@ export function createAudio({ window, signal, random = fromSeed(newSeed()) }) {
   function cancelMute() {
     if (muteTimer !== undefined) window.clearTimeout(muteTimer)
     muteTimer = undefined
+  }
+
+  // A pending browser resume can complete after the player muted. Keep
+  // the timer until suspension settles so a fast unmute always resumes.
+  function releaseOutput() {
+    if (muteTimer !== undefined || ctx.state !== 'running') return
+    const timer = muteTimer = window.setTimeout(async () => {
+      try {
+        if (ctx?.state === 'running' && !levels.master) await ctx.suspend()
+      } catch {}
+      if (muteTimer === timer) muteTimer = undefined
+    }, 180)
   }
 
   function dispose() {
@@ -98,7 +110,8 @@ export function createAudio({ window, signal, random = fromSeed(newSeed()) }) {
     ctx = context
     function notify() {
       if (ctx !== context) return
-      playPreview()
+      if (levels.master) playPreview()
+      else releaseOutput()
       changed()
     }
     ctx.onstatechange = notify
@@ -156,10 +169,7 @@ export function createAudio({ window, signal, random = fromSeed(newSeed()) }) {
         silence()
         // Let the last fades finish before releasing the output device.
         // Reuse the same context and decoded buffers on the next gesture.
-        if (muteTimer === undefined && ctx.state === 'running')
-          muteTimer = window.setTimeout(() => {
-            if (ctx?.state === 'running' && !levels.master) ctx.suspend().catch(() => {})
-          }, 180)
+        releaseOutput()
         return
       }
       if (!musicOn()) {
@@ -193,7 +203,7 @@ export function createAudio({ window, signal, random = fromSeed(newSeed()) }) {
   const raceOn = () => settings.effects && !!(levels.engine || levels.ambience || levels.effects || levels.item)
 
   function cue(key, intensity = 1, seat = -1) {
-    if (!active() || !settings.effects || !key) return
+    if (!active() || !settings.effects || !key || window.document?.hidden) return
     const bus = menuCues.has(key) ? 'menu' : itemCues.has(key) ? 'item' : 'effects'
     if (!levels[bus]) return
     const tag = seat + ':' + key
@@ -204,15 +214,21 @@ export function createAudio({ window, signal, random = fromSeed(newSeed()) }) {
     foley.perform(key, output[bus], intensity, root, third)
   }
   function silence() {
+    cancelPreview()
     if (ctx) {
       road.silence()
+      studio.preview.stop()
+      studio.direct.effects.stop()
+      studio.direct.item.stop()
+      // Keep the click that opened the pause menu unless the tab is hidden.
+      if (window.document?.hidden) studio.direct.menu.stop()
       studio.orchestra.stop()
       target(studio.music, 0, ctx.currentTime, 0.009)
       target(studio.hall, 0, ctx.currentTime, 0.019)
     }
     // The race score keeps its place across a pause. The next grid resets it.
     introBeat = replayBeat = podiumBeat = podium = nextBeat = 0
-    previous = previousEvent = -1
+    if (previous === -2) previous = -1
     root = 0
     third = 4
     cooldown.clear()
@@ -249,8 +265,15 @@ export function createAudio({ window, signal, random = fromSeed(newSeed()) }) {
     if (!active()) return
     const music = musicOn(), race = raceOn()
     if (!music && !race) return
+    // Keep the starter and event cues consumed through a pause, device
+    // interruption or mute. A fresh grid has fresh karts even on a retry.
+    if (grid !== w.players[0]) {
+      grid = w.players[0]
+      previous = previousEvent = -1
+    }
     const gridTick = -3 * hz
     if (w.tick < gridTick) {
+      previous = -1
       if (music) {
         const position = 1 + (w.tick - gridTick) / flyoverTicks
         room(0.99, 0.13)
@@ -258,9 +281,11 @@ export function createAudio({ window, signal, random = fromSeed(newSeed()) }) {
       }
       return
     }
-    const count = Math.ceil(-w.tick / hz)
-    if (count >= 0 && count !== previous) cue(count ? 'count' : 'go')
-    previous = count
+    if (w.tick < hz) {
+      const count = Math.ceil(-w.tick / hz)
+      if (count !== previous) cue(count ? 'count' : 'go')
+      previous = count
+    }
     if (w.event !== previousEvent && w.event !== -1) cue('event')
     previousEvent = w.event
     const scene = road.drive(w, local, race && !w.lesson?.waiting)

@@ -22,7 +22,7 @@ function race() {
     assist(w, p, input, options, pad, active)
     return input
   }
-  return { w, p, read }
+  return { w, p, read, assist }
 }
 
 test('all assists default off and stay out of lessons, menus, countdowns and inactive seats', () => {
@@ -129,6 +129,23 @@ test('losing a pad suspends only its driver until a driving input resumes', () =
   assert.deepEqual(read({}, all, { ...pad, index: 3 }), idle)
   assert.equal(read({ brake: true }).gas, 0)
   assert.equal(read().gas, 1)
+})
+
+test('touch takeover only rearms a controller handoff, either side of the next sample', () => {
+  for (const sampled of [false, true]) {
+    const { read, assist } = race()
+    read({ steer: 1 })
+    assert.equal(assist.resumeTouch(), false)
+    read({}, all, { index: 0 })
+    if (sampled) {
+      assert.deepEqual(read(), idle)
+      assert.ok(assist.waiting())
+    }
+    assert.ok(assist.resumeTouch())
+    assert.equal(read().gas, 1)
+    assert.equal(assist.waiting(), false)
+    assert.equal(assist.resumeTouch(), false)
+  }
 })
 
 test('assisted controls round trip on a non-host seat without touching the simulation', () => {

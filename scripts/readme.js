@@ -70,7 +70,7 @@ export function readme() {
     potato: 'Each explosion briefly stuns the carrier.',
     heist: 'If you already hold the loot when everyone else finishes, you can keep scoring.',
     leapfrog: 'Teammates share their place and cup points. Teams rotate starting positions each round.',
-    echo: 'Your ghost follows your previous lap.',
+    echo: 'Your ghost follows your previous lap’s timing and takes the scenic route if a shortcut closes.',
     chaos: 'In a cup, each rule appears once before any repeats.',
   }
   const formats = Object.entries(raceFormats).map(([key, [name, tip]]) => {
@@ -161,6 +161,8 @@ ${formats}
 
 **${messages.formatHeist[en]}** and **${messages.formatLeapfrog[en]}** award points every quarter lap, including the finish. Rivals can keep scoring until everyone finishes or time runs out. Finish order breaks ties, then distance. ${messages.formatLeapfrog[en]} uses each team’s last kart to break ties.
 
+**Keep the loot moving.** In ${messages.formatHeist[en]}, spending ${contestTuning.dropTicks / hz} seconds below ${contestTuning.minPace * 3.6} km/h or at least ${contestTuning.dropGates} gates behind the leader can trigger an automatic handoff. Stuns and rescues pause the timer. Catching up at speed runs it back down. The game picks a moving rival in the leader’s quarter of the lap. Once someone finishes, only the last quarter of the final lap qualifies.
+
 <details>
 <summary>Driving tips for all ${circuits.length} circuits</summary>
 
@@ -197,9 +199,10 @@ ${messages.menuCameraTip[en]}
 
 On a phone, hold it comfortably as the race starts. Tilt to steer, tap the wheel to recenter and brake to override automatic acceleration. Use HTTPS for motion controls and tap **${messages.touchEnable[en]}** if prompted. The arrows work without sensor access. Change tilt sensitivity and touch acceleration in **${messages.settings[en]} → ${messages.controls[en]}**. Keyboard and gamepad controls stay manual unless you enable driving assists.
 
-### Driving in v2
+### Driving techniques
 
 - **Line up a turn.** Distant bends keep their shape as you approach. Lane stripes, curbs and rails stay aligned when the camera pans through a fork.
+- **Aim for the exit boost.** Pickups, cones, traps and ramps keep their usual reach as the fork narrows. The boost lane stays clear even when cones turn into ramps.
 - **Feel the grip.** Each tyre responds to the surface beneath it. Brake with two wheels on ice and the kart pulls toward the dry side. Ease off the brake as you turn, then countersteer to catch a slide.
 - **Watch the kart.** Tyre spray and skidding sounds change with the surface. Rear lights show braking and boost charge. The driver leans into turns and reacts to landings.
 - **Dodge moving cones.** Silver streaks gather around timed obstacles just before they disappear. Keep steering clear until they break into harmless sparks.
@@ -259,9 +262,9 @@ npm start
 
 Open **[localhost:${port}](http://localhost:${port})** and create a room in **${messages.multiplayer[en]}**. Share the server address and ${codeSize}-character room code with friends. Each player can choose a language on their own device.
 
-**Connection dropped?** Leave the tab open while it reconnects. The server reserves your seat for ${reconnectMs / 1000} seconds. A bot drives for you during the interruption.
+**Connection dropped?** Leave the tab open while it reconnects. The server reserves your seat for ${reconnectMs / 1000} seconds. In the lobby, your vote still counts and you keep the host role if it was yours. During a race, a bot takes the wheel.
 
-**Upgrading a server?** Let active races finish first. After a server update, have everyone refresh their game tab and open a new room. The browser and server must use the same multiplayer protocol (\`${raceProtocol}\` in this build). That keeps them in sync when a lone kart remains in ${messages.formatPotato[en]} or ${messages.formatHeist[en]}.
+**Upgrading a server?** Let active races finish first. After a server update, have everyone refresh their game tab and open a new room. The browser and server must use the same multiplayer protocol (\`${raceProtocol}\` in this build) to agree on loot handoffs, ghost routes and pickups at forks.
 
 For local play on the full server, choose **${messages.multiplayer[en]} → ${messages.splitScreen[en]}**.
 

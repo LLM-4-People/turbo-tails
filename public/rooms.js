@@ -1,5 +1,5 @@
 import { minRacers, maxRacers, racersFor, circuits, cars } from './track.js'
-import { ballot, canStart, codeSize, cupLocked, reactions, roomErrors, roomSymbols } from './paddock.js'
+import { ballot, canStart, codeSize, cupLocked, reactions, roomErrors, roomHost, roomSymbols } from './paddock.js'
 import { cleanPlayer, driverLabel } from './game.js'
 import { cupActive, cupStandings } from './cup.js'
 import { teamsFor } from './contest.js'
@@ -113,7 +113,9 @@ export function roomScreens({ icon, button, action, avatar, course, details }) {
       .join('')
   }
   function roster(state, table, active, { label, info, total }) {
-    const { room, me, host, remove, panel } = state
+    const { room, me, remove, panel } = state
+    const owner = roomHost(room)
+    const host = owner?.id === me
     const heading = tr(words.driverCount, total)
     const expanded = panel === 'grid'
     const title =
@@ -134,7 +136,7 @@ export function roomScreens({ icon, button, action, avatar, course, details }) {
         const mine = p.id === me
         const pilot = cleanPlayer(p)
         const name = pilot.name
-        const status = i === 0 ? tr(words.roomHost) : p.ready ? tr(words.roomReady) : tr(words.notReady)
+        const status = p === owner ? tr(words.roomHost) : p.ready ? tr(words.roomReady) : tr(words.notReady)
         const seat = driverLabel({ id: active ? p.slot : i })
         const role = mine ? tr(words.roomYourKart, cars[pilot.car]) : cars[pilot.car]
         const leader = table
@@ -142,14 +144,14 @@ export function roomScreens({ icon, button, action, avatar, course, details }) {
           : max && p.points === max
         const pair = `<div class="pitPair">${avatar(pilot)}<i class="pos${pilot.car}"></i><em>${seat}</em></div>`
         const line =
-          remove === p.id
+          host && remove === p.id
             ? `
         <span>${tr(words.roomConfirmRemoval, name)}</span>
         ${button('remove', tr(words.no), '', 'keycap', 'data-primary') + button('expel-' + p.id, tr(words.yes), '', 'keycap')}`
             : `
         <span><b>${name}</b><small>${role}</small></span>
         ${room.round === 1 ? '' : '<strong title="' + points + '">' + (leader ? icon('trophy') : '') + pointsLabel(p.points) + '</strong>'}
-        <small class="${i === 0 ? 'host' : p.ready ? 'green' : 'amber'}">${status}</small>
+        <small class="${p === owner ? 'host' : p.ready ? 'green' : 'amber'}">${status}</small>
         ${host && !mine ? to('remove-' + p.id, tr(words.roomRemovePlayer, name), 'x') : ''}`
         return `<div data-kind="player" class="rowPilot${mine ? ' self' : ''}">${pair}${line}</div>`
       })
@@ -231,7 +233,8 @@ export function roomScreens({ icon, button, action, avatar, course, details }) {
       ${pointsTable(table.length, table[0].team == null ? undefined : 'leapfrog')}`
   }
   function lobby(state) {
-    const { room, me, host, panel, remove, links, share, controls, confirmRules } = state
+    const { room, me, panel, remove, links, share, controls, confirmRules } = state
+    const host = roomHost(room)?.id === me
     const mine = room.members.find((p) => p.id === me)
     const { cup, options } = room
     const grid = field(options, room.members.length, room.recovering)

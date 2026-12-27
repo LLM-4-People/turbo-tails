@@ -42,7 +42,7 @@ import { raceProtocol, createPacketReader, readPacket } from './wire.js'
 import { createAssist } from './assists.js'
 import { createMobile } from './mobile.js'
 import { createInputEncoder } from './command.js'
-import { codeSize, roomCode, loopback } from './paddock.js'
+import { codeSize, roomCode, loopback, roomHost } from './paddock.js'
 import {
   catchUpSeconds,
   closeCode,
@@ -1048,7 +1048,6 @@ export function createSession(window, locale, seedSource = newSeed) {
       screens.lobby({
         room: session.room,
         me: myId,
-        host: isHost(),
         panel,
         remove,
         links,
@@ -1097,8 +1096,8 @@ export function createSession(window, locale, seedSource = newSeed) {
   function mySeat() {
     return session.room.members.find((p) => p.id === myId)
   }
-  function isHost() {
-    return session.room?.members[0]?.id === myId
+  function isHost(room = session.room) {
+    return roomHost(room)?.id === myId
   }
   function send(message) {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message))
@@ -1211,7 +1210,7 @@ export function createSession(window, locale, seedSource = newSeed) {
           resumeBy = 0
         }
         // Preserve the rules each guest saw through an editor, replay or podium.
-        const host = !m.recovering && m.members[0].id === myId
+        const host = isHost(m)
         if (!host && session.room?.revision !== m.revision &&
           (session.room || m.options.format || hasRaceRules(m.options))) panel = 'rules'
         if (!session.room || host || m.members.some((p) => p.id === myId && p.ready))
@@ -1287,6 +1286,9 @@ export function createSession(window, locale, seedSource = newSeed) {
     const [width, height] = drawingSize(innerWidth, innerHeight, devicePixelRatio)
     resizeCanvas(canvas, width, height)
   }
+  // A paused replay has no continuous draws. Invalidating its held frame
+  // lets the Canvas renderer take over even without a seek or rotation.
+  listen(document, 'webglcontextlost', () => { needsResize = true }, true)
   listen(window, 'resize', () => {
     needsResize = true
     if (followFocus && modal.open && document.activeElement.matches('.pad, :focus-visible'))
@@ -1335,7 +1337,8 @@ export function createSession(window, locale, seedSource = newSeed) {
     canvas.hidden = false
     $('[data-go=pause]').hidden = false
     document.body.classList.add('playing')
-    resize()
+    // Keep the first paint pending even if pause arrives before that frame.
+    needsResize = true
     toast.hidden = true
     revealGrid(session.world.track, document)
   }
@@ -1372,15 +1375,19 @@ export function createSession(window, locale, seedSource = newSeed) {
     session.paused = !online || !!resumeBy
     touch.show(false)
     silence()
+    session.world.lesson?.interrupt()
     reset(keepPedals === true)
     pauseMenu()
   }
-  function pauseMenu() {
+  function displayRate() {
     const world = $('#world')
     const surface = world ?? canvas
     const rate = cadence.read()
     const speed = rate ? tr(words.menuFrameRate, decimal(rate)) + ' · ' : ''
     const pixels = surface.width + ' × ' + surface.height
+    return speed + pixels + ' · ' + (world ? words.nameWebGL : words.nameCanvas)
+  }
+  function pauseMenu() {
     dialog(
       'pause',
       online ? tr(words.menuRaceTitle) : tr(words.pause),
@@ -1393,7 +1400,7 @@ export function createSession(window, locale, seedSource = newSeed) {
             button('test', tr(words.controllers), 'game-controller') +
           '</div>' +
           button('quit', session.world.lesson ? tr(words.menuQuitTutorial) : cup ? tr(words.menuQuitCup) : tr(words.menuQuitRace), 'x') +
-          '<p class="race-rate">' + speed + pixels + ' · ' + (world ? words.nameWebGL : words.nameCanvas) + '</p>'
+          '<p class="race-rate">' + displayRate() + '</p>'
       )
     )
   }
@@ -1414,11 +1421,18 @@ export function createSession(window, locale, seedSource = newSeed) {
   }
   function showReplay(clip,auto=false) {
     if(!clip)return
+    // Keep the selected standings with this replay only. Closing the
+    // dialog discards the old buttons and the next round gets a new board.
+    const origin = !auto && {
+      id: clip.id,
+      race: !!$('[data-go=score-1][aria-pressed=true]'),
+      latter: !!$('.board.latter'),
+    }
     reset()
     silence()
     closeDialog()
     session.screen='replay'
-    playback = { clip, auto, local: [clip.id], start: performance.now() }
+    playback = { clip, auto, origin, local: [clip.id], start: performance.now() }
     skip.hidden=false
     $('[data-go=pause]').hidden=true
     if (!auto) direct(playback)
@@ -1482,7 +1496,7 @@ export function createSession(window, locale, seedSource = newSeed) {
   }
   function results() {
     if (session.screen === 'results') return
-    const repeat = playback && !playback.auto
+    const repeat = playback?.origin
     playback?.bar?.remove()
     playback = null
     skip.hidden = true
@@ -1491,8 +1505,8 @@ export function createSession(window, locale, seedSource = newSeed) {
     const { finale, overall, race, mine, winner, won, decided, team, runnerUp, tiebreak } = podiumResult
     const scored = byScore(world)
     const fresh = session.screen !== 'guide' && !repeat
-    if (fresh) cue(won ? 'finish' : 'place')
     silence()
+    if (fresh) cue(won ? 'finish' : 'place')
     session.paused = true
     touch.show(false)
     const split = session.local.length === 2
@@ -1651,7 +1665,7 @@ export function createSession(window, locale, seedSource = newSeed) {
     dialog(
       'results',
       title,
-      `<div class="summary map${session.world.track.circuit}${fresh ? ' debut' : ''}">${card}<div class="board${team ? ' teamRanks' : ''}${sheet ? ' largeField' : ''}" style="--field:${race.length}">${board(!!cup)}</div></div>` +
+      `<div class="summary map${session.world.track.circuit}${fresh ? ' debut' : ''}">${card}<div class="board${team ? ' teamRanks' : ''}${sheet ? ' largeField' : ''}" style="--field:${race.length}">${board(!!cup && !repeat?.race)}</div></div>` +
         footer(button('quit', tr(words.menu)) + actions),
       true
     )
@@ -1660,7 +1674,8 @@ export function createSession(window, locale, seedSource = newSeed) {
       // Start with the local result in view, even when a rival is up front.
       const showMyPlace = () =>
         pane.classList.toggle('latter', !!pane.querySelector('.mine')?.classList.contains('backfield'))
-      showMyPlace()
+      if (repeat) pane.classList.toggle('latter', repeat.latter)
+      else showMyPlace()
       pane.onclick = (event) => {
         if (event.target.closest('.rankSwitch')) {
           pane.classList.toggle('latter')
@@ -1673,6 +1688,7 @@ export function createSession(window, locale, seedSource = newSeed) {
         }
       }
     }
+    if (repeat) restoreControl($('[data-go=replay-' + repeat.id + ']'))
     if (fresh && decided) celebrate($('.podium'),session.world.seed ^ Math.floor(session.world.tick))
   }
   function back() {
@@ -1912,7 +1928,7 @@ export function createSession(window, locale, seedSource = newSeed) {
     } else if (act === 'ready') {
       setReady(!mySeat().ready)
     } else if (act === 'vote') {
-      send({ type: 'vote', circuit: mySeat().vote === Number(key) ? -1 : Number(key) })
+      send({ type: 'vote', circuit: mySeat().vote === Number(key) ? -1 : Number(key), revision: session.room.revision })
     } else if (act === 'react') {
       send({ type: 'react', index: Number(key) })
     } else if (act === 'skip') {
@@ -1928,7 +1944,7 @@ export function createSession(window, locale, seedSource = newSeed) {
     else if (act === 'change') {
       quit()
       dispatch(mode)
-    } else if (act === 'start') send({ type: 'start' })
+    } else if (act === 'start') send({ type: 'start', revision: session.room.revision })
     else
       ({
         back,
@@ -1984,6 +2000,12 @@ export function createSession(window, locale, seedSource = newSeed) {
     if (!b || b.getAttribute('aria-disabled') === 'true') return
     // Ignore a compatibility click until a fresh pointerdown on this tool.
     if (e.detail && b === secondaryTool) return
+    // Only a deliberate tap on Resume can hand auto-gas to the touch driver.
+    if (b.dataset.go === 'resume' && e.isTrusted && (e.pointerType === 'touch' || e.sourceCapabilities?.firesTouchEvents) &&
+        !document.hidden && document.hasFocus() &&
+        session.screen === 'pause' && !online && !session.controllers && session.local.length === 1 &&
+        !session.world.lesson && touch.visible(false) && touch.throttle() && assists[0].resumeTouch())
+      controls.takeTouch()
     // Pointer arrows should not hijack the first keyboard action.
     if (e.detail && b.matches('.carousel .round, #director button')) b.blur()
     dispatch(b.dataset.go)
@@ -2197,11 +2219,13 @@ export function createSession(window, locale, seedSource = newSeed) {
   }
   const poll = bind({
     canvas,
+    interrupt: () => session.world?.lesson?.interrupt(),
     suspend(reason, first) {
       toolPress = null
       sonyPads.suspend(reason)
       if (first) {
         diagnostics.interrupt()
+        session.world?.lesson?.interrupt()
         releaseInputs()
       }
     },
@@ -2211,7 +2235,9 @@ export function createSession(window, locale, seedSource = newSeed) {
     },
     menu: () => session.screen !== 'race',
     menuOwner,
-    players: () => session.world && !session.world.done ? session.local.length : 0,
+    // Replays and results share navigation, but a split rematch or next
+    // cup round still belongs to the original pair of controllers.
+    players: () => session.world && (!session.world.done || session.local.length === 2) ? session.local.length : 0,
     camera: cycleCamera,
     nav,
     pause,
@@ -2316,9 +2342,14 @@ export function createSession(window, locale, seedSource = newSeed) {
         exhibit=null
       }
     }
-    if (needsResize && (playback || (session.world && !session.paused))) {
+    if (needsResize && session.world) {
       resize()
       if (playback) playback.painted = false
+      else if (session.paused) {
+        render(session.world, session.local, settings, touch.visible(session.local.length === 2), online, null, pads)
+        const rate = $('.race-rate')
+        if (rate) rate.textContent = displayRate()
+      }
     }
     // The live preview can replace the warming portrait on this very frame.
     if (modal.open && !document.hidden && (session.screen === 'setup' || session.screen === 'browse' ||
@@ -2351,7 +2382,7 @@ export function createSession(window, locale, seedSource = newSeed) {
       const mobile = touch.visible(split)
       const spectating = watching(session.world, session.local[0])
       const showTouch = mobile && !spectating
-      touch.show(mobile && !modal.open, spectating)
+      touch.show(mobile && !modal.open, spectating, !session.world.lesson && assists[0].waiting())
       const focused = !modal.open && !document.hidden && document.hasFocus()
       let stepped, steps
       if (!document.hidden || online) {

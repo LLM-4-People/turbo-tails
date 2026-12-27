@@ -143,6 +143,9 @@ test('all three locales see their own item and room messages and simulate the sa
     const world = createGame(912, { circuit: 3, racers: 8 }, [{ name: 'Retour' }])
     for (let i = 0; i < 420; i++) step(world, [idle])
     assert.equal(world.players[0].name, 'Retour')
+    // A server keeps its original French message for older tabs. Current
+    // browsers must show the reload prompt in the driver's own language.
+    assert.equal(roomError({ code: 'version', error: words.roomVersionMismatch[0] }), tr(words.roomVersionMismatch))
     for (const code of ['unknown', '__proto__', undefined])
       assert.equal(roomError({ code, error: 'original' }), tr(words.menuServerChanged))
     samples.push({

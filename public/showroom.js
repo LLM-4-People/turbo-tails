@@ -89,16 +89,23 @@ export function showroom(p, carousel, circuit, shared) {
 // Read the occupied edges once on entry or rotation. Share the resulting
 // camera mark with the hit test while keeping the whole stage swipeable.
 export function stageFit(modal, paired) {
-  const tools = modal.querySelector('.course-actions')?.getBoundingClientRect()
-  if (!tools) return
   const stage = modal.querySelector('.stage')
   const box = key => modal.querySelector(key).getBoundingClientRect()
   const { width, height } = modal.getBoundingClientRect()
+  // A browser minimum font can be larger than the condensed row labels.
+  // Keep the enlarged text, switching to a scrolling list only then.
+  const label = modal.querySelector('.lane-title')
+  const font = parseFloat(modal.ownerDocument.defaultView.getComputedStyle(label).fontSize)
+  const reflow = font >= Math.max(15, Math.min(width, height) / 30, width / 60)
+  modal.classList.toggle('reflow', reflow)
+  const tools = reflow ? stage.getBoundingClientRect() : modal.querySelector('.course-actions')?.getBoundingClientRect()
+  if (!tools) return
   const portrait = width < height
-  const top = box('[data-go=back]').bottom
-  const left = portrait ? 0 : box('.rail').right
-  let right = tools.right, bottom = tools.top
-  if (!paired) {
+  const offset = reflow ? modal.querySelector('.setup').scrollTop : 0
+  const top = reflow ? tools.top + offset : box('[data-go=back]').bottom
+  const left = reflow ? tools.left : portrait ? 0 : box('.rail').right
+  let right = tools.right, bottom = reflow ? tools.bottom + offset : tools.top
+  if (!paired && !reflow) {
     // The smallest landscape layout tucks the map against the right
     // edge. Use the larger opening beside it or immediately above it.
     const map = box('.course-chart')

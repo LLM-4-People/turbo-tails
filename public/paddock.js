@@ -30,17 +30,19 @@ export function roomCode(input) {
   const value = input.trim().toUpperCase()
   return value.length === codeSize && [...value].every((c) => roomSymbols.includes(c)) ? value : ''
 }
-export function ballot({ members, options }) {
+export function ballot({ members, options, heldVotes }) {
   const counts = circuits.map(() => 0)
   if (options.playlist) return { counts, leaders: [], circuit: options.circuit }
   for (const { vote } of members)
     if (Number.isInteger(vote) && vote >= 0 && vote < counts.length) counts[vote]++
+  if (heldVotes) for (const vote of heldVotes) counts[vote]++
   const best = Math.max(...counts)
   const leaders = best ? counts.flatMap((n, i) => (n === best ? [i] : [])) : []
   const circuit = leaders.length > 1 ? -1 : (leaders[0] ?? options.circuit)
   return { counts, leaders, circuit }
 }
 export const cupLocked = ({ cup, recovering }) => cupActive(cup) || !!recovering
+export const roomHost = ({ members, hostHeld }) => hostHeld ? undefined : members[0]
 export function canStart({ members, recovering }) {
   // The host starts explicitly. Vacant seats become bots, but a guest
   // who paused or is reconnecting must have a chance to return first.

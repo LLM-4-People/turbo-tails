@@ -189,9 +189,21 @@ html:not([data-language]) :is(#home nav, .home-actions, #tools, #language, #padH
 }
 #retry {
   position: absolute;
+  text-decoration: none;
   bottom: 12%;
   left: 50%;
   translate: -50% 0;
+}
+html[data-language] #retry {
+  display: none;
+}
+/* A silent or truncated entry can finish without a module error event. */
+#retry:not([data-failed]) {
+  visibility: hidden;
+  animation: boot-retry 0s 20s forwards;
+}
+@keyframes boot-retry {
+  to { visibility: visible; }
 }
 #language {
   position: absolute;

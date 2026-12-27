@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { itemRoad } from './item-fixture.js'
-import { createAudio } from '../public/audio.js'
+import { audioFixture } from './audio-fixture.js'
 import { sky, wreck } from '../public/branches.js'
 import { chaseFrame } from '../public/camera.js'
 import { bottleTarget, dizzyTicks, fizzStrength, sway, tossTicks } from '../public/fizz.js'
 import { idle, step } from '../public/game.js'
 import { createInterpolation } from '../public/interpolation.js'
 import { snapshot, restore } from '../public/protocol.js'
-import { strikeSeconds } from '../public/recordings.js'
 import { hz, items, pilots, tournis } from '../public/track.js'
 import { gas, mirrorPilot } from './race-fixture.js'
 
@@ -32,44 +31,14 @@ function coast(w, ticks) {
 // Capture the selected instrument slots through the real mixer. Only the
 // item fader is open. Run past its cooldown to exercise stamp deduplication.
 async function itemMixer(t) {
-  let now = 0
-  const notes = []
-  const param = () => ({
-    setTargetAtTime() {}, setValueAtTime() {}, linearRampToValueAtTime() {},
-    exponentialRampToValueAtTime() {}, cancelScheduledValues() {},
-  })
-  const node = () => ({
-    frequency: param(), gain: param(), pan: param(), playbackRate: param(),
-    delayTime: {}, threshold: {}, knee: {}, ratio: {}, Q: {},
-    connect(out) { return out }, disconnect() {}, stop() {},
-    start(time, offset, duration) {
-      if (duration) notes.push(offset / strikeSeconds)
-    },
-  })
-  class AudioContext {
-    state = 'running'
-    sampleRate = 48000
-    get currentTime() { return now }
-    createGain = node
-    createDelay = node
-    createStereoPanner = node
-    createDynamicsCompressor = node
-    createBufferSource = node
-    createBiquadFilter = node
-    createBuffer() { return { duration: 1, getChannelData: () => new Float32Array(1) } }
-    async decodeAudioData() { return {} }
-    close() {}
-  }
-  const fetch = async () => ({ ok: true, arrayBuffer: () => new ArrayBuffer(1) })
-  const audio = createAudio({ window: { AudioContext, AbortController, fetch }, random: () => .5 })
-  t.after(audio.dispose)
-  audio.unlock({ sound: true, effects: true, effectsVolume: 0, engineVolume: 0, ambienceVolume: 0 }, () => {})
-  await new Promise(resolve => setImmediate(resolve))
+  const { audio, unlock, settle, advance, notes } = audioFixture(t)
+  unlock({ effectsVolume: 0 })
+  await settle()
   assert.equal(audio.audioState(), 'running')
   function listen(w, local = [0, 1]) {
-    now += .2
+    advance(.2)
     audio.mix(w, local)
-    return notes.splice(0).sort((a, b) => a - b)
+    return notes.splice(0).map(note => note.slot).sort((a, b) => a - b)
   }
   return { listen, silence: audio.silence }
 }

@@ -120,7 +120,7 @@ export function createControls({ window, signal, settings }) {
   const bonusPress = new Set()
   const heldUse = [false, false]
   const queuedUse = [false, false]
-  let touchUse = false, touchSampled = false
+  let touchUse = false, touchSampled = false, touchDrift = false
   const driftPress = new Set()
   const orbitPress = new Set()
   const mapping = new Map()
@@ -234,7 +234,10 @@ export function createControls({ window, signal, settings }) {
     seat.consumed |= seat.held & ~seat.carry
   }
 
-  function clearPadTaps(seat) {
+  function clearPadTaps(seat, interrupt) {
+    // A short radio gap neutralizes the pad before the pause threshold.
+    // It cannot count as the learner letting go of a charged drift.
+    if (seat.drifting || seat.deferredDrift) interrupt?.()
     seat.itemButtons = seat.usedButtons = 0
     seat.drifting = seat.deferredDrift = false
     for (let i = 0; i < queuedUse.length; i++) if (queuedUse[i] === seat) queuedUse[i] = false
@@ -249,23 +252,40 @@ export function createControls({ window, signal, settings }) {
           !pressure(previous.buttons[i], triggerZone)) seat.consumed &= ~(1 << i)
   }
 
+  function takeTouch() {
+    touchDriving = true
+  }
+
+  function releaseTouch() {
+    let drifting = !!touchDrift
+    touchDrift = touchUse = pedalTap = false
+    for (const [id, button] of fingers) {
+      drifting ||= button.dataset.action === 'drift'
+      if (button.hasPointerCapture(id)) button.releasePointerCapture(id)
+      button.classList.remove('down')
+    }
+    fingers.clear()
+    return drifting
+  }
+
   function reset(keepPedals = false) {
     capture?.finish(null)
     if (!signal.aborted) {
       stopRumble()
       resetOrbit()
     }
-    keys.clear()
+    // Match a held controller pedal when the other split seat drops.
+    // Keyup still runs in the pause menu, and blur always does a full reset.
+    if (keepPedals && localPlayers?.() === 2) {
+      const profiles = getBindings()
+      for (const key of keys)
+        if (!profiles.some(p => p.keys.gas.includes(key) || p.keys.brake.includes(key))) keys.delete(key)
+    } else keys.clear()
     bonusPress.clear()
-    touchUse = pedalTap = false
+    releaseTouch()
     consumeItems(true)
     driftPress.clear()
     orbitPress.clear()
-    for (const [id, button] of fingers) {
-      if (button.hasPointerCapture(id)) button.releasePointerCapture(id)
-      button.classList.remove('down')
-    }
-    fingers.clear()
     for (const seat of mapping.values()) {
       // A disconnect pauses both drivers. Keep the other player's held
       // pedals live, but never carry a button press to a replacement.
@@ -340,7 +360,7 @@ export function createControls({ window, signal, settings }) {
 
   function bind({
     menu, menuOwner, nav, pause, changed, unlock, device, testing, view, transform, alive, camera,
-    suspend, resume, canvas, players = () => menu() ? 0 : 1,
+    suspend, resume, interrupt, canvas, players = () => menu() ? 0 : 1,
   }) {
     localPlayers = players
     transformPads = transform
@@ -525,7 +545,7 @@ export function createControls({ window, signal, settings }) {
             hasTouch = true
             // A camera tap or a delayed touch release must not take
             // acceleration away from a keyboard driver mid-race.
-            if (!players()) touchDriving = true
+            if (!players()) takeTouch()
           }
           if (!e.target.closest?.('[data-go=sound],[data-go=listen],[data-go=preview]')) unlock()
         },
@@ -567,7 +587,7 @@ export function createControls({ window, signal, settings }) {
       if (!b?.dataset.action) return
       e.preventDefault()
       if (b.getAttribute('aria-disabled') === 'true') return
-      if (e.pointerType === 'touch') touchDriving = true
+      if (e.pointerType === 'touch') takeTouch()
       b.setPointerCapture(e.pointerId)
       fingers.set(e.pointerId, b)
       if (b.classList.contains('down')) return
@@ -577,7 +597,7 @@ export function createControls({ window, signal, settings }) {
         touchSampled = false
       }
       if (b.dataset.action === 'gas') pedalTap = true
-      if (b.dataset.action === 'drift') driftPress.add('touch')
+      if (b.dataset.action === 'drift') touchDrift ||= b
       b.classList.add('down')
     }, { signal })
     const end = (e) => {
@@ -586,6 +606,12 @@ export function createControls({ window, signal, settings }) {
       fingers.delete(e.pointerId)
       if (touchUse === b && e.type === 'pointerup') touchUse = true
       for (const other of fingers.values()) if (other === b) return
+      // Only lifting the last finger deliberately releases the drift.
+      // Preserve an earlier complete tap if a later contact is canceled.
+      if (b.dataset.action === 'drift') {
+        if (touchDrift === b) touchDrift = e.type === 'pointerup'
+        if (e.type !== 'pointerup' && !touchDrift) interrupt?.()
+      }
       if (touchUse === b) touchUse = false
       if (b.dataset.action === 'gas' && e.type !== 'pointerup') pedalTap = false
       b.classList.remove('down')
@@ -618,7 +644,7 @@ export function createControls({ window, signal, settings }) {
         const extra = first === seat ? alias : seat
         if (primarySlot === extra.slot) primarySlot = first.slot
         if (repeat?.seat === extra) cancel()
-        clearPadTaps(extra)
+        clearPadTaps(extra, interrupt)
         assigned[extra.slot] = undefined
         mapping.delete(extra.index)
         if (extra === seat) return true
@@ -628,7 +654,7 @@ export function createControls({ window, signal, settings }) {
       seat.index = next.index
       seat.id = next.id
       seat.awaitingInput = true
-      clearPadTaps(seat)
+      clearPadTaps(seat, interrupt)
       mapping.set(next.index, seat)
       return true
     }
@@ -799,7 +825,7 @@ export function createControls({ window, signal, settings }) {
         const previous = seat.sony
         const switched = !seat.fresh && !p.awaitingInput && !!previous !== !!p.sony
         const restored = switched || (seat.awaitingInput && !p.awaitingInput)
-        if (seat === handoff || switched) clearPadTaps(seat)
+        if (seat === handoff || switched) clearPadTaps(seat, interrupt)
         if (p.awaitingInput && !seat.awaitingInput && seat.sony && !refocused)
           issues[seat.slot] = 'sony-gap'
         // A live native fallback also uses the virtual seat's index.
@@ -833,7 +859,7 @@ export function createControls({ window, signal, settings }) {
         }
         // A neutral placeholder is neither a live sample nor a release.
         if (p.awaitingInput) {
-          clearPadTaps(seat)
+          clearPadTaps(seat, interrupt)
           if (p === target) pending.finish(null)
           continue
         }
@@ -956,7 +982,7 @@ export function createControls({ window, signal, settings }) {
     }
     function pressed(set, action) {
       if (!set.size) return false
-      let tapped = !slot && set.delete('touch')
+      let tapped = false
       for (const code of primary[action]) if (set.delete(code)) tapped = true
       if (alternate) for (const code of alternate[action]) if (set.delete(code)) tapped = true
       return tapped
@@ -979,9 +1005,9 @@ export function createControls({ window, signal, settings }) {
     if (defer && tap) driftPress.add(slot)
     else driftPress.delete(slot)
     if (held('gas') || (!slot && pedalTap)) input.gas = 1
-    if (!slot && !defer) pedalTap = false
+    if (tap || (!slot && touchDrift) || held('drift')) input.drift = true
+    if (!slot && !defer) pedalTap = touchDrift = false
     if (held('brake')) input.brake = true
-    if (tap || held('drift')) input.drift = true
     // A release and a second tap can both happen before another poll.
     // Track the pad separately so a held key or finger cannot hide a press.
     const key = pressed(bonusPress, 'use')
@@ -1097,7 +1123,12 @@ export function createControls({ window, signal, settings }) {
   }
 
   return {
-    ...bindings, haptics, bind, read, reset, queueItem, consumeItems, browserPads, connected, connection, lastPadIssue,
+    ...bindings, haptics, bind, read, reset, takeTouch, releaseTouch, queueItem, consumeItems, browserPads, connected, connection, lastPadIssue,
+    setBindings(value) {
+      // Never reinterpret a held pedal as a new action after editing controls.
+      keys.clear()
+      return bindings.setBindings(value)
+    },
     get hasTouch() { return hasTouch },
     get touchDriving() { return touchDriving },
     get padDriving() { return padDriving },

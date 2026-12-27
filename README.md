@@ -60,14 +60,16 @@ Use **Race rules** to mirror the turns, fix the layout for practice, adjust weat
 | Classic | Cross the finish line first on the final lap. |
 | Elimination | Every 20 seconds, the trailing kart is out. Finish or be the only kart left racing to stay safe. The last survivor wins early if nobody has finished. |
 | Hot Potato | The potato explodes every 12 seconds. Bump a rival to pass it on. The fuse goes out when you’re alone. Each explosion briefly stuns the carrier. |
-| The Heist | Bump to steal loot. Carry it through gates for 1 point each. No handoff to a lone kart. Most points wins. If you already hold the loot when everyone else finishes, you can keep scoring. |
+| The Heist | Bump to steal loot. Keep pace to hold it. Score 1 point per gate. No handoff to a lone kart. Most points wins. If you already hold the loot when everyone else finishes, you can keep scoring. |
 | Leapfrog | Draft in pairs, with a final trio if needed. Your team scores when its last kart clears a gate. Most points wins. Teammates share their place and cup points. Teams rotate starting positions each round. |
-| Race Your Echo | At least 2 laps. Draft behind your ghost and pass it for a boost once per lap. Your ghost follows your previous lap. |
+| Race Your Echo | At least 2 laps. Draft behind your ghost and pass it for a boost once per lap. Your ghost follows your previous lap’s timing and takes the scenic route if a shortcut closes. |
 | Chaos | One surprise for all. Pass for turbo, drift jumps, super draft, bumper blasts or double drift charge. In a cup, each rule appears once before any repeats. |
 
 **Knocked out in Elimination?** Your camera follows your split-screen partner if they’re still racing, otherwise a frontrunner. You can still orbit and switch views. Fast-forward starts 2 seconds after the last human driver is out and can reach 12× speed. Online rooms stay at normal speed while a player reconnects.
 
 **The Heist** and **Leapfrog** award points every quarter lap, including the finish. Rivals can keep scoring until everyone finishes or time runs out. Finish order breaks ties, then distance. Leapfrog uses each team’s last kart to break ties.
+
+**Keep the loot moving.** In The Heist, spending 4 seconds below 21.6 km/h or at least 2 gates behind the leader can trigger an automatic handoff. Stuns and rescues pause the timer. Catching up at speed runs it back down. The game picks a moving rival in the leader’s quarter of the lap. Once someone finishes, only the last quarter of the final lap qualifies.
 
 <details>
 <summary>Driving tips for all 23 circuits</summary>
@@ -145,9 +147,10 @@ Drag to look around your kart. Zoom with the scroll wheel or two fingers. Double
 
 On a phone, hold it comfortably as the race starts. Tilt to steer, tap the wheel to recenter and brake to override automatic acceleration. Use HTTPS for motion controls and tap **Enable tilt** if prompted. The arrows work without sensor access. Change tilt sensitivity and touch acceleration in **Settings → Controls**. Keyboard and gamepad controls stay manual unless you enable driving assists.
 
-### Driving in v2
+### Driving techniques
 
 - **Line up a turn.** Distant bends keep their shape as you approach. Lane stripes, curbs and rails stay aligned when the camera pans through a fork.
+- **Aim for the exit boost.** Pickups, cones, traps and ramps keep their usual reach as the fork narrows. The boost lane stays clear even when cones turn into ramps.
 - **Feel the grip.** Each tyre responds to the surface beneath it. Brake with two wheels on ice and the kart pulls toward the dry side. Ease off the brake as you turn, then countersteer to catch a slide.
 - **Watch the kart.** Tyre spray and skidding sounds change with the surface. Rear lights show braking and boost charge. The driver leans into turns and reacts to landings.
 - **Dodge moving cones.** Silver streaks gather around timed obstacles just before they disappear. Keep steering clear until they break into harmless sparks.
@@ -207,9 +210,9 @@ npm start
 
 Open **[localhost:3000](http://localhost:3000)** and create a room in **Multiplayer**. Share the server address and 5-character room code with friends. Each player can choose a language on their own device.
 
-**Connection dropped?** Leave the tab open while it reconnects. The server reserves your seat for 12 seconds. A bot drives for you during the interruption.
+**Connection dropped?** Leave the tab open while it reconnects. The server reserves your seat for 12 seconds. In the lobby, your vote still counts and you keep the host role if it was yours. During a race, a bot takes the wheel.
 
-**Upgrading a server?** Let active races finish first. After a server update, have everyone refresh their game tab and open a new room. The browser and server must use the same multiplayer protocol (`turbo-tails.v7` in this build). That keeps them in sync when a lone kart remains in Hot Potato or The Heist.
+**Upgrading a server?** Let active races finish first. After a server update, have everyone refresh their game tab and open a new room. The browser and server must use the same multiplayer protocol (`turbo-tails.v8` in this build) to agree on loot handoffs, ghost routes and pickups at forks.
 
 For local play on the full server, choose **Multiplayer → Split screen**.
 

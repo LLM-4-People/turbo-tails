@@ -230,14 +230,15 @@
 .pref-actions,
 .pref-confirm {
   flex: none;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 .pref-confirm p {
-  flex: 1.5;
+  flex: 1.5 1 8em;
 }
 #modal[data-screen='settings'] footer button {
   font-size: 1em;
   min-height: max(42px, 2.7em);
+  min-width: max-content;
 }
 #modal[data-screen='settings'] #audio-info:not(:empty) {
   margin-top: 0.5em;
@@ -349,7 +350,21 @@
     display: none;
   }
 }
+@media (max-width: 410px) {
+  body[data-device] .pref-tabs {
+    grid-template-columns: auto 1fr 1fr auto;
+  }
+  .pref-tabs .pad-key {
+    grid-row-end: 4;
+  }
+  .pref-tabs .pad-key:last-child {
+    grid-column: 4;
+  }
+}
 @media (max-width: 359px) {
+  .pref-tabs {
+    column-gap: .22em;
+  }
   .pref-tab .icon,
   .pref-actions .icon {
     display: none;
@@ -379,6 +394,7 @@
 @media (max-height: 520px) and (min-width: 490px) {
   .pref-tabs {
     display: flex;
+    flex-wrap: wrap;
   }
 }
 

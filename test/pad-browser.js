@@ -444,14 +444,43 @@ async function cameraViews(page, go, wait) {
   await p.keyboard.press('v')
   await p.keyboard.press('c')
   assert.deepEqual(await p.evaluate(() => game().settings.cameras), [2, 1])
+  // The same two drivers continue into the next round. A podium is a
+  // shared menu but cannot give J1 to J2's quicker reconnect.
+  await p.evaluate(() => {
+    devices[0] = pad(0)
+    devices[2] = { ...pad(2), id: 'Xbox' }
+  })
+  await p.waitForFunction(() => game().controllers === 2)
+  await p.evaluate(() => {
+    const { settings, world } = game()
+    settings.autoReplay = false
+    world.tick = 1500
+    for (const driver of world.players.slice(0, 2))
+      Object.assign(driver, { d: world.end - 0.1, v: 40 })
+  })
+  await wait(p, 'results')
+  await p.evaluate(() => { devices.length = 0 })
+  await p.waitForFunction(() => !game().controllers)
+  await p.evaluate(() => { devices[3] = { ...pad(3), id: 'Xbox' } })
+  await p.waitForFunction(() => game().controllers === 1)
+  assert.equal(await p.evaluate(() => game().controls.connected(1)?.index), 3)
+  await p.evaluate(() => { devices[0] = pad(0) })
+  await p.waitForFunction(() => game().controllers === 2)
+  const tap = padTaps(p)
+  await tap(3, 0)
+  await wait(p, 'race')
+  await tap(3, 11)
+  assert.deepEqual(await p.evaluate(() => game().settings.cameras), [2, 2])
   await go(p, 'pause')
+  await p.evaluate(() => { devices.length = 0 })
+  await p.waitForFunction(() => !game().controllers)
   await go(p, 'quit')
   await go(p, 'tutorial')
   await go(p, 'learn')
   await wait(p, 'race')
   assert.equal(await touch.isVisible(), false)
   await p.keyboard.press('c')
-  assert.deepEqual(await p.evaluate(() => game().settings.cameras), [2, 1])
+  assert.deepEqual(await p.evaluate(() => game().settings.cameras), [2, 2])
   await p.close()
 }
 

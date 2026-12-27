@@ -417,8 +417,13 @@ test('the flyover uploads one missing mesh per frame and shares duplicate pilots
 })
 
 test('studio cancellation releases one pending frame and worker without affecting another session', async () => {
-  const frames = new Map(), workers = []
+  const frames = new Map(), timers = new Set(), workers = []
   const window = {
+    setTimeout(callback) {
+      timers.add(callback)
+      return callback
+    },
+    clearTimeout(key) { assert.ok(timers.delete(key)) },
     requestAnimationFrame(next) {
       frames.set(next, next)
       return next
@@ -439,6 +444,7 @@ test('studio cancellation releases one pending frame and worker without affectin
   const late = workers[0].onmessage
   assert.equal(workers.length, 2)
   assert.equal(frames.size, 2)
+  assert.equal(timers.size, 2)
   assert.equal(first.yieldFrame(), first.yieldFrame())
   a.abort()
   late({ data: { key: 1, mesh: {} } })
@@ -446,12 +452,14 @@ test('studio cancellation releases one pending frame and worker without affectin
   assert.equal(workers[0].closed, true)
   assert.ok(!workers[1].closed)
   assert.equal(frames.size, 1)
+  assert.equal(timers.size, 1)
   assert.equal(first.cast.available(0, 1), false)
   await assert.rejects(first.yieldFrame(), { name: 'AbortError' })
   b.abort()
   await ready
   assert.equal(workers[1].closed, true)
   assert.equal(frames.size, 0)
+  assert.equal(timers.size, 0)
   await createStudio({ window, signal: a.signal }).setupStudio()
   assert.equal(workers.length, 2)
 })
