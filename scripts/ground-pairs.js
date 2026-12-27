@@ -17,7 +17,7 @@ export async function shaderBundle(entry) {
   return file.text
 }
 
-export async function groundPairs() {
+export async function groundPairs(recipes) {
   const packed = {}
   try {
     const source = await shaderBundle([
@@ -31,6 +31,6 @@ export async function groundPairs() {
   const programs = [{ courseGround, family, materials }, packed.ground]
   return routes.map((_, course) => programs.map(shader => ({
     baseline: [...shader.materials[Math.log2(shader.family(0))]],
-    candidate: [...shader.courseGround(course)],
+    candidate: [...shader.courseGround(course, recipes?.[course])],
   })))
 }

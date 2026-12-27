@@ -51,6 +51,14 @@ function controls() {
   }).join('\n')
 }
 
+export function shadingCoverage(approved) {
+  const names = circuits.filter((_, i) => approved(i))
+  if (!names.length) return 'No circuits are approved in this build, so turning it on keeps standard shading everywhere.'
+  if (names.length === circuits.length) return 'All ' + names.length + ' circuits support this option.'
+  return 'This build supports the option on ' + names.length + ' of ' + circuits.length + ' circuits.\n\n' +
+    '<details>\n<summary>Approved circuits</summary>\n\n' + names.join(' · ') + '\n\n</details>'
+}
+
 export function readme() {
   const repo = project.repository.url.replace(/^git\+/, '').replace(/\.git$/, '')
   const [, owner, slug] = new URL(repo).pathname.split('/')
@@ -73,11 +81,6 @@ export function readme() {
     '| ' + title[en] + ' | ' + length / 1000 + ' km | ' + difficulty + '/5 | ' + label(tip) + ' |').join('\n')
   const pickups = items.flatMap((item, i) => item ? ['| ' + label(item) + ' | ' + label(itemTip(i)) + ' |'] : [])
   const interactive = routes.filter(route => route.world).length
-  const approved = circuits.filter((_, i) => courseApproved(i))
-  const availability = approved.length
-    ? 'This build supports the trial on ' + approved.length + ' of ' + circuits.length + ' circuits.\n\n' +
-      '<details>\n<summary>Approved circuits</summary>\n\n' + approved.join(' · ') + '\n\n</details>'
-    : 'No circuits are approved in this build, so turning it on keeps standard shading everywhere.'
   const ci = repo + '/actions/workflows/ci.yml'
   const entry = posix.normalize(project.imports['#release'])
   const archive = posix.join(posix.dirname(entry), clientArchive)
@@ -223,9 +226,9 @@ Press ↓ to jump to your last overtake in the clip. Press it again to see the f
 
 ### Track shading
 
-**${messages.settings[en]} → ${messages.display[en]} → ${messages.prefsTrackShading[en]}** is an optional graphics trial. It’s off by default and saved in this browser. ${availability}
+**${messages.settings[en]} → ${messages.display[en]} → ${messages.prefsTrackShading[en]}** is off by default. Your browser remembers your choice. ${shadingCoverage(courseApproved)}
 
-On an approved circuit, WebGL 2 browsers with parallel shader compilation can prepare a track-specific ground shader in the background during setup or the opening flyover. The race uses standard shading if preparation or the test draw fails, or if you start before it’s ready. This option keeps the same lighting and materials. Performance depends on the device.
+During setup or the opening flyover, WebGL 2 browsers with parallel shader compilation can prepare a ground shader for the selected circuit. It keeps the same materials and lighting. If your browser lacks support or the shader hasn’t passed a test draw by the start, the race uses standard shading. Performance depends on your device.
 
 **${messages.prefsResolution[en]}** is a separate setting in the same menu. ${messages.prefsResolutionHint[en]}
 
@@ -313,9 +316,11 @@ Samples longer than 30 seconds use ${maxLaps} laps so the race can stay active f
 <details>
 <summary>Optional track shading tests for release maintainers</summary>
 
-Run \`npm run verify:ground -- --help\` for the [capture and import steps](scripts/ground-proof.js). Use the same checkout for the WebGL 2 and native comparisons. Review the generated Python script before running it on a trusted, idle NVIDIA RTX host. Import only trusted results.
+After changing a shader or circuit, run \`npm run verify:ground -- reset\` to regenerate the per-circuit settings and clear old approvals. The game uses standard shading until you qualify circuits again.
 
-A circuit qualifies when the trial matches every reference pixel in both sets of test scenes. Measure frame times separately on target devices. To clear stale results and restore standard shading everywhere, run \`npm run verify:ground -- reset\`. Run \`npm run docs\` whenever the approved list changes.
+Run \`npm run verify:ground -- --help\` for the [capture and import steps](scripts/ground-proof.js). Use the same checkout for both comparisons. Review the generated Python script before running it on a trusted NVIDIA RTX host. Import only complete, trusted results.
+
+For a circuit to qualify, both the source and bundled shaders must match every reference pixel in the WebGL 2 and NVIDIA RTX OpenGL ES 3 test scenes. Measure frame times separately on target devices. Run \`npm run docs\` whenever the approved list changes.
 
 </details>
 
