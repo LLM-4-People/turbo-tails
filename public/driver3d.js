@@ -1,6 +1,6 @@
 import {clearCoat} from './illumination.js'
 import {coordinates,clipDepth} from './lighting.js'
-import {bones, vertexStride, surfaceBits, surfaceMask, meshIndices} from './sculpt.js'
+import {bones, vertexStride, surfaceBits, surfaceMask, meshIndices, jointOf} from './sculpt.js'
 
 const project=`#version 300 es
 // @glsl
@@ -202,6 +202,58 @@ void main(){
 export const driverProgram=[project,surface(raceCoat)]
 export const studioProgram=[project,surface(lacquer)]
 
+// All vertices attached to one joint share its affine transform. Keep
+// a local box for each joint including protruding ears, fingers and fins.
+function jointBoxes(vertices) {
+  const boxes = []
+  for (let i = 0; i < vertices.length; i += vertexStride) {
+    const j = jointOf(vertices[i + 3])
+    const box = boxes[j] ??= [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]
+    for (let k = 0; k < 3; k++) {
+      box[k] = Math.min(box[k], vertices[i + k])
+      box[k + 3] = Math.max(box[k + 3], vertices[i + k])
+    }
+  }
+  return boxes
+}
+
+// Pull a clip plane back through the optional road reflection and each
+// pose matrix. Its minimum on a local box occurs at the corner selected
+// by the signs of the three coefficients. Reject only if every joint
+// is beyond this same plane, with a margin for shader rounding.
+function beyond(boxes, m, plane, x, y, z) {
+  let offset = 0
+  if (plane) {
+    const a = plane[1], b = plane[2]
+    const t = 2 * (y - x * a - z * b) / (1 + a * a + b * b)
+    x += t * a
+    y -= t
+    z += t * b
+    offset = t * plane[0]
+  }
+  for (let j = 0; j < boxes.length; j++) {
+    const box = boxes[j]
+    if (!box) continue
+    const i = j * 16
+    let d = offset + x * m[i + 12] + y * m[i + 13] + z * m[i + 14]
+    for (let k = 0; k < 3; k++) {
+      const p = i + 4 * k
+      const n = x * m[p] + y * m[p + 1] + z * m[p + 2]
+      d += n * box[n < 0 ? k + 3 : k]
+    }
+    if (!(d > .02)) return false
+  }
+  return true
+}
+
+function outside(bounds, m, lens, plane) {
+  const x = lens[0], y = lens[1], horizon = lens[2], roll = lens[3]
+  return beyond(bounds, m, plane, -roll * y, -y, -1 - horizon) ||
+    beyond(bounds, m, plane, roll * y, y, horizon - 1) ||
+    beyond(bounds, m, plane, x, -roll * x, -1) ||
+    beyond(bounds, m, plane, -x, roll * x, -1)
+}
+
 export function players(gl, loc, cast, raceShell) {
   const saved=new WeakMap()
   function buffer(mesh){
@@ -231,7 +283,8 @@ export function players(gl, loc, cast, raceShell) {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer())
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,meshIndices(mesh),gl.STATIC_DRAW)
     gl.bindVertexArray(null)
-    const item={vao,vbo,count:mesh.indexCount}
+    const bounds = raceShell && !mesh.streamVertices && jointBoxes(mesh.vertices)
+    const item={vao,vbo,count:mesh.indexCount,bounds}
     saved.set(mesh,item)
     return item
   }
@@ -253,6 +306,7 @@ export function players(gl, loc, cast, raceShell) {
     for(const {skin,detail,bones,alpha,asset,falling=false} of list) {
       if(pass===2 && clip!==falling)gl.uniform1i(clipLocation,clip=falling)
       const mesh=buffer(asset??cast.model(skin,pass?0:detail))
+      if (!falling && pass !== 1 && mesh.bounds && outside(mesh.bounds, bones, lens, pass === 2 && plane)) continue
       gl.bindVertexArray(mesh.vao)
       gl.uniformMatrix4fv(matrices,false,bones)
       if (previous !== alpha) {
