@@ -400,6 +400,45 @@ async function split() {
     'Mobile split screen, separate controller axes, triggers, item, reconnect and pause passed'
   )
 }
+// The local clock caps catch-up per paint. On software WebGL,
+// distinguish a slow, advancing lap from a stuck driver or a missing replay.
+async function waitForSoloReplay(p) {
+  const progress = await p.waitForFunction(() => {
+    const start = performance.now()
+    const state = { start, moved: start, distance: game().world.players[0].d, replay: false }
+    // Latch the automatic replay even if the first paint outlasts the clip.
+    const observer = new MutationObserver(() => {
+      if (game().screen === 'replay') {
+        state.replay = true
+        observer.disconnect()
+      }
+    })
+    observer.observe(document.querySelector('#skip'), { attributes: true, attributeFilter: ['hidden'] })
+    return state
+  })
+  try {
+    await p.waitForFunction(state => {
+      const { screen, paused, world } = game()
+      if (state.replay || screen === 'replay') return true
+      if (!world) throw Error('Solo lost its race on ' + screen)
+      const { seed, tick, done, players } = world
+      const { d, v, finish } = players[0]
+      const now = performance.now()
+      if (d > state.distance + 1) {
+        state.distance = d
+        state.moved = now
+      }
+      const stalled = now - state.moved
+      const elapsed = now - state.start
+      if (screen === 'race' && !paused && !done && stalled < 15000 && elapsed < 160000) return false
+      throw Error('Solo failed before replay ' + JSON.stringify({
+        screen, paused, seed, tick, done, d, v, finish, stalled, elapsed,
+      }))
+    }, progress, { timeout: 165000 })
+  } finally {
+    await progress.dispose()
+  }
+}
 async function solo() {
   const p = await racePage()
   await go(p, 'settings')
@@ -446,7 +485,7 @@ async function solo() {
   await go(p, 'resume')
   await p.keyboard.up('ArrowUp')
   await p.keyboard.down('w')
-  await p.waitForFunction(() => game().screen === 'replay', null, { timeout: 80000 })
+  await waitForSoloReplay(p)
   await wait(p, 'results')
   const finished = await snap(p)
   assert.equal(await p.locator('#modal [data-go=again]').textContent(), 'Race again')
