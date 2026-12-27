@@ -75,11 +75,13 @@ body[data-device] .rename-open {
 }
 .name-keys {
   --key-height: clamp(24px, min(12.3cqw, 9.4dvh), 112px);
-  display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
-  gap: clamp(5px, min(1.65cqw, 1.6dvh), 21px);
+  --spacing: clamp(5px, min(1.65cqw, 1.6dvh), 21px);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing);
 }
 .name-keys button {
+  flex: 1 0 calc(12.5% - var(--spacing));
   min-width: 0;
   min-height: 0;
   height: var(--key-height);
@@ -97,10 +99,12 @@ body[data-device] .rename-open {
   color: var(--ink);
 }
 .name-keys [data-go='rename-erase'] {
-  grid-column: span 3;
+  flex: 3 0 calc(37.5% - var(--spacing));
 }
 .name-keys > :nth-last-child(-n + 4) {
-  grid-column: span 2;
+  flex-basis: 0;
+  min-width: max-content;
+  padding-inline: .4em;
   flex-direction: column;
   gap: 0.19em;
   min-height: max-content;
@@ -150,12 +154,6 @@ body[data-device] .rename-open {
 }
 /* Leave the full line available to a wide name on short displays. */
 @container (27ch <= width < 36ch) {
-  .name-keys:lang(es) [data-go='rename-space'] {
-    margin-right: 20px;
-  }
-  .name-keys:lang(es) [data-go='rename-save'] {
-    margin-left: -20px;
-  }
   .name-preview.full {
     gap: .25em;
     padding-inline: .4em;
@@ -176,13 +174,15 @@ body[data-device] .rename-open {
     grid-area: 2 / 2;
     justify-self: start;
   }
+}
+@container (width < 24ch) {
   .name-keys > :nth-last-child(-n + 4) {
-    grid-column: span 4;
+    flex-basis: calc(50% - var(--spacing));
     height: auto;
     padding-block: .3em;
   }
 }
-@media (max-height: 310px) {
+@media (max-height: 330px) {
   #modal[data-screen='rename'] {
     --pad: 7px;
     --gap: 5px;

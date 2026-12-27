@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { padTaps } from './pad-taps.js'
 import { cars, circuits, pilots } from '../public/track.js'
 import { circuitNames, courseFacts, mapClass } from '../public/playlist.js'
 
@@ -184,6 +185,29 @@ export async function selectionBrowser({ page, go, wait }) {
           }
         })
         assert.deepEqual(result, { lang, name: 'WideMatchX12', truncation: 'ellipsis', clear: true, hint: true, tap: true }, lang + ' at ' + width)
+      }
+      // Confirmar and Espacio must fit side by side on a short phone.
+      if (lang === 'es') {
+        await p.evaluate(() => devices.push(pad(0)))
+        await p.waitForFunction(() => game().controllers === 1)
+        const tap = padTaps(p)
+        await tap(0, 2)
+        await wait(p, 'rename')
+        await p.addStyleTag({ content: '.name-keys button { font-size: 20px !important }' })
+        for (const width of [414, 432]) {
+          await p.setViewportSize({ width, height: 320 })
+          const clipped = await p.locator('.name-keys button').evaluateAll(buttons => buttons.slice(-4)
+            .filter(button => {
+              const box = button.getBoundingClientRect()
+              const label = button.lastElementChild.getBoundingClientRect()
+              return label.left < box.left || label.right > box.right ||
+                !button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+            }).map(button => button.dataset.go))
+          assert.deepEqual(clipped, [], 'Name editor at ' + width)
+        }
+        await tap(0, 1)
+        await wait(p, 'setup')
+        await p.evaluate(() => devices.splice(0))
       }
     }
     // Model a browser minimum font without touching the renderer or
