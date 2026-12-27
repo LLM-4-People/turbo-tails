@@ -1,4 +1,5 @@
 import { biomeFor, routes } from './catalog.js'
+import { recipeFor } from './ground-recipe.js'
 import { canyon, clearCoat, hazeDepth, hazeMix } from './illumination.js'
 import { bevelU } from './world-model.js'
 import { worldFloor } from './world-material.js'
@@ -76,17 +77,17 @@ export const panoramaOverlap = .068, shoreFade = 56
 export const materials = [ground,layers,sky,voyage,scenery,objects].map(type =>
   [type === objects ? surfaceVertex(true) : vertex,program(type)])
 
-// Keep a single shader template. Only the three immutable course selectors
-// are constants in the optional ground program. Weather, tunnel exposure,
-// derivatives and reflection inputs continue to use the current viewport.
-export function courseGround(course) {
-  if (!Number.isInteger(course) || !routes[course]) return null
-  const selectors = { course, circuit: biomeFor(course), themed: !!routes[course].world }
+// Each recipe folds a verified subset of course (1), biome (2) and theme (4).
+// A live selector keeps the generic compiler path for sensitive arithmetic.
+// The release comparison can exercise alternatives using this same template.
+export function courseGround(course, mask = recipeFor(course)) {
+  if (!Number.isInteger(course) || !routes[course] || !Number.isInteger(mask) || mask < 1 || mask > 7) return null
+  const selectors = { mask, course, circuit: biomeFor(course), themed: !!routes[course].world }
   return [vertex, program(ground, selectors)]
 }
 
 function program(type, selectors) {
-  const selector = (kind, name) => selectors
+  const selector = (bit, kind, name) => selectors?.mask & bit
     ? `const ${kind} ${name}=${selectors[name]};`
     : `uniform ${kind} ${name};`
   // A ground draw mixes pavement, architecture and sprites. Its flat
@@ -108,15 +109,15 @@ ${type === sky ? '' : artSampling(grid)}
 uniform sampler2D vistas;
 uniform sampler2D skies;
 uniform sampler2D surfaces;
-${selector('int', 'circuit')}
-${selector('int', 'course')}
+${selector(2, 'int', 'circuit')}
+${selector(1, 'int', 'course')}
 uniform float clock;
 uniform vec3 haze;
 uniform vec3 sun;
 uniform vec3 trimLight;
 uniform vec3 roadTone;
 uniform vec3 vergeTone;
-${selector('bool', 'themed')}
+${selector(4, 'bool', 'themed')}
 uniform vec3 skyTone;
 uniform vec3 scatter;
 uniform vec3 flora;

@@ -6,6 +6,7 @@ import { cameraFor } from '../public/camera.js'
 import { createGame } from '../public/game.js'
 import { courseApproved } from '../public/ground-approval.js'
 import { groundProgram } from '../public/ground-program.js'
+import { recipeFor } from '../public/ground-recipe.js'
 import { renderTarget } from './render-target.js'
 
 const course = circuit => ({ circuit, id: biomeFor(circuit), world: routes[circuit].world })
@@ -110,7 +111,8 @@ test('unsupported, rejected, stalled or lost graphics jobs stay on standard grou
 })
 
 test('release program gate, scissored prewarm, palette switch and resize agree across seats', async t => {
-  const circuit = routes.findIndex((_,id)=>courseApproved(id))
+  const approved = [...routes.keys()].filter(courseApproved)
+  const circuit = approved.find(id => recipeFor(id) !== 7) ?? approved[0] ?? -1
   const w=createGame(255,{ circuit:circuit<0?12:circuit, racers:4 },[{},{}])
   let now=0, links=0, current, testing=false, scissored=false, probes=0, trialDraws=0, palette=0
   const target = await renderTarget({
@@ -128,6 +130,11 @@ test('release program gate, scissored prewarm, palette switch and resize agree a
   t.after(()=>target.dispose())
   const {gl,gpu,canvas} = target
   const candidate=links+1
+  const selectors = { course:circuit, circuit:biomeFor(circuit), themed:!!w.track.world }
+  const supplied = {}
+  gl.uniform1i=(key,value)=>{
+    if(current===candidate && Object.hasOwn(selectors,key))supplied[key]=value
+  }
   gl.drawElements=()=>{
     assert.equal(testing,scissored)
     if(current===candidate&&!testing)trialDraws++
@@ -154,4 +161,7 @@ test('release program gate, scissored prewarm, palette switch and resize agree a
   draw(true)
   draw(false)
   assert.equal(palette,extra)
+  // Unlike a real GL compiler this mock exposes a location for every
+  // selector, allowing us to check all remaining uniforms at the same time.
+  if (extra) assert.deepEqual(supplied, selectors)
 })

@@ -174,16 +174,9 @@ Press ↓ to jump to your last overtake in the clip. Press it again to see the f
 
 ### Track shading
 
-**Settings → Display → Prefer optimized track shading** is an optional graphics trial. It’s off by default and saved in this browser. This build supports the trial on 17 of 23 circuits.
+**Settings → Display → Prefer optimized track shading** is off by default. Your browser remembers your choice. All 23 circuits support this option.
 
-<details>
-<summary>Approved circuits</summary>
-
-Azure Bay · Polar Fjords · Astral Forest · Coral Lagoon · Midnight Metro · Frost Palace · Firefly Woods · Tiny Trouble · Pocket Orbit · The Pop-Up Atlas · Wet Paint · Needle Drop · Time Fracture · Magnetic Mayhem · Inside the Machine · Garden Giants · World Within
-
-</details>
-
-On an approved circuit, WebGL 2 browsers with parallel shader compilation can prepare a track-specific ground shader in the background during setup or the opening flyover. The race uses standard shading if preparation or the test draw fails, or if you start before it’s ready. This option keeps the same lighting and materials. Performance depends on the device.
+During setup or the opening flyover, WebGL 2 browsers with parallel shader compilation can prepare a ground shader for the selected circuit. It keeps the same materials and lighting. If your browser lacks support or the shader hasn’t passed a test draw by the start, the race uses standard shading. Performance depends on your device.
 
 **3D resolution** is a separate setting in the same menu. Quality preserves detail. Native locks the resolution to your display, up to 4K. Auto prioritizes smooth motion.
 
@@ -271,9 +264,11 @@ Samples longer than 30 seconds use 5 laps so the race can stay active for the fu
 <details>
 <summary>Optional track shading tests for release maintainers</summary>
 
-Run `npm run verify:ground -- --help` for the [capture and import steps](scripts/ground-proof.js). Use the same checkout for the WebGL 2 and native comparisons. Review the generated Python script before running it on a trusted, idle NVIDIA RTX host. Import only trusted results.
+After changing a shader or circuit, run `npm run verify:ground -- reset` to regenerate the per-circuit settings and clear old approvals. The game uses standard shading until you qualify circuits again.
 
-A circuit qualifies when the trial matches every reference pixel in both sets of test scenes. Measure frame times separately on target devices. To clear stale results and restore standard shading everywhere, run `npm run verify:ground -- reset`. Run `npm run docs` whenever the approved list changes.
+Run `npm run verify:ground -- --help` for the [capture and import steps](scripts/ground-proof.js). Use the same checkout for both comparisons. Review the generated Python script before running it on a trusted NVIDIA RTX host. Import only complete, trusted results.
+
+For a circuit to qualify, both the source and bundled shaders must match every reference pixel in the WebGL 2 and NVIDIA RTX OpenGL ES 3 test scenes. Measure frame times separately on target devices. Run `npm run docs` whenever the approved list changes.
 
 </details>
 

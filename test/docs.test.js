@@ -18,6 +18,7 @@ import { minimumLaps, raceFormats } from '../public/race-rules.js'
 import { raceProtocol } from '../public/wire.js'
 import { gallery, scenes } from '../scripts/gallery-scenes.js'
 import { documents, produceDocs } from '../scripts/docs.js'
+import { shadingCoverage } from '../scripts/readme.js'
 
 const english = text => Object.values(words).find(row => Array.isArray(row) && row[0] === text)[1]
 
@@ -90,7 +91,7 @@ test('the play guide follows the race formats, timing rules and interactive circ
   }
 })
 
-test('the guide reflects current pickups, vault and replay controls and actual shading eligibility', () => {
+test('the guide reflects current pickups, vault and replay controls', () => {
   const [, render] = documents.find(([file]) => file === 'README.md')
   const body = render(join(import.meta.dirname, '..')).split('## Host a race')[0]
   assert.doesNotMatch(body, /undefined|NaN|\{\d+\}/)
@@ -101,15 +102,27 @@ test('the guide reflects current pickups, vault and replay controls and actual s
     words.menuRestart, words.prefsConfigureInputs, words.testControllers])
     assert.ok(body.includes(message[1]), message[1])
   assert.ok(body.includes(words.menuVaultTip[1].split(' · ')[1].replace('{0}', '**' + words.drift[1] + '**')))
-  const trial = body.split('### Track shading')[1]
+})
+
+test('track shading describes the live release and distinguishes partial, full and reset approvals', () => {
+  const [, render] = documents.find(([file]) => file === 'README.md')
+  const trial = render(join(import.meta.dirname, '..')).split('### Track shading')[1].split('## Host a race')[0]
   assert.equal(visualDefaults.optimizedShading, false)
   assert.match(trial, /off by default/)
-  assert.match(trial, /standard shading/i)
-  const approved = routes.filter((_, i) => courseApproved(i)).map(course => course.title[1])
-  const list = trial.match(/<summary>Approved circuits<\/summary>\s+(.+)\n/)
-  assert.deepEqual(list ? list[1].split(' · ') : [], approved)
-  assert.equal(trial.includes('No circuits are approved'), !approved.length)
-  if (approved.length) assert.ok(trial.includes(approved.length + ' of ' + routes.length + ' circuits'))
+  assert.match(trial, /WebGL 2.*parallel shader compilation.*test draw.*standard shading/)
+  function check(text, approved) {
+    const all = approved.length === routes.length
+    const list = text.match(/<summary>Approved circuits<\/summary>\s+(.+)\n/)
+    assert.deepEqual(list ? list[1].split(' · ') : [], all ? [] : approved)
+    assert.equal(text.includes('No circuits are approved'), !approved.length)
+    assert.equal(text.includes('All ' + routes.length + ' circuits support this option'), all)
+    if (approved.length && !all) assert.ok(text.includes(approved.length + ' of ' + routes.length + ' circuits'))
+  }
+  const names = routes.map(course => course.title[1])
+  check(trial, names.filter((_, i) => courseApproved(i)))
+  check(shadingCoverage(() => false), [])
+  check(shadingCoverage(i => i === 0 || i === names.length - 1), [names[0], names.at(-1)])
+  check(shadingCoverage(() => true), names)
 })
 
 test('generated pages link to real files and game screenshots in this checkout', () => {
