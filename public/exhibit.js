@@ -36,25 +36,24 @@ const pulse = (t, start, duration) => {
   return beat > 0 && beat < 1 ? Math.sin(Math.PI * beat) ** 2 : 0
 }
 
+// Optional course fields such as world must belong to this road alone.
+// Keep the geometry, without live race sites or equipment in the garage.
+function previewRoad({ id, circuit, length, bend, height, direction, world }) {
+  return {
+    id, circuit, length, bend, height, direction, world,
+    objects: [], schedule: [], weather: [], rings: [], gaps: [],
+    forks: [], voyages: [], perils: [], tunnels: [], zones: [],
+  }
+}
+
 // Film the actual race model on its chosen circuit. No live opponents,
 // collisions, pickups or weather can interrupt the driver's introduction.
 export function previewKart(w, driver, config, now, aspect, partner) {
   if (!w) {
     w = createGame(145, { ...config, laps: 1 }, [driver])
     w.players.length = 1
-    for (const key of [
-      'objects',
-      'schedule',
-      'weather',
-      'rings',
-      'gaps',
-      'forks',
-      'voyages',
-      'perils',
-      'tunnels',
-      'zones',
-    ])
-      w.track[key] = []
+    w.living = undefined
+    w.track = previewRoad(w.track)
     w.last = now
     w.elapsed = 0
     w.phase = 0
@@ -66,7 +65,7 @@ export function previewKart(w, driver, config, now, aspect, partner) {
     w.circuit = config.circuit
     w.route = config.route
     w.direction = config.direction
-    w.track = { ...w.track, ...roadProfile(w.seed, w.circuit, 1, config) }
+    w.track = previewRoad(roadProfile(w.seed, w.circuit, 1, config))
     w.end = w.track.length
   }
   const p = w.players[0]
