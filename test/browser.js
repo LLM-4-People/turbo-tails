@@ -78,12 +78,19 @@ const cli = uhd ? null : parseBrowserArgs(argv)
 const errors = []
 let stylesChecked = false
 let browser, server, url, close
-const page = (mobile, canvasOnly) => openPage({ mobile, canvasOnly })
 // Keep the real CSS viewport, pointer targets and WebGL renderer. Menu and
-// graphics journeys cost half the native pixels and long race journeys a
-// quarter on software WebGL. UHD checks keep their own view.
+// Canvas-only journeys cost a quarter of the native pixels, graphics half and
+// long race journeys an eighth on software WebGL. UHD checks keep their own view.
 const baseScale = 0.5
-const raceScale = 0.25
+const menuScale = 0.25
+const raceScale = 0.125
+const page = (mobile, canvasOnly) => openPage({
+  mobile,
+  canvasOnly,
+  deviceScaleFactor: canvasOnly ? menuScale : baseScale,
+})
+// Orbit reads fixed pixel coordinates, so its WebGL and Canvas runs stay at 0.5.
+const orbitPage = (mobile, canvasOnly) => openPage({ mobile, canvasOnly, deviceScaleFactor: baseScale })
 const racePage = options => openPage({ ...options, deviceScaleFactor: raceScale })
 async function openPage({ mobile = false, canvasOnly = false, deviceScaleFactor = baseScale, meter = false, clock = 0 }) {
   const p = await frenchPage(browser, {
@@ -102,6 +109,24 @@ async function openPage({ mobile = false, canvasOnly = false, deviceScaleFactor 
     if (r.status() >= 400) errors.push(r.url())
   })
   await observeSession(p, uhd?.seed)
+  // Remove CSS/WAAPI motion waits so clicks land on settled controls, while
+  // keeping finish callbacks (stage reveal, route wipe, confetti cleanup).
+  await p.addInitScript(() => {
+    const style = document.createElement('style')
+    style.textContent =
+      '*,*::before,*::after{animation-duration:0s !important;animation-delay:0s !important;' +
+      'transition-duration:0s !important;transition-delay:0s !important}' +
+      '#retry:not([data-failed]){animation-duration:0s !important;animation-delay:20s !important}'
+    const attach = () => (document.head || document.documentElement)?.append(style)
+    if (document.documentElement) attach()
+    else document.addEventListener('DOMContentLoaded', attach, { once: true })
+    const animate = Element.prototype.animate
+    Element.prototype.animate = function (keyframes, options) {
+      if (typeof options === 'number') options = 0
+      else if (options) options = { ...options, duration: 0, delay: 0 }
+      return animate.call(this, keyframes, options)
+    }
+  })
   if (uhd) await prepareProfile(p, { options: { racers: uhd.racers }, settings: { definition: nativeDefinition() } })
   else await p.addInitScript(observeGlyphs, glyphs)
   if (meter) await p.addInitScript((bankThreshold) => {
@@ -321,7 +346,9 @@ async function editCup(p) {
   await go(p, 'playlist-single')
 }
 async function split() {
-  await savedRacers()
+  await Promise.all([savedRacers(), splitRace()])
+}
+async function splitRace() {
   const p = await racePage({ mobile: true, meter: true, clock: 250 })
   await p.evaluate(() => {
     devices.push(pad(0),null,{...pad(2),id:'Xbox Series'})
@@ -496,6 +523,8 @@ async function solo() {
   await go(p, 'settings')
   await go(p, 'set-music')
   assert.equal(await p.evaluate(() => game().settings.music), false)
+  // Center the kart between manual inputs so the short lap finishes faster.
+  await p.evaluate(() => { game().settings.aids[0].steeringAssist = 2 })
   await go(p, 'back')
   await setup(p)
   await checkRaceSurface(p)
@@ -599,28 +628,32 @@ async function checkRoomLaunch(p, slot) {
   return seed
 }
 async function network() {
-  const host = await racePage(),
-    join = await racePage({ mobile: true })
-  await go(join, 'language')
-  await go(join, 'language-es')
-  await wait(join, 'home')
-  // Require a held pedal. Automatic gas could conceal a missed press.
-  await go(join, 'settings')
-  await go(join, 'tab-controls')
-  await go(join, 'set-touchGas')
-  await go(join, 'back')
-  assert.equal(await join.evaluate(() => game().settings.touchGas), false)
-  await go(host, 'multi')
-  await go(host, 'host')
-  await host.fill('#name', 'Loup')
-  await go(host, 'pick-laps-0')
-  await go(host, 'browse-circuit')
-  await go(host, 'pick-circuit-0')
-  await go(host, 'pick-power-2')
-  await go(host, 'launch')
-  await wait(host, 'room')
-  const code = await host.innerText('.code')
-  await go(join, 'multi')
+  const [host, join] = await Promise.all([racePage(), racePage({ mobile: true })])
+  const hostSetup = (async () => {
+    await go(host, 'multi')
+    await go(host, 'host')
+    await host.fill('#name', 'Loup')
+    await go(host, 'pick-laps-0')
+    await go(host, 'browse-circuit')
+    await go(host, 'pick-circuit-0')
+    await go(host, 'pick-power-2')
+    await go(host, 'launch')
+    await wait(host, 'room')
+    return host.innerText('.code')
+  })()
+  const joinSetup = (async () => {
+    await go(join, 'language')
+    await go(join, 'language-es')
+    await wait(join, 'home')
+    // Require a held pedal. Automatic gas could conceal a missed press.
+    await go(join, 'settings')
+    await go(join, 'tab-controls')
+    await go(join, 'set-touchGas')
+    await go(join, 'back')
+    assert.equal(await join.evaluate(() => game().settings.touchGas), false)
+    await go(join, 'multi')
+  })()
+  const [, code] = await Promise.all([joinSetup, hostSetup])
   await join.fill('#code', code)
   await go(join, 'join')
   await join.fill('#name', 'Ours')
@@ -648,17 +681,13 @@ async function network() {
       p.waitForFunction(() => game().screen === 'results', null, { timeout: 85000 })
     )
   )
-  const result = await snap(host)
+  const [result, joined] = await Promise.all([snap(host), snap(join)])
   assert.ok(result[0].finish > 0 && result[1].finish > 0)
-  assert.deepEqual(result, await snap(join))
-  await join.mouse.up()
-  await host.keyboard.up('ArrowUp')
-  await go(host, 'return')
-  await go(join, 'return')
-  await go(host, 'start')
-  await wait(join, 'race')
-  await host.close()
-  await join.waitForFunction(() => game().world.players[0].bot)
+  assert.deepEqual(result, joined)
+  await Promise.all([join.mouse.up(), host.keyboard.up('ArrowUp')])
+  await Promise.all([go(host, 'return'), go(join, 'return')])
+  await Promise.all([wait(join, 'race'), go(host, 'start')])
+  await Promise.all([host.close(), join.waitForFunction(() => game().world.players[0].bot)])
   await join.close()
   console.log(
     'Two browser sessions completed one room race, identical results, rematch and bot takeover passed'
@@ -667,9 +696,14 @@ async function network() {
 async function graphics(shard) {
   const shardCircuits = [...circuits.keys()].filter(circuit =>
     !shard || circuit % shard.total === shard.index - 1)
+  // Fixed non-circuit checks run once across the shard matrix: shard 1 runs
+  // the in-page checks and shard 2 the separate pickup/Canvas pages (a single
+  // shard or no --graphics-shard runs both). Circuit checks stay on their shard.
+  const fixed = !shard || shard.total === 1 || shard.index === 1
+  const auxiliary = !shard || shard.total === 1 || shard.index === 2
   const p = await page()
-  await p.evaluate(pickupVisibility)
-  const results = await p.evaluate(async (shardCircuits) => {
+  if (auxiliary) await p.evaluate(pickupVisibility)
+  const results = await p.evaluate(async ({ shardCircuits, fixed }) => {
     const { render, loadScene } = game().graphics
     await loadScene()
     const { createGame, step } = await import('/game.js')
@@ -688,7 +722,7 @@ async function graphics(shard) {
         }
       return shades.size
     }
-    const { circuits } = await import('/track.js')
+    const { circuits, items, itemVerbs, tournis } = await import('/track.js')
     for (const circuit of shardCircuits) {
       const w = createGame(102 + circuit, { circuit, power: 2 }, [
         { skin: circuit, car: circuit },
@@ -720,57 +754,59 @@ async function graphics(shard) {
       for (let slot = 0; slot < 2; slot++)
         readings.push([gl.getError(), colors(pixels, canvas.width, slot * half, (slot + 1) * half)])
     }
-    const air = createGame(486, { circuit: 3, power: 2 }, [{ skin: 7, car: 7 }])
-    const launch = air.track.rings[0]
-    Object.assign(air.players[0], {
-      v: 74,
-      x: launch.x,
-      d: launch.d + 28,
-      jump: 226,
-      air: 274,
-      glide: 0,
-      rings: 1,
-      magnet: 26,
-    })
-    air.tick = 417
-    render(air, [0], {}, false)
-    if (!document.querySelector('#world')) throw Error('Gliding lost WebGL')
-    // Compare steering at a fixed tick, then advance the same driver
-    // through the pickup animation without changing the steering.
-    const { scatter } = await import('/challenges.js')
-    const race = createGame(812, { circuit: 0 }, [{}])
-    const driver = race.players[0]
-    race.tick = 546
-    Object.assign(driver, { v: 48, d: race.nextBall, x: 0 })
-    scatter(race)
-    Object.assign(race.ball, { d: driver.d + 17, x: 0.28, y: 0.85 })
     const gl = document.getElementById('world').getContext('webgl2')
-    const capture = (steer, tick) => {
-      race.tick = tick
-      Object.assign(driver, { steer, lateral: steer * 1.4 })
-      render(race, [0], {}, false)
-      const data = new Uint8Array(160 * 180 * 4)
-      gl.readPixels(
-        Math.floor(gl.canvas.width / 2) - 80,
-        Math.floor(gl.canvas.height * 0.12),
-        160,
-        180,
-        gl.RGBA,
-        gl.UNSIGNED_BYTE,
-        data
-      )
-      return data
-    }
     const different = (a, b) => a.reduce((n, x, i) => n + (Math.abs(x - b[i]) > 25), 0)
-    const yaw = different(capture(-1, 546), capture(1, 546))
-    Object.assign(driver, { pickup: 546, item: 5 })
-    const pickup = different(capture(0, 546), capture(0, 562))
-    if (gl.getError() || yaw < 1000 || pickup < 400)
-      throw new Error('Unavailable chassis or pickup animation: ' + yaw + ' ' + pickup)
+    let air, race, driver, first
+    if (fixed) {
+      air = createGame(486, { circuit: 3, power: 2 }, [{ skin: 7, car: 7 }])
+      const launch = air.track.rings[0]
+      Object.assign(air.players[0], {
+        v: 74,
+        x: launch.x,
+        d: launch.d + 28,
+        jump: 226,
+        air: 274,
+        glide: 0,
+        rings: 1,
+        magnet: 26,
+      })
+      air.tick = 417
+      render(air, [0], {}, false)
+      if (!document.querySelector('#world')) throw Error('Gliding lost WebGL')
+      // Compare steering at a fixed tick, then advance the same driver
+      // through the pickup animation without changing the steering.
+      const { scatter } = await import('/challenges.js')
+      race = createGame(812, { circuit: 0 }, [{}])
+      driver = race.players[0]
+      race.tick = 546
+      Object.assign(driver, { v: 48, d: race.nextBall, x: 0 })
+      scatter(race)
+      Object.assign(race.ball, { d: driver.d + 17, x: 0.28, y: 0.85 })
+      const capture = (steer, tick) => {
+        race.tick = tick
+        Object.assign(driver, { steer, lateral: steer * 1.4 })
+        render(race, [0], {}, false)
+        const data = new Uint8Array(160 * 180 * 4)
+        gl.readPixels(
+          Math.floor(gl.canvas.width / 2) - 80,
+          Math.floor(gl.canvas.height * 0.12),
+          160,
+          180,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          data
+        )
+        return data
+      }
+      const yaw = different(capture(-1, 546), capture(1, 546))
+      Object.assign(driver, { pickup: 546, item: 5 })
+      const pickup = different(capture(0, 546), capture(0, 562))
+      if (gl.getError() || yaw < 1000 || pickup < 400)
+        throw new Error('Unavailable chassis or pickup animation: ' + yaw + ' ' + pickup)
+    }
     // Match pose and seed between comparisons. Read the scene without the HUD.
     const { sky, water, glacier, express, scenic, reformTick } = await import('/branches.js')
     const { rain, sandstorm, frost, blizzard, fire, fog } = await import('/weather.js')
-    const { cameraRoll, replayAt, showLength } = await import('/replay.js')
     const c = overlay.getContext('2d')
     const split = [0, 1]
     const draw = (w, { local = [0], reel, fallback = false } = {}) => {
@@ -808,7 +844,6 @@ async function graphics(shard) {
         throw Error(label + ' had insufficient visual change (' + delta + ')')
     }
     const brightness = (a) => a.reduce((n, v, i) => n + (i % 4 === 3 ? 0 : v), 0) / (a.length * 0.75)
-    const { items, itemVerbs, tournis } = await import('/track.js')
     const { tossTicks, dizzyTicks } = await import('/fizz.js')
     function bonuses(fallback) {
       const w = createGame(61, { circuit: 0 }, [{}, {}])
@@ -949,71 +984,76 @@ async function graphics(shard) {
           throw Error('Missing tunnel exit bloom')
       }
     }
-    // Start the replay on the upper branch and finish it on the common road.
-    const last = createGame(541, { circuit: 0, laps: 1 }, [{}])
-    const tape = cameraRoll(last, [0])
-    last.tick = 310
-    Object.assign(last.players[0], { d: last.end - 92, v: 51, route: express, tether: false })
-    while (!last.done && last.tick < 510) {
-      step(last, [{ gas: 1 }])
-      tape.capture()
-    }
-    const [clip] = tape.cut()
-    if (!clip) throw Error('Missing finish clip')
-    const first = replayAt(last, clip, 0)
-    const photo = replayAt(last, clip, showLength)
-    const opening = draw(first.world, { reel: first })[0]
-    changed('Replay camera', opening, draw(first.world)[0], 0.05)
-    changed('Photo finish', opening, draw(photo.world, { reel: photo })[0], 0.08)
-    // A WebGL showroom frame has no HUD. It must erase every previous
-    // driver marker, panel and separator, then leave the overlay alone.
-    const { previewKart } = await import('/exhibit.js')
-    const preview = previewKart(null, driver, race, 0, overlay.width / overlay.height)
-    let cleared = 0
-    const clear = c.clearRect
-    c.clearRect = function (x, y, width, height) {
-      cleared += width * height
-      clear.call(this, x, y, width, height)
-    }
-    function showroom() {
-      cleared = 0
-      render(preview, [0], {}, false)
-      if (c.getImageData(0, 0, overlay.width, overlay.height).data.some(Boolean))
-        throw Error('Stale HUD on the showroom preview')
-    }
-    try {
-      render(race, [0], {}, false)
-      showroom()
-      if (!cleared || cleared >= overlay.width * overlay.height) throw Error('Expected a bounded HUD clear')
-      showroom()
-      if (cleared) throw Error('Repeated clear of an empty HUD')
-      bonuses(false)
-      showroom()
-      render(race, split, { hudScale: 125, mapScale: 140 }, false)
-      showroom()
-    } finally {
-      delete c.clearRect
+    if (fixed) {
+      const { cameraRoll, replayAt, showLength } = await import('/replay.js')
+      // Start the replay on the upper branch and finish it on the common road.
+      const last = createGame(541, { circuit: 0, laps: 1 }, [{}])
+      const tape = cameraRoll(last, [0])
+      last.tick = 310
+      Object.assign(last.players[0], { d: last.end - 92, v: 51, route: express, tether: false })
+      while (!last.done && last.tick < 510) {
+        step(last, [{ gas: 1 }])
+        tape.capture()
+      }
+      const [clip] = tape.cut()
+      if (!clip) throw Error('Missing finish clip')
+      first = replayAt(last, clip, 0)
+      const photo = replayAt(last, clip, showLength)
+      const opening = draw(first.world, { reel: first })[0]
+      changed('Replay camera', opening, draw(first.world)[0], 0.05)
+      changed('Photo finish', opening, draw(photo.world, { reel: photo })[0], 0.08)
+      // A WebGL showroom frame has no HUD. It must erase every previous
+      // driver marker, panel and separator, then leave the overlay alone.
+      const { previewKart } = await import('/exhibit.js')
+      const preview = previewKart(null, driver, race, 0, overlay.width / overlay.height)
+      let cleared = 0
+      const clear = c.clearRect
+      c.clearRect = function (x, y, width, height) {
+        cleared += width * height
+        clear.call(this, x, y, width, height)
+      }
+      function showroom() {
+        cleared = 0
+        render(preview, [0], {}, false)
+        if (c.getImageData(0, 0, overlay.width, overlay.height).data.some(Boolean))
+          throw Error('Stale HUD on the showroom preview')
+      }
+      try {
+        render(race, [0], {}, false)
+        showroom()
+        if (!cleared || cleared >= overlay.width * overlay.height) throw Error('Expected a bounded HUD clear')
+        showroom()
+        if (cleared) throw Error('Repeated clear of an empty HUD')
+        bonuses(false)
+        showroom()
+        render(race, split, { hudScale: 125, mapScale: 140 }, false)
+        showroom()
+      } finally {
+        delete c.clearRect
+      }
     }
     // Simulate a driver rejecting a new target on resize. Both seats
     // must be repainted immediately and retain a balanced drawing stack.
     gl.checkFramebufferStatus = () => gl.FRAMEBUFFER_INCOMPLETE_ATTACHMENT
     overlay.width = 836
     overlay.height = 440
-    render(race, [0, 1], {}, false)
-    if (
-      document.querySelector('#world') ||
-      !c.getTransform().isIdentity ||
-      [42, 688].some((x) => c.getImageData(x, 4, 1, 1).data[3] !== 255)
-    )
-      throw Error('Lost split viewport after GPU failure')
-    const branches = createGame(14, { circuit: 0, laps: 1 }, [{}, {}])
-    branches.tick = 455
-    diverge(branches)
-    const [upper, lower] = draw(branches, { local: split, fallback: true })
-    changed('Canvas routes', upper, lower, 0.05)
-    bonuses(true)
-    draw(first.world, { reel: first, fallback: true })
-    render(air, [0], {}, false)
+    if (fixed) {
+      render(race, [0, 1], {}, false)
+      if (
+        document.querySelector('#world') ||
+        !c.getTransform().isIdentity ||
+        [42, 688].some((x) => c.getImageData(x, 4, 1, 1).data[3] !== 255)
+      )
+        throw Error('Lost split viewport after GPU failure')
+      const branches = createGame(14, { circuit: 0, laps: 1 }, [{}, {}])
+      branches.tick = 455
+      diverge(branches)
+      const [upper, lower] = draw(branches, { local: split, fallback: true })
+      changed('Canvas routes', upper, lower, 0.05)
+      bonuses(true)
+      draw(first.world, { reel: first, fallback: true })
+      render(air, [0], {}, false)
+    }
     for (const circuit of shardCircuits) {
       const w = createGame(281, { circuit, power: 2 }, [{ skin: 7, car: 7 }])
       for (const tick of [-331, 425]) {
@@ -1024,31 +1064,33 @@ async function graphics(shard) {
       }
     }
     return readings
-  }, shardCircuits)
+  }, { shardCircuits, fixed })
   assert.ok(
     results.length === 2 * shardCircuits.length && results.every(([err, shades]) => !err && shades > 300),
     JSON.stringify(results)
   )
   await p.close()
-  const fallback = await page(false,true)
-  await setup(fallback)
-  await fallback.keyboard.down('ArrowUp')
-  await fallback.waitForFunction(() => game().world.tick > -158)
-  await fallback.keyboard.up('ArrowUp')
-  assert.equal(
-    await fallback.evaluate(
-      () =>
-        !document.querySelector('#world') &&
-        document.querySelector('#race').getContext('2d').getImageData(100, 100, 1, 1).data[3] === 255
-    ),
-    true
-  )
-  await fallback.close()
+  if (auxiliary) {
+    const fallback = await page(false,true)
+    await setup(fallback)
+    await fallback.keyboard.down('ArrowUp')
+    await fallback.waitForFunction(() => game().world.tick > -158)
+    await fallback.keyboard.up('ArrowUp')
+    assert.equal(
+      await fallback.evaluate(
+        () =>
+          !document.querySelector('#world') &&
+          document.querySelector('#race').getContext('2d').getImageData(100, 100, 1, 1).data[3] === 255
+      ),
+      true
+    )
+    await fallback.close()
+  }
   console.log('Weather, routes, recovery, tunnels, replay, split views and Canvas fallback passed')
 }
 const suiteRunners = {
   graphics: () => graphics(cli.graphicsShard),
-  orbit: () => orbitCanvasBrowser({ page }),
+  orbit: () => orbitCanvasBrowser({ page: orbitPage }),
   pad: () => padBrowser({ page, go, wait }),
   preferences: () => preferencesBrowser({ page, go, wait }),
   reports: () => reportsBrowser({ page, go, wait }),

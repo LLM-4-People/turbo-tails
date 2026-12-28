@@ -90,14 +90,13 @@ async function teamScore(p, slot) {
 }
 
 async function onlineTeam({ page, go, wait }) {
-  const host = await page()
-  const guest = await page({ mobile: true })
+  const [host, guest] = await Promise.all([page(), page({ mobile: true })])
   const clients = [host, guest]
   try {
-    for (const p of clients) {
+    await Promise.all(clients.map(async p => {
       await observeObjective(p, tr(hudTeam, 1))
       await go(p, 'multi')
-    }
+    }))
     await go(host, 'host')
     const circuit = await selectRace(host, go, 'tiny', 'leapfrog')
     await wait(host, 'room')
