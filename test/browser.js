@@ -7,7 +7,7 @@ import { tiltBrowser } from './tilt-browser.js'
 import { padBrowser } from './pad-browser.js'
 import { bindingBrowser } from './bindings-browser.js'
 import { preferencesBrowser } from './preferences-browser.js'
-import { checkSplitStep, frenchPage, observeSession, pressTouchControl } from './page-session.js'
+import { accelerateClock, checkSplitStep, frenchPage, observeSession, pressTouchControl } from './page-session.js'
 import { glyphs, observeGlyphs } from './glyphs.js'
 import { sessionBrowser } from './session-browser.js'
 import { loadingBrowser } from './loading-browser.js'
@@ -23,20 +23,69 @@ import { cars, circuits, hz, pilots } from '../public/track.js'
 import { bankThreshold } from './bank-threshold.js'
 import { checkStyles } from './styles-browser.js'
 
-const uhd = uhdOptions(process.argv.slice(2))
-const { browser, server, url, close } = await browserSession()
+const suiteNames = [
+  'graphics', 'orbit', 'pad', 'preferences', 'reports', 'bindings', 'tilt', 'director',
+  'session', 'loading', 'selection', 'briefing', 'rules', 'expansion', 'split', 'solo', 'network',
+]
+const legacySuites = {
+  '--graphics': ['graphics', 'orbit'],
+  '--setup': ['session', 'loading', 'selection', 'briefing', 'rules', 'expansion'],
+  '--preferences': ['preferences', 'reports', 'bindings'],
+  '--pad': ['pad'],
+  '--tilt': ['tilt'],
+  '--director': ['director'],
+  '--reports': ['reports'],
+}
+function parseShard(value) {
+  const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(value)
+  const index = Number(match?.[1]), total = Number(match?.[2])
+  if (!match || !Number.isSafeInteger(index) || !Number.isSafeInteger(total) || index > total)
+    throw Error('Invalid --shard value: ' + value)
+  return { index, total }
+}
+function parseBrowserArgs(args) {
+  const chosen = new Set()
+  let explicit = false, list = false, webgl = false, shard
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (arg === '--list') list = true
+    else if (arg === '--webgl') webgl = true
+    else if (arg === '--suite' || arg.startsWith('--suite=')) {
+      const value = arg === '--suite' ? args[++i] : arg.slice(8)
+      if (!value) throw Error('--suite requires comma-separated names')
+      for (const name of value.split(',')) {
+        if (!suiteNames.includes(name)) throw Error('Unknown suite: ' + name)
+        chosen.add(name)
+      }
+      explicit = true
+    } else if (arg === '--shard' || arg.startsWith('--shard=')) {
+      if (shard) throw Error('Only one --shard is allowed')
+      const value = arg === '--shard' ? args[++i] : arg.slice(8)
+      if (!value) throw Error('--shard requires <index>/<total>')
+      shard = parseShard(value)
+    } else if (Object.hasOwn(legacySuites, arg)) {
+      for (const name of legacySuites[arg]) chosen.add(name)
+      explicit = true
+    } else throw Error('Unknown browser test argument: ' + arg)
+  }
+  const selected = explicit ? suiteNames.filter(name => chosen.has(name)) : [...suiteNames]
+  const suites = shard ? selected.filter((_, i) => i % shard.total === shard.index - 1) : selected
+  return { list, webgl, suites }
+}
+const argv = process.argv.slice(2)
+const uhd = uhdOptions(argv)
+const cli = uhd ? null : parseBrowserArgs(argv)
 const errors = []
 let stylesChecked = false
-server.on('request', (req) => {
-  if (req.url.split('?')[0] === '/art/social.jpg') errors.push('Unexpected preview download')
-})
+let browser, server, url, close
 const page = (mobile, canvasOnly) => openPage({ mobile, canvasOnly })
-// Keep the real CSS viewport, pointer targets and WebGL renderer. The long
-// input journeys cost a quarter of the native pixels on software WebGL.
-// Graphics, fallback, device and UHD checks use the original page profile.
-const raceScale = 0.5
+// Keep the real CSS viewport, pointer targets and WebGL renderer. Menu and
+// graphics journeys cost half the native pixels and long race journeys a
+// quarter on software WebGL. UHD checks keep their own view.
+const baseScale = 0.5
+const raceScale = 0.25
 const racePage = options => openPage({ ...options, deviceScaleFactor: raceScale })
-async function openPage({ mobile = false, canvasOnly = false, deviceScaleFactor = 1, meter = false }) {
+async function openPage({ mobile = false, canvasOnly = false, deviceScaleFactor = baseScale, meter = false, clock = 0 }) {
   const p = await frenchPage(browser, {
     isMobile: mobile,
     hasTouch: mobile,
@@ -96,6 +145,7 @@ async function openPage({ mobile = false, canvasOnly = false, deviceScaleFactor 
       return key==='webgl2'?null:get.call(this,key,...args)
     }
   })
+  if (clock) await accelerateClock(p, clock)
   await p.goto(url)
   await p.waitForFunction(() => !!window.game)
   if (!stylesChecked) {
@@ -272,7 +322,7 @@ async function editCup(p) {
 }
 async function split() {
   await savedRacers()
-  const p = await racePage({ mobile: true, meter: true })
+  const p = await racePage({ mobile: true, meter: true, clock: 250 })
   await p.evaluate(() => {
     devices.push(pad(0),null,{...pad(2),id:'Xbox Series'})
     window.gasLabels=new Set()
@@ -442,7 +492,7 @@ async function waitForSoloReplay(p) {
   }
 }
 async function solo() {
-  const p = await racePage()
+  const p = await racePage({ clock: 250 })
   await go(p, 'settings')
   await go(p, 'set-music')
   assert.equal(await p.evaluate(() => game().settings.music), false)
@@ -618,8 +668,8 @@ async function graphics() {
     await loadScene()
     const { createGame, step } = await import('/game.js')
     const overlay = document.querySelector('#race')
-    overlay.width = 760
-    overlay.height = 440
+    overlay.width = 480
+    overlay.height = 264
     overlay.hidden = false
     document.querySelector('#home').hidden = true
     const readings = []
@@ -829,8 +879,8 @@ async function graphics() {
     }
     // Small fixed targets stay below the renderer's adaptive resolution floor.
     for (const circuit of circuits.keys()) {
-      overlay.width = circuit < 3 ? 480 : 264
-      overlay.height = circuit < 3 ? 264 : 480
+      overlay.width = circuit < 3 ? 320 : 176
+      overlay.height = circuit < 3 ? 176 : 320
       const w = createGame(13421 + circuit, { circuit, power: 2, laps: 3 }, [{}, {}])
       const { weather, tunnels } = w.track
       w.tick = 541
@@ -976,7 +1026,9 @@ async function graphics() {
   await p.close()
   const fallback = await page(false,true)
   await setup(fallback)
+  await fallback.keyboard.down('ArrowUp')
   await fallback.waitForFunction(() => game().world.tick > -158)
+  await fallback.keyboard.up('ArrowUp')
   assert.equal(
     await fallback.evaluate(
       () =>
@@ -988,45 +1040,41 @@ async function graphics() {
   await fallback.close()
   console.log('Weather, routes, recovery, tunnels, replay, split views and Canvas fallback passed')
 }
-async function setupChecks() {
-  await sessionBrowser({ page, go })
-  await loadingBrowser({page,go,wait})
-  await selectionBrowser({page,go,wait})
-  await briefingBrowser({page,go,wait})
-  await raceRulesBrowser({page,go,wait})
-  await expansionBrowser({ page: racePage, go, wait })
+const suiteRunners = {
+  graphics: () => graphics(),
+  orbit: () => orbitCanvasBrowser({ page }),
+  pad: () => padBrowser({ page, go, wait }),
+  preferences: () => preferencesBrowser({ page, go, wait }),
+  reports: () => reportsBrowser({ page, go, wait }),
+  bindings: () => bindingBrowser({ page, go, wait }),
+  tilt: () => tiltBrowser({ page, go, wait }),
+  director: () => replayBrowser({ page, go, wait }, cli.webgl),
+  session: () => sessionBrowser({ page, go }),
+  loading: () => loadingBrowser({ page, go, wait }),
+  selection: () => selectionBrowser({ page, go, wait }),
+  briefing: () => briefingBrowser({ page, go, wait }),
+  rules: () => raceRulesBrowser({ page, go, wait }),
+  expansion: () => expansionBrowser({ page: racePage, go, wait }),
+  split: () => split(),
+  solo: () => solo(),
+  network: () => network(),
 }
-async function settingsChecks() {
-  const api = { page, go, wait }
-  await preferencesBrowser(api)
-  await reportsBrowser(api)
-  await bindingBrowser(api)
-}
-try {
-  if (uhd) await uhdBrowser({ page, go, wait, errors }, uhd)
-  else if (process.argv.includes('--reports')) await reportsBrowser({ page, go, wait })
-  else if (process.argv.includes('--director')) await replayBrowser({ page, go, wait }, process.argv.includes('--webgl'))
-  else if (process.argv.includes('--tilt')) await tiltBrowser({ page, go, wait })
-  else if (process.argv.includes('--setup')) await setupChecks()
-  else if (process.argv.includes('--pad')) await padBrowser({ page, go, wait })
-  else if (process.argv.includes('--preferences')) await settingsChecks()
-  else {
-    await graphics()
-    await orbitCanvasBrowser({ page })
-    if (!process.argv.includes('--graphics')) {
+async function runBrowserTests() {
+  ;({ browser, server, url, close } = await browserSession())
+  server.on('request', (req) => {
+    if (req.url.split('?')[0] === '/art/social.jpg') errors.push('Unexpected preview download')
+  })
+  try {
+    if (uhd) await uhdBrowser({ page, go, wait, errors }, uhd)
+    else {
       // Each scenario owns one software GPU. The multiplayer scenario runs both
       // browsers together and verifies that the server and both clients agree.
-      await padBrowser({ page, go, wait })
-      await settingsChecks()
-      await tiltBrowser({ page, go, wait })
-      await replayBrowser({ page, go, wait })
-      await setupChecks()
-      await split()
-      await solo()
-      await network()
+      for (const name of cli.suites) await suiteRunners[name]()
     }
+    assert.deepEqual(errors, [])
+  } finally {
+    await close()
   }
-  assert.deepEqual(errors, [])
-} finally {
-  await close()
 }
+if (cli?.list) console.log(suiteNames.join('\n'))
+else await runBrowserTests()
