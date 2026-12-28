@@ -84,7 +84,17 @@ function invitation(req, server, override, maxLinks) {
   return [...candidates]
 }
 
-export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiveReport, seedSource = newSeed, ...options } = {}) {
+export function makeServer({
+  key,
+  cert,
+  inviteOrigin,
+  siteOrigin,
+  client,
+  receiveReport,
+  seedSource = newSeed,
+  clock = { now: () => performance.now(), setTimeout, clearTimeout, setInterval, clearInterval },
+  ...options
+} = {}) {
   checkTls(key, cert)
   const limits = runtimeLimits(options)
   const { slotsPerTick, messageBurst, maxRooms } = limits
@@ -170,7 +180,7 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
       launchSeat(s, s.slot)
       send(s, { ...room.start, slot: s.slot })
     }
-    room.nextTick = firstTick(performance.now())
+    room.nextTick = firstTick(clock.now())
     room.inputs = []
   }
   // Encoding finishes synchronously. Rooms of equal size share one set
@@ -320,7 +330,7 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
     room.recovering = room.reserves.size
     if (room.public && watching.size) {
       if (relist) listing = null
-      refresh ??= setTimeout(() => {
+      refresh ??= clock.setTimeout(() => {
         refresh = null
         const list = directory()
         for (const s of watching.keys()) advertise(s, list)
@@ -372,9 +382,9 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
   }
   function wakeAt(due) {
     if (closed || due >= scheduled) return
-    if (scheduled < Infinity) clearTimeout(ticker)
+    if (scheduled < Infinity) clock.clearTimeout(ticker)
     scheduled = due
-    ticker = setTimeout(tick, Math.max(1, Math.ceil(due - performance.now())))
+    ticker = clock.setTimeout(tick, Math.max(1, Math.ceil(due - clock.now())))
   }
   function schedule(room) {
     const due = deadline(room)
@@ -382,14 +392,14 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
       active.add(room)
       wakeAt(due)
     } else if (active.delete(room) && !active.size) {
-      clearTimeout(ticker)
+      clock.clearTimeout(ticker)
       scheduled = Infinity
     }
   }
   function tick() {
     scheduled = Infinity
     let next = Infinity
-    const now = performance.now()
+    const now = clock.now()
     const slot = Math.floor(slotAt(now))
     for (const room of active) {
       const count = room.reserves.size
@@ -408,7 +418,7 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
     }
     wakeAt(next)
   }
-  const ping = setInterval(() => {
+  const ping = clock.setInterval(() => {
     for (const s of hub.clients) {
       if (!s.alive) s.terminate()
       else {
@@ -419,9 +429,9 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
   }, limits.pingMs)
   server.on('close', () => {
     closed = true
-    clearTimeout(ticker)
-    clearInterval(ping)
-    clearTimeout(refresh)
+    clock.clearTimeout(ticker)
+    clock.clearInterval(ping)
+    clock.clearTimeout(refresh)
     hub.close()
   })
   hub.on('connection', (s, req) => {
@@ -430,13 +440,13 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
     s.on('pong', () => (s.alive = true))
     s.on('error', () => s.terminate())
     let room,
-      last = performance.now(),
+      last = clock.now(),
       budget = messageBurst
     const fail = (code) => send(s, { type: 'error', code, error: roomErrors[code] })
     s.on('message', (data, binary) => {
       if (s.readyState !== WebSocket.OPEN) return
       if (watching.has(s)) return s.close(closeCode.policy)
-      const now = performance.now()
+      const now = clock.now()
       budget = Math.min(messageBurst, budget + (now - last) * messagesPerMs) - 1
       last = now
       if (budget < 0) return s.close(closeCode.policy)
@@ -612,7 +622,7 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
     })
     s.on('close', (code) => {
       if (watching.delete(s) && !watching.size) {
-        clearTimeout(refresh)
+        clock.clearTimeout(refresh)
         refresh = listing = null
       }
       if (!room) return
@@ -631,7 +641,7 @@ export function makeServer({ key, cert, inviteOrigin, siteOrigin, client, receiv
           profile: s.profile,
           points: s.points,
           ready: !room.game && s.ready,
-          expires: performance.now() + reconnectMs,
+          expires: clock.now() + reconnectMs,
         })
       if (!room.members.length && !room.reserves.size) rooms.delete(room.code)
       schedule(room)
