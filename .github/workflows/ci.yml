@@ -16,21 +16,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  lint:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Check workflows and shell scripts
-        run: |
-          docker run --rm --network none --read-only --workdir /work \
-            --volume "$GITHUB_WORKSPACE:/work:ro" --entrypoint sh \
-            rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 \
-            -ec 'actionlint .github/workflows/*.yml && shellcheck scripts/*.sh'
-
   checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -53,9 +38,11 @@ jobs:
           - name: audio
             command: node test/audio.test-browser.js
           - name: browser-graphics-1
-            command: node test/browser.js --suite graphics --graphics-shard 1/2
+            command: node test/browser.js --suite graphics --graphics-shard 1/3
           - name: browser-graphics-2
-            command: node test/browser.js --suite graphics --graphics-shard 2/2
+            command: node test/browser.js --suite graphics --graphics-shard 2/3
+          - name: browser-graphics-3
+            command: node test/browser.js --suite graphics --graphics-shard 3/3
           - name: browser-orbit
             command: node test/browser.js --suite orbit
           - name: browser-pad
@@ -77,8 +64,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Cache integrity-checked package downloads and recordings
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Checks only restore the inputs cache; the package job is the single
+      # cache writer so parallel jobs never race to upload the same entries.
+      - name: Restore integrity-checked package downloads and recordings
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ${{ runner.temp }}/inputs/npm/_cacache
@@ -127,6 +116,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Check workflows and shell scripts
+        run: |
+          docker run --rm --network none --read-only --workdir /work \
+            --volume "$GITHUB_WORKSPACE:/work:ro" --entrypoint sh \
+            rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 \
+            -ec 'actionlint .github/workflows/*.yml && shellcheck scripts/*.sh'
 
       - name: Cache integrity-checked package downloads and recordings
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -212,7 +208,7 @@ jobs:
           key: ci-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Dockerfile', 'scripts/ci-toolchain.sh', 'package-lock.json') }}
 
   verify:
-    needs: [lint, checks, package]
+    needs: [checks, package]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -223,12 +219,11 @@ jobs:
     steps:
       - name: Require every verification job to succeed
         env:
-          LINT_RESULT: ${{ needs.lint.result }}
           CHECKS_RESULT: ${{ needs.checks.result }}
           PACKAGE_RESULT: ${{ needs.package.result }}
         run: |
-          if [[ $LINT_RESULT != success || $CHECKS_RESULT != success || $PACKAGE_RESULT != success ]]; then
-            echo "Verification failed: lint=$LINT_RESULT checks=$CHECKS_RESULT package=$PACKAGE_RESULT"
+          if [[ $CHECKS_RESULT != success || $PACKAGE_RESULT != success ]]; then
+            echo "Verification failed: checks=$CHECKS_RESULT package=$PACKAGE_RESULT"
             exit 1
           fi
 
