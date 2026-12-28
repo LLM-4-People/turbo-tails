@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { channel, paths } from '../public/branches.js'
 import { cameraFor, raceView, rigs } from '../public/camera.js'
+import { environment } from '../public/environment.js'
+import { roadRow } from '../public/gpu.js'
 import { createGame } from '../public/game.js'
 import { sight } from '../public/track.js'
 
@@ -91,4 +93,24 @@ test('a row passing the axle retains its turn in the rear view', () => {
     for (let d = 221; d <= 229; d++)
       for (const x of [-8, 0, 8]) compare(a, b, d, x)
   }
+})
+
+test('road detail bands stay anchored to the track through camera yaw', () => {
+  const w = createGame(53, { circuit: 4, laps: 1 }, [{}])
+  w.tick = 100
+  const rows = (yaw) => {
+    const p = Object.assign(w.players[0], { x: 0, lateral: 0, d: 215, v: 48 })
+    const camera = cameraFor(w.track, p)
+    camera.chase = { mix: rigs[0], x: yaw, field: 1 }
+    const view = raceView(w, p, camera, 1280, 0)
+    view.layout = environment(w.track, w.seed)
+    const out = []
+    for (let d = 80; d <= 360; d++) {
+      const row = roadRow(view, d)
+      out.push([row.paint, row.detail, row.profile, row.height])
+    }
+    return out
+  }
+  const base = rows(0)
+  for (const yaw of [.4, 2.4, Math.PI]) assert.deepEqual(rows(yaw), base)
 })

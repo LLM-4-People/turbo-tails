@@ -225,6 +225,7 @@ test('terrain grain follows sloping banks across both mouths of every terrain ch
     const world = {
       start: z - 3, end: z + 3, layout, sea: compact ? -9 : -3, sideLimit: Infinity, compact,
       frame: d => ({ z: d - z + 8, x: 0, y: 0, c: 1, s: 0 }),
+      distance: d => d - z + 8,
       at: (d, x, y = 0) => [x, y, d],
     }
     const edge = []
@@ -263,6 +264,7 @@ test('both shoulders share their profile, lighting and fixed anchors through det
     const world = {
       compact, start, end: start + 6, layout, sea: -2, sideLimit: Infinity,
       frame: d => ({ z: z(d) }),
+      distance: d => z(d),
       at: (d, x, y = 0) => [x, y, z(d)],
     }
     const near = new Set(), far = new Set()
@@ -330,6 +332,7 @@ test('a broadside strip skips work without losing a face inside the shadow margi
       orbit, compact: false, start: -120, end: 81, layout, sea: -2,
       radius: 10, eye: 3, plane: [-3, 0, 0], sin: 1, sideLimit: .42,
       frame: d => ({ x: 58 - d, z: 10 }),
+      distance: () => 10,
       at: (d, x, y = 0) => [58 - d, y, 10 + x],
     }
     const visible = []

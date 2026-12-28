@@ -1109,11 +1109,11 @@ const distant = plain.map(i => i === 1 ? 0 : i === 5 || i === 6 ? 7 : i)
 
 // Resolve detail at the row, never the cell. Adjacent cells share the
 // same geometry and lighting coordinates even when looking backwards.
-function roadRow({ at, layout, sea, frame, compact, coilRoad }, d, row = [], skipRails) {
+export function roadRow({ at, layout, sea, distance, compact, coilRoad }, d, row = [], skipRails) {
   const section = layout.edge
   const level = bankLevel(layout, d)
   // Blend the paint into the broad panels before folding the small faces.
-  const remaining = (compact ? 102 : 134) - frame(d).z
+  const remaining = (compact ? 102 : 134) - distance(d)
   const phase = remaining / 18
   row.paint = smooth(phase - 1)
   row.post = smooth(phase * .5)

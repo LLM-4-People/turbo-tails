@@ -456,8 +456,12 @@ export function projector(w, p, camera, lens, viewport, rise, view, rig, pool) {
   const across = -bank * cos - grade * sin
   const along = grade * cos - bank * sin
   const coilRoad = magnetic ? magneticRoad(w, at) : undefined
+  // Distance from the lens along the deck, independent of the camera yaw.
+  // Render detail can follow the road itself rather than the view direction.
+  const span = track.length / 2
+  const distance = d => radius + Math.abs(mod(d - p.d + span, track.length) - span)
   return {
-    ...bounds, at: coilRoad?.at ?? at, vergeAt, frame, offset, bend, bankLimit, extra: line?.extra,
+    ...bounds, at: coilRoad?.at ?? at, vergeAt, frame, offset, distance, bend, bankLimit, extra: line?.extra,
     sphere, coilRoad, coil,
     lens, rear, radius, eye, yaw, aim, orbitYaw, sin, cos, orbit, braking,
     plane: [-eye - along * radius - (bank + across) * bias, across, along],

@@ -30,8 +30,12 @@ export function rebound(m, end) {
   const spring = Math.min(p.route === water ? 0.16 : 0.36, 0.07 + normal * 0.024) * (1 - 0.48 * cushion)
   const impulse = normal * (1 + spring)
   const friction = (p.shield ? 0 : kartSpecs[p.car].railFriction) * (1 - 0.63 * cushion)
+  // Sustained contact with the rail scrubs far more speed than a single
+  // glance. Brief brushes of a few ticks still keep their momentum.
+  const rub = (p.rail = (p.rail || 0) + 1)
+  const wear = 1 + Math.max(0, Math.min(rub - 23, 120)) * 0.3
   // Avoid pinning a slow starter against the wall while they turn out.
-  const drag = Math.min(friction * impulse, Math.max(0, forward - 21 * power))
+  const drag = Math.min(friction * impulse * wear, Math.max(0, forward - 21 * power))
   m.distance = Math.max(0, m.distance - remaining * drag * m.stride)
   m.x = side * (1 - excess * spring)
   p.lateral *= -spring
