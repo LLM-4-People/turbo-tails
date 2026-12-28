@@ -30,6 +30,14 @@ export async function pressTouchControl(p, key) {
   await p.locator('#touch [data-action=' + key + '].down').waitFor({ state: 'visible' })
 }
 
+export function parseShard(value, flag = '--shard') {
+  const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(value)
+  const index = Number(match?.[1]), total = Number(match?.[2])
+  if (!match || !Number.isSafeInteger(index) || !Number.isSafeInteger(total) || index > total)
+    throw Error('Invalid ' + flag + ' value: ' + value)
+  return { index, total }
+}
+
 // Skip profile edits when a test needs the shared circuit and rules.
 export async function advanceToRaceSetup(page, go) {
   await go(page, 'launch')

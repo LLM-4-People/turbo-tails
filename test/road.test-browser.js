@@ -1,8 +1,23 @@
 import assert from 'node:assert/strict'
-import { frenchPage, observeSession } from './page-session.js'
+import { frenchPage, observeSession, parseShard } from './page-session.js'
 import { checkLighting } from './lighting-browser.js'
 import { checkPavement } from './world-material.js'
 import { browserSession } from '../scripts/browser-session.js'
+
+function parseArgs(args) {
+  let shard
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (arg === '--shard' || arg.startsWith('--shard=')) {
+      if (shard) throw Error('Only one --shard is allowed')
+      const value = arg === '--shard' ? args[++i] : arg.slice(8)
+      if (!value) throw Error('--shard requires <index>/<total>')
+      shard = parseShard(value)
+    } else throw Error('Unknown road test argument: ' + arg)
+  }
+  return { shard }
+}
+const { shard } = parseArgs(process.argv.slice(2))
 
 // Replace just the ground program's reflected radiance. Changing the colour
 // must affect actual rain, ice and water, but leave the dry carriageway alone.
@@ -80,7 +95,7 @@ void main(){
 
   await checkLighting(p)
   await checkPavement(p)
-  const samples = await p.evaluate(async () => {
+  const samples = await p.evaluate(async (shard) => {
     const { render, loadScene } = game().graphics
     const { createGame } = await import('/game.js')
     const { circuits, biomeFor } = await import('/track.js')
@@ -113,7 +128,10 @@ void main(){
       return viewport.call(this, x, y, width, height)
     }
     const samples = []
+    let sampleIndex = 0
     function check(circuit, name, wet, mirror, type = 0, { patch, tunnel, frozen, rescue = 0, slow = false } = {}) {
+      const index = sampleIndex++
+      if (shard && index % shard.total !== shard.index - 1) return
       const w = createGame(345634 + circuit, { circuit, laps: 3 }, [{}])
       w.tick = 541
       Object.assign(w.players[0], { d: 90, x: 0, v: rescue ? 0 : 65, rescue })
@@ -186,7 +204,7 @@ void main(){
     check(4, 'fire', false, false, fire)
     check(0, 'sheltered rain', false, true, rain, { tunnel: true })
     return samples
-  })
+  }, shard ?? null)
   // With the camera and race clock fixed, a fully submerged kart must
   // leave exactly the same mirror as a kart that has faded out entirely.
   const submerged = await p.evaluate(async () => {

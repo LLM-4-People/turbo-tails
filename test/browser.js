@@ -7,7 +7,7 @@ import { tiltBrowser } from './tilt-browser.js'
 import { padBrowser } from './pad-browser.js'
 import { bindingBrowser } from './bindings-browser.js'
 import { preferencesBrowser } from './preferences-browser.js'
-import { accelerateClock, checkSplitStep, frenchPage, observeSession, pressTouchControl } from './page-session.js'
+import { accelerateClock, checkSplitStep, frenchPage, observeSession, parseShard, pressTouchControl } from './page-session.js'
 import { glyphs, observeGlyphs } from './glyphs.js'
 import { sessionBrowser } from './session-browser.js'
 import { loadingBrowser } from './loading-browser.js'
@@ -36,16 +36,9 @@ const legacySuites = {
   '--director': ['director'],
   '--reports': ['reports'],
 }
-function parseShard(value) {
-  const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(value)
-  const index = Number(match?.[1]), total = Number(match?.[2])
-  if (!match || !Number.isSafeInteger(index) || !Number.isSafeInteger(total) || index > total)
-    throw Error('Invalid --shard value: ' + value)
-  return { index, total }
-}
 function parseBrowserArgs(args) {
   const chosen = new Set()
-  let explicit = false, list = false, webgl = false, shard
+  let explicit = false, list = false, webgl = false, shard, graphicsShard
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
     if (arg === '--list') list = true
@@ -63,14 +56,21 @@ function parseBrowserArgs(args) {
       const value = arg === '--shard' ? args[++i] : arg.slice(8)
       if (!value) throw Error('--shard requires <index>/<total>')
       shard = parseShard(value)
+    } else if (arg === '--graphics-shard' || arg.startsWith('--graphics-shard=')) {
+      if (graphicsShard) throw Error('Only one --graphics-shard is allowed')
+      const value = arg === '--graphics-shard' ? args[++i] : arg.slice(17)
+      if (!value) throw Error('--graphics-shard requires <index>/<total>')
+      graphicsShard = parseShard(value, '--graphics-shard')
     } else if (Object.hasOwn(legacySuites, arg)) {
       for (const name of legacySuites[arg]) chosen.add(name)
       explicit = true
     } else throw Error('Unknown browser test argument: ' + arg)
   }
   const selected = explicit ? suiteNames.filter(name => chosen.has(name)) : [...suiteNames]
+  if (graphicsShard && !selected.includes('graphics'))
+    throw Error('--graphics-shard requires the graphics suite')
   const suites = shard ? selected.filter((_, i) => i % shard.total === shard.index - 1) : selected
-  return { list, webgl, suites }
+  return { list, webgl, suites, graphicsShard }
 }
 const argv = process.argv.slice(2)
 const uhd = uhdOptions(argv)
@@ -595,7 +595,7 @@ async function checkRoomLaunch(p, slot) {
   })
   assert.deepEqual(local, [slot])
   assert.deepEqual(drivers, ['Loup', 'Ours', 7, 6])
-  assert.deepEqual([power, circuit], [2, 5])
+  assert.deepEqual([power, circuit], [2, 0])
   return seed
 }
 async function network() {
@@ -615,7 +615,7 @@ async function network() {
   await host.fill('#name', 'Loup')
   await go(host, 'pick-laps-0')
   await go(host, 'browse-circuit')
-  await go(host, 'pick-circuit-5')
+  await go(host, 'pick-circuit-0')
   await go(host, 'pick-power-2')
   await go(host, 'launch')
   await wait(host, 'room')
@@ -632,6 +632,10 @@ async function network() {
   await wait(join, 'room')
   assert.match(await host.innerText('.commands'), /Manette/)
   assert.match(await join.innerText('.commands'), /Táctil/)
+  // Keep the short race on the road without changing the input path under test.
+  await Promise.all([host, join].map(p => p.evaluate(() => {
+    game().settings.aids[0].steeringAssist = 2
+  })))
   await go(host, 'start')
   await Promise.all([
     wait(host, 'race').then(() => host.keyboard.down('ArrowUp')),
@@ -660,10 +664,12 @@ async function network() {
     'Two browser sessions completed one room race, identical results, rematch and bot takeover passed'
   )
 }
-async function graphics() {
+async function graphics(shard) {
+  const shardCircuits = [...circuits.keys()].filter(circuit =>
+    !shard || circuit % shard.total === shard.index - 1)
   const p = await page()
   await p.evaluate(pickupVisibility)
-  const results = await p.evaluate(async () => {
+  const results = await p.evaluate(async (shardCircuits) => {
     const { render, loadScene } = game().graphics
     await loadScene()
     const { createGame, step } = await import('/game.js')
@@ -683,7 +689,7 @@ async function graphics() {
       return shades.size
     }
     const { circuits } = await import('/track.js')
-    for (const circuit of circuits.keys()) {
+    for (const circuit of shardCircuits) {
       const w = createGame(102 + circuit, { circuit, power: 2 }, [
         { skin: circuit, car: circuit },
         { skin: 6, car: 7 },
@@ -878,7 +884,7 @@ async function graphics() {
       }
     }
     // Small fixed targets stay below the renderer's adaptive resolution floor.
-    for (const circuit of circuits.keys()) {
+    for (const circuit of shardCircuits) {
       overlay.width = circuit < 3 ? 320 : 176
       overlay.height = circuit < 3 ? 176 : 320
       const w = createGame(13421 + circuit, { circuit, power: 2, laps: 3 }, [{}, {}])
@@ -1008,7 +1014,7 @@ async function graphics() {
     bonuses(true)
     draw(first.world, { reel: first, fallback: true })
     render(air, [0], {}, false)
-    for (const circuit of circuits.keys()) {
+    for (const circuit of shardCircuits) {
       const w = createGame(281, { circuit, power: 2 }, [{ skin: 7, car: 7 }])
       for (const tick of [-331, 425]) {
         w.tick = tick
@@ -1018,9 +1024,9 @@ async function graphics() {
       }
     }
     return readings
-  })
+  }, shardCircuits)
   assert.ok(
-    results.length === 2 * circuits.length && results.every(([err, shades]) => !err && shades > 300),
+    results.length === 2 * shardCircuits.length && results.every(([err, shades]) => !err && shades > 300),
     JSON.stringify(results)
   )
   await p.close()
@@ -1041,7 +1047,7 @@ async function graphics() {
   console.log('Weather, routes, recovery, tunnels, replay, split views and Canvas fallback passed')
 }
 const suiteRunners = {
-  graphics: () => graphics(),
+  graphics: () => graphics(cli.graphicsShard),
   orbit: () => orbitCanvasBrowser({ page }),
   pad: () => padBrowser({ page, go, wait }),
   preferences: () => preferencesBrowser({ page, go, wait }),

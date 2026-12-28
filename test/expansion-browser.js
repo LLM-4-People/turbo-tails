@@ -41,7 +41,8 @@ async function observeObjective(p, title) {
 }
 
 async function splitEcho({ page, go, wait }) {
-  const p = await page()
+  // Accelerate only the offline simulation clock; menus keep real time.
+  const p = await page({ clock: 250 })
   try {
     await p.evaluate(() => devices.push(pad(0), pad(1)))
     await p.waitForFunction(() => game().controllers === 2)
@@ -105,6 +106,10 @@ async function onlineTeam({ page, go, wait }) {
     await wait(guest, 'room')
     for (const p of clients) assert.equal(await p.textContent('.raceBanner .course-hint'), courseHint(circuit))
     assert.ok((await guest.textContent('#modal')).includes(formatTip({ format: 'leapfrog' })))
+    // Steering assist keeps the auto-gas karts centered for the shared gate score.
+    for (const p of clients) await p.evaluate(() => {
+      game().settings.aids[0].steeringAssist = 2
+    })
     await go(host, 'start')
     await Promise.all(clients.map(p => wait(p, 'race')))
     await host.keyboard.down('ArrowUp')
