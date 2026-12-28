@@ -3,6 +3,7 @@
 !package-lock.json
 !server.js
 !scripts/build.js
+!scripts/ci-toolchain.sh
 !scripts/client.js
 !scripts/delivery.js
 !scripts/messages.js
