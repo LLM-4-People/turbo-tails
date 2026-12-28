@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createGame, cleanInput, idle, step } from '../public/game.js'
+import { createGame, cleanInput, idle, racePlace, step } from '../public/game.js'
+import { createAssist } from '../public/assists.js'
 import { botInput, planLine } from '../public/pilot.js'
 import { hz, nearby, visibleObjects } from '../public/track.js'
 import { snapshot, restore } from '../public/protocol.js'
@@ -215,5 +216,24 @@ test('multiplayer snapshots carry the same adapted decisions across prediction f
     step(client, input)
     assert.equal(client.pace, server.pace)
     if (i % 4 === 3) restore(client, snapshot(server))
+  }
+})
+
+test('holding throttle without steering cannot win a level 0 race against adapting rivals', () => {
+  function place(circuit, steering) {
+    const w = createGame(circuit * 131, { circuit, laps: 1, level: 0, racers: 4 }, [{}])
+    const p = w.players[0]
+    const assist = createAssist()
+    const options = { autoGas: false, steeringAssist: 2 }
+    while (!w.done && w.tick < 60 * 60 * 3) {
+      const input = { ...idle, gas: 1 }
+      if (steering) assist(w, p, input, options, undefined, true)
+      step(w, [input])
+    }
+    return racePlace(w, 0)
+  }
+  for (const circuit of [0, 1]) {
+    assert.equal(place(circuit, true), 1)
+    assert.ok(place(circuit, false) > 1)
   }
 })

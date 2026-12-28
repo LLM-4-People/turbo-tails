@@ -144,7 +144,9 @@ export function adapt(w, humans) {
   let sum = 0,
     count = 0
   for (const p of humans) {
-    if (p.finish || p.rescue || p.stun || p.v < 6) continue
+    // Rivals match the pace a driver sets on the road, not the speed
+    // scrubbed away while scraping a rail.
+    if (p.finish || p.rescue || p.stun || p.v < 6 || Math.abs(p.x) > 0.9) continue
     sum += clamp((forwardSpeed(p) / powerScale[w.power] - 20) / 40, 0, 1)
     count++
   }

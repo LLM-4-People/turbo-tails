@@ -791,6 +791,7 @@ function advance(w, move, lead) {
   const previousX = p.x
   if (!p.route && w.track.world) guideShortcut(w, move)
   const edge = Math.abs(move.x)
+  let rubbing = false
   if ((overGap || (path && path.scale < 0.67)) && edge > 0.95) {
     move.x = clamp(move.x, -0.948, 0.948)
     p.lateral *= 0.57
@@ -811,6 +812,7 @@ function advance(w, move, lead) {
       signal(w, p, 'guard')
     }
     const impact = rebound(move, w.end)
+    rubbing = true
     if (impact === 'bank') {
       // Ploughing through powder costs speed but keeps the drift intact.
       // It must never grant immunity from the next trap.
@@ -827,6 +829,7 @@ function advance(w, move, lead) {
       signal(w, p, impact)
     }
   }
+  if (!rubbing) p.rail = 0
   p.x = move.x
   const distance = move.distance
   const destination = p.d + distance

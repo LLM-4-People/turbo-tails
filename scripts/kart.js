@@ -16,7 +16,7 @@ const layout = {
   rescue: [51], dazzle: [53], tether: [52, false], glide: pose(12, -1), landing: [34],
   trick: [54], spinAt: [55], twist: [56], item: [13], reserve: [14], spare: [15],
   pickup: [20], activeSince: [21], boxD: [32, -1], boxX: pose(33), finish: [22], draft: [23],
-  wake: [36], contact: [35], slip: [37], fx: [24, ''], stamp: [25, -999], immune: [26], terrain: [29, -1],
+  wake: [36], contact: [35], rail: [61], slip: [37], fx: [24, ''], stamp: [25, -999], immune: [26], terrain: [29, -1],
   lob: [58], target: [59], dizzy: [60],
 }
 
