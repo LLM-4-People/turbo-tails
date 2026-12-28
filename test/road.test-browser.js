@@ -8,7 +8,7 @@ import { browserSession } from '../scripts/browser-session.js'
 // must affect actual rain, ice and water, but leave the dry carriageway alone.
 const { browser, url, close } = await browserSession()
 try {
-  const p = await frenchPage(browser, { viewport: { width: 416, height: 234 } })
+  const p = await frenchPage(browser, { viewport: { width: 320, height: 180 } })
   await observeSession(p)
   await p.addInitScript(() => {
     const gl = WebGL2RenderingContext.prototype

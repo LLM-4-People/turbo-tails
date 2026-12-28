@@ -116,7 +116,6 @@ async function onlineTeam({ page, go, wait }) {
 }
 
 export async function expansionBrowser(api) {
-  await splitEcho(api)
-  await onlineTeam(api)
+  await Promise.all([splitEcho(api), onlineTeam(api)])
   console.log('Two-pad Echo objectives and shared online Leapfrog gate scores passed')
 }

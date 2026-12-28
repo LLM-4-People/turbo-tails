@@ -18,10 +18,24 @@ async function expectLanguage(page, code, mode = code) {
   checkPreviewText(await page.locator('head').innerHTML(), code)
 }
 
+// These pages verify language, DOM and delivery, not WebGL rendering.
+// Use the Canvas fallback so software GL does not delay the checks.
+function maskWebGL(page) {
+  return page.addInitScript(() => {
+    const get = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function (key, ...args) {
+      return key === 'webgl2' ? null : get.call(this, key, ...args)
+    }
+  })
+}
+
 // Exercise uninstrumented, production-only URLs including failures before
 // the first session exists. Each page has a fresh browser profile.
 export async function languageBrowser(browser, url) {
-  const page = await browser.newPage({ locale: 'es-MX', viewport: { width: 390, height: 844 }, hasTouch: true })
+  const page = await browser.newPage({
+    locale: 'es-MX', viewport: { width: 390, height: 844 }, deviceScaleFactor: 0.5, hasTouch: true,
+  })
+  await maskWebGL(page)
   const errors = [], packs = []
   const option = code => page.locator('#modal [data-go=language-' + code + ']')
   const open = () => page.locator('#language').tap()
@@ -92,7 +106,8 @@ export async function languageBrowser(browser, url) {
     await page.close()
   }
 
-  const offline = await browser.newPage({ locale: 'en-US' })
+  const offline = await browser.newPage({ locale: 'en-US', deviceScaleFactor: 0.5 })
+  await maskWebGL(offline)
   try {
     // Exercise both directions of a rolling update on an isolated socket.
     await offline.context().routeWebSocket('**' + racePath, socket => socket.onMessage(data => {
