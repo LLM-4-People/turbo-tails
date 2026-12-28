@@ -16,13 +16,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  verify:
+  lint:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    outputs:
-      site-id: ${{ steps.demo.outputs.artifact_id }}
-      artifact-id: ${{ steps.dist.outputs.artifact-id }}
-      artifact-digest: ${{ steps.dist.outputs.artifact-digest }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,6 +30,89 @@ jobs:
             --volume "$GITHUB_WORKSPACE:/work:ro" --entrypoint sh \
             rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 \
             -ec 'actionlint .github/workflows/*.yml && shellcheck scripts/*.sh'
+
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: unit
+            command: node --test --test-concurrency=4 test/*.test.js
+          - name: audit-assets
+            command: npm run verify:code && npm run docs:check && npm run assets:check -- all
+          - name: compiled
+            command: node test/compiled.test-browser.js
+          - name: road-audio
+            command: node test/road.test-browser.js && node test/audio.test-browser.js
+          - name: browser-graphics
+            command: node test/browser.js --suite graphics,orbit
+          - name: browser-pad
+            command: node test/browser.js --suite pad
+          - name: browser-settings
+            command: node test/browser.js --suite preferences,reports,bindings,tilt,director
+          - name: browser-setup
+            command: node test/browser.js --suite session,loading,selection,briefing,rules
+          - name: browser-expansion
+            command: node test/browser.js --suite expansion
+          - name: browser-split
+            command: node test/browser.js --suite split
+          - name: browser-solo
+            command: node test/browser.js --suite solo
+          - name: browser-network
+            command: node test/browser.js --suite network
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Cache integrity-checked package downloads and recordings
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/inputs/npm/_cacache
+            ${{ runner.temp }}/inputs/samples
+          key: inputs-${{ hashFiles('package-lock.json', 'scripts/sources.json', 'scripts/engine.js') }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cache-binary: false
+
+      - name: Build the cached CI toolchain image
+        env:
+          CACHE_TO: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          args=(--load --tag turbo-tails:ci --target ci-toolchain)
+          args+=(--cache-from 'type=gha,scope=ci-toolchain')
+          if [[ $CACHE_TO == true ]]; then
+            args+=(--cache-to 'type=gha,mode=max,scope=ci-toolchain')
+          fi
+          docker buildx build "${args[@]}" .
+
+      - name: Run ${{ matrix.name }}
+        env:
+          COMMAND: ${{ matrix.command }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/inputs" node_modules dist
+          docker run --rm --init --shm-size 1g --env CI --workdir /work \
+            --volume "$GITHUB_WORKSPACE:/work:ro" --volume /work/node_modules \
+            --volume "$RUNNER_TEMP/inputs:/inputs" \
+            --volume "$GITHUB_WORKSPACE/dist:/work/dist" \
+            turbo-tails:ci bash scripts/ci-verify.sh bash -c "$COMMAND"
+
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      site-id: ${{ steps.demo.outputs.artifact_id }}
+      artifact-id: ${{ steps.dist.outputs.artifact-id }}
+      artifact-digest: ${{ steps.dist.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Cache integrity-checked package downloads and recordings
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -50,17 +129,32 @@ jobs:
         id: site
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
-      - name: Verify and build with the production Node toolchain
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cache-binary: false
+
+      - name: Build the cached CI toolchain image
+        env:
+          CACHE_TO: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          args=(--load --tag turbo-tails:ci --target ci-toolchain)
+          args+=(--cache-from 'type=gha,scope=ci-toolchain')
+          if [[ $CACHE_TO == true ]]; then
+            args+=(--cache-to 'type=gha,mode=max,scope=ci-toolchain')
+          fi
+          docker buildx build "${args[@]}" .
+
+      - name: Build the verified release and demo export
         env:
           PAGES_URL: ${{ steps.site.outputs.base_url }}
         run: |
-          docker build --target toolchain --tag turbo-tails:toolchain .
           mkdir -p "$RUNNER_TEMP/inputs" node_modules dist
           docker run --rm --init --shm-size 1g --env CI --env PAGES_URL --workdir /work \
             --volume "$GITHUB_WORKSPACE:/work:ro" --volume /work/node_modules \
-            --volume "$GITHUB_WORKSPACE/dist:/work/dist" \
             --volume "$RUNNER_TEMP/inputs:/inputs" \
-            turbo-tails:toolchain bash scripts/ci-verify.sh
+            --volume "$GITHUB_WORKSPACE/dist:/work/dist" \
+            turbo-tails:ci bash scripts/ci-verify.sh build
 
       - name: Test the production image using the same release files
         run: |
@@ -87,6 +181,27 @@ jobs:
         with:
           path: dist/site
           retention-days: 7
+
+  verify:
+    needs: [lint, checks, package]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      site-id: ${{ needs.package.outputs.site-id }}
+      artifact-id: ${{ needs.package.outputs.artifact-id }}
+      artifact-digest: ${{ needs.package.outputs.artifact-digest }}
+    steps:
+      - name: Require every verification job to succeed
+        env:
+          LINT_RESULT: ${{ needs.lint.result }}
+          CHECKS_RESULT: ${{ needs.checks.result }}
+          PACKAGE_RESULT: ${{ needs.package.result }}
+        run: |
+          if [[ $LINT_RESULT != success || $CHECKS_RESULT != success || $PACKAGE_RESULT != success ]]; then
+            echo "Verification failed: lint=$LINT_RESULT checks=$CHECKS_RESULT package=$PACKAGE_RESULT"
+            exit 1
+          fi
 
   demo:
     needs: verify
