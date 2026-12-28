@@ -48,6 +48,23 @@ export async function checkSplitStep(page, step) {
   assert.deepEqual(state, { current: [String(step)], controls: [...(step === 2 ? shared : driver), ...common] })
 }
 
+// Advance the page clock by one step on each game frame. Offline races derive
+// simulation catch-up from the frame timestamp; other animation callbacks keep
+// real timestamps so menus and loading still wait for actual paints.
+export async function accelerateClock(page, step = 250) {
+  await page.addInitScript((step) => {
+    const nativeNow = performance.now.bind(performance)
+    const request = window.requestAnimationFrame.bind(window)
+    let offset = 0
+    performance.now = () => nativeNow() + offset
+    window.requestAnimationFrame = (callback) => request((time) => {
+      const game = callback.name === 'frame'
+      if (game) offset += step
+      callback(game ? time + offset : time)
+    })
+  }, step)
+}
+
 // Replace only the entry point on a test page. Exercise the same factory as
 // a normal launch without rewriting application code or bundling test hooks.
 export async function observeSession(page, seed) {
