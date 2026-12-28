@@ -39,8 +39,11 @@ const [, { baseline: referenceGround }] = (await groundPairs())[0]
 const client = await buildClient()
 const { browser, url, close } = await browserSession({ client })
 const gate = Promise.withResolvers()
-try {
-  const page = await frenchPage(browser, { viewport: { width: 844, height: 390 } })
+async function compiledMain() {
+  const page = await frenchPage(browser, {
+    viewport: { width: 844, height: 390 },
+    deviceScaleFactor: 0.25,
+  })
   const errors = []
   const downloads = new Set()
   page.on('pageerror', error => errors.push(error.message))
@@ -172,8 +175,13 @@ try {
   assert.deepEqual(errors, [])
   console.log('Bundled cold selection, repeated circuit changes, race launch and teardown passed')
   await page.close()
-  await languageBrowser(browser, url)
-  await demoBrowser(browser, url, client)
+}
+try {
+  await Promise.all([
+    compiledMain(),
+    languageBrowser(browser, url),
+    demoBrowser(browser, url, client),
+  ])
 } finally {
   gate.resolve()
   await close()

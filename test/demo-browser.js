@@ -12,10 +12,19 @@ import { checkPreviewText, checkSplitStep, waitForLanguage } from './page-sessio
 // by the online game running at the same loopback address.
 export async function demoBrowser(browser, url, client) {
   const site = url + '/turbo-tails/'
-  const page = await browser.newPage({ locale: 'en-US' })
+  const page = await browser.newPage({
+    locale: 'en-US', viewport: { width: 844, height: 390 }, deviceScaleFactor: 0.25,
+  })
   const directory = mkdtempSync(join(tmpdir(), 'turbo-tails-demo-'))
   const errors = []
   try {
+    await page.addInitScript(() => {
+      // This page verifies static delivery and local layouts, not WebGL.
+      const get = HTMLCanvasElement.prototype.getContext
+      HTMLCanvasElement.prototype.getContext = function (key, ...args) {
+        return key === 'webgl2' ? null : get.call(this, key, ...args)
+      }
+    })
     exportSite(site, directory, packClient(client))
     const files = new Map([[site, join(directory, 'index.html')]])
     for (const file of readdirSync(directory, { recursive: true }))

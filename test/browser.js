@@ -7,7 +7,7 @@ import { tiltBrowser } from './tilt-browser.js'
 import { padBrowser } from './pad-browser.js'
 import { bindingBrowser } from './bindings-browser.js'
 import { preferencesBrowser } from './preferences-browser.js'
-import { checkSplitStep, frenchPage, observeSession, pressTouchControl } from './page-session.js'
+import { accelerateClock, checkSplitStep, frenchPage, observeSession, parseShard, pressTouchControl } from './page-session.js'
 import { glyphs, observeGlyphs } from './glyphs.js'
 import { sessionBrowser } from './session-browser.js'
 import { loadingBrowser } from './loading-browser.js'
@@ -19,24 +19,84 @@ import { nativeDefinition } from '../public/visual-options.js'
 import { uhdBrowser, uhdOptions } from './uhd-browser.js'
 import { uhdView } from '../scripts/frame-meter.js'
 import { browserSession, prepareProfile } from '../scripts/browser-session.js'
+import { scaledClock } from '../scripts/local-server.js'
 import { cars, circuits, hz, pilots } from '../public/track.js'
 import { bankThreshold } from './bank-threshold.js'
 import { checkStyles } from './styles-browser.js'
 
-const uhd = uhdOptions(process.argv.slice(2))
-const { browser, server, url, close } = await browserSession()
+const suiteNames = [
+  'graphics', 'orbit', 'pad', 'preferences', 'reports', 'bindings', 'tilt', 'director',
+  'session', 'loading', 'selection', 'briefing', 'rules', 'expansion', 'split', 'solo', 'network',
+]
+const legacySuites = {
+  '--graphics': ['graphics', 'orbit'],
+  '--setup': ['session', 'loading', 'selection', 'briefing', 'rules', 'expansion'],
+  '--preferences': ['preferences', 'reports', 'bindings'],
+  '--pad': ['pad'],
+  '--tilt': ['tilt'],
+  '--director': ['director'],
+  '--reports': ['reports'],
+}
+function parseBrowserArgs(args) {
+  const chosen = new Set()
+  let explicit = false, list = false, webgl = false, shard, graphicsShard
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (arg === '--list') list = true
+    else if (arg === '--webgl') webgl = true
+    else if (arg === '--suite' || arg.startsWith('--suite=')) {
+      const value = arg === '--suite' ? args[++i] : arg.slice(8)
+      if (!value) throw Error('--suite requires comma-separated names')
+      for (const name of value.split(',')) {
+        if (!suiteNames.includes(name)) throw Error('Unknown suite: ' + name)
+        chosen.add(name)
+      }
+      explicit = true
+    } else if (arg === '--shard' || arg.startsWith('--shard=')) {
+      if (shard) throw Error('Only one --shard is allowed')
+      const value = arg === '--shard' ? args[++i] : arg.slice(8)
+      if (!value) throw Error('--shard requires <index>/<total>')
+      shard = parseShard(value)
+    } else if (arg === '--graphics-shard' || arg.startsWith('--graphics-shard=')) {
+      if (graphicsShard) throw Error('Only one --graphics-shard is allowed')
+      const value = arg === '--graphics-shard' ? args[++i] : arg.slice(17)
+      if (!value) throw Error('--graphics-shard requires <index>/<total>')
+      graphicsShard = parseShard(value, '--graphics-shard')
+    } else if (Object.hasOwn(legacySuites, arg)) {
+      for (const name of legacySuites[arg]) chosen.add(name)
+      explicit = true
+    } else throw Error('Unknown browser test argument: ' + arg)
+  }
+  const selected = explicit ? suiteNames.filter(name => chosen.has(name)) : [...suiteNames]
+  if (graphicsShard && !selected.includes('graphics'))
+    throw Error('--graphics-shard requires the graphics suite')
+  const suites = shard ? selected.filter((_, i) => i % shard.total === shard.index - 1) : selected
+  return { list, webgl, suites, graphicsShard }
+}
+const argv = process.argv.slice(2)
+const uhd = uhdOptions(argv)
+const cli = uhd ? null : parseBrowserArgs(argv)
 const errors = []
 let stylesChecked = false
-server.on('request', (req) => {
-  if (req.url.split('?')[0] === '/art/social.jpg') errors.push('Unexpected preview download')
+let browser, server, url, close
+// Keep the real CSS viewport, pointer targets and WebGL renderer. Menu and
+// Canvas-only journeys cost a quarter of the native pixels, graphics half and
+// long race journeys an eighth on software WebGL. UHD checks keep their own view.
+const baseScale = 0.5
+const menuScale = 0.25
+const raceScale = 0.125
+// Authoritative room races wait on the server clock; offline simulations
+// already accelerate their own frame clock.
+const serverClockScale = 3
+const page = (mobile, canvasOnly) => openPage({
+  mobile,
+  canvasOnly,
+  deviceScaleFactor: canvasOnly ? menuScale : baseScale,
 })
-const page = (mobile, canvasOnly) => openPage({ mobile, canvasOnly })
-// Keep the real CSS viewport, pointer targets and WebGL renderer. The long
-// input journeys cost a quarter of the native pixels on software WebGL.
-// Graphics, fallback, device and UHD checks use the original page profile.
-const raceScale = 0.5
+// Orbit reads fixed pixel coordinates, so its WebGL and Canvas runs stay at 0.5.
+const orbitPage = (mobile, canvasOnly) => openPage({ mobile, canvasOnly, deviceScaleFactor: baseScale })
 const racePage = options => openPage({ ...options, deviceScaleFactor: raceScale })
-async function openPage({ mobile = false, canvasOnly = false, deviceScaleFactor = 1, meter = false }) {
+async function openPage({ mobile = false, canvasOnly = false, deviceScaleFactor = baseScale, meter = false, clock = 0 }) {
   const p = await frenchPage(browser, {
     isMobile: mobile,
     hasTouch: mobile,
@@ -53,6 +113,24 @@ async function openPage({ mobile = false, canvasOnly = false, deviceScaleFactor 
     if (r.status() >= 400) errors.push(r.url())
   })
   await observeSession(p, uhd?.seed)
+  // Remove CSS/WAAPI motion waits so clicks land on settled controls, while
+  // keeping finish callbacks (stage reveal, route wipe, confetti cleanup).
+  await p.addInitScript(() => {
+    const style = document.createElement('style')
+    style.textContent =
+      '*,*::before,*::after{animation-duration:0s !important;animation-delay:0s !important;' +
+      'transition-duration:0s !important;transition-delay:0s !important}' +
+      '#retry:not([data-failed]){animation-duration:0s !important;animation-delay:20s !important}'
+    const attach = () => (document.head || document.documentElement)?.append(style)
+    if (document.documentElement) attach()
+    else document.addEventListener('DOMContentLoaded', attach, { once: true })
+    const animate = Element.prototype.animate
+    Element.prototype.animate = function (keyframes, options) {
+      if (typeof options === 'number') options = 0
+      else if (options) options = { ...options, duration: 0, delay: 0 }
+      return animate.call(this, keyframes, options)
+    }
+  })
   if (uhd) await prepareProfile(p, { options: { racers: uhd.racers }, settings: { definition: nativeDefinition() } })
   else await p.addInitScript(observeGlyphs, glyphs)
   if (meter) await p.addInitScript((bankThreshold) => {
@@ -96,6 +174,7 @@ async function openPage({ mobile = false, canvasOnly = false, deviceScaleFactor 
       return key==='webgl2'?null:get.call(this,key,...args)
     }
   })
+  if (clock) await accelerateClock(p, clock)
   await p.goto(url)
   await p.waitForFunction(() => !!window.game)
   if (!stylesChecked) {
@@ -271,8 +350,10 @@ async function editCup(p) {
   await go(p, 'playlist-single')
 }
 async function split() {
-  await savedRacers()
-  const p = await racePage({ mobile: true, meter: true })
+  await Promise.all([savedRacers(), splitRace()])
+}
+async function splitRace() {
+  const p = await racePage({ mobile: true, meter: true, clock: 250 })
   await p.evaluate(() => {
     devices.push(pad(0),null,{...pad(2),id:'Xbox Series'})
     window.gasLabels=new Set()
@@ -442,10 +523,12 @@ async function waitForSoloReplay(p) {
   }
 }
 async function solo() {
-  const p = await racePage()
+  const p = await racePage({ clock: 250 })
   await go(p, 'settings')
   await go(p, 'set-music')
   assert.equal(await p.evaluate(() => game().settings.music), false)
+  // Center the kart between manual inputs so the short lap finishes faster.
+  await p.evaluate(() => { game().settings.aids[0].steeringAssist = 2 })
   await go(p, 'back')
   await setup(p)
   await checkRaceSurface(p)
@@ -545,32 +628,36 @@ async function checkRoomLaunch(p, slot) {
   })
   assert.deepEqual(local, [slot])
   assert.deepEqual(drivers, ['Loup', 'Ours', 7, 6])
-  assert.deepEqual([power, circuit], [2, 5])
+  assert.deepEqual([power, circuit], [2, 0])
   return seed
 }
 async function network() {
-  const host = await racePage(),
-    join = await racePage({ mobile: true })
-  await go(join, 'language')
-  await go(join, 'language-es')
-  await wait(join, 'home')
-  // Require a held pedal. Automatic gas could conceal a missed press.
-  await go(join, 'settings')
-  await go(join, 'tab-controls')
-  await go(join, 'set-touchGas')
-  await go(join, 'back')
-  assert.equal(await join.evaluate(() => game().settings.touchGas), false)
-  await go(host, 'multi')
-  await go(host, 'host')
-  await host.fill('#name', 'Loup')
-  await go(host, 'pick-laps-0')
-  await go(host, 'browse-circuit')
-  await go(host, 'pick-circuit-5')
-  await go(host, 'pick-power-2')
-  await go(host, 'launch')
-  await wait(host, 'room')
-  const code = await host.innerText('.code')
-  await go(join, 'multi')
+  const [host, join] = await Promise.all([racePage(), racePage({ mobile: true })])
+  const hostSetup = (async () => {
+    await go(host, 'multi')
+    await go(host, 'host')
+    await host.fill('#name', 'Loup')
+    await go(host, 'pick-laps-0')
+    await go(host, 'browse-circuit')
+    await go(host, 'pick-circuit-0')
+    await go(host, 'pick-power-2')
+    await go(host, 'launch')
+    await wait(host, 'room')
+    return host.innerText('.code')
+  })()
+  const joinSetup = (async () => {
+    await go(join, 'language')
+    await go(join, 'language-es')
+    await wait(join, 'home')
+    // Require a held pedal. Automatic gas could conceal a missed press.
+    await go(join, 'settings')
+    await go(join, 'tab-controls')
+    await go(join, 'set-touchGas')
+    await go(join, 'back')
+    assert.equal(await join.evaluate(() => game().settings.touchGas), false)
+    await go(join, 'multi')
+  })()
+  const [, code] = await Promise.all([joinSetup, hostSetup])
   await join.fill('#code', code)
   await go(join, 'join')
   await join.fill('#name', 'Ours')
@@ -582,6 +669,10 @@ async function network() {
   await wait(join, 'room')
   assert.match(await host.innerText('.commands'), /Manette/)
   assert.match(await join.innerText('.commands'), /Táctil/)
+  // Keep the short race on the road without changing the input path under test.
+  await Promise.all([host, join].map(p => p.evaluate(() => {
+    game().settings.aids[0].steeringAssist = 2
+  })))
   await go(host, 'start')
   await Promise.all([
     wait(host, 'race').then(() => host.keyboard.down('ArrowUp')),
@@ -594,32 +685,38 @@ async function network() {
       p.waitForFunction(() => game().screen === 'results', null, { timeout: 85000 })
     )
   )
-  const result = await snap(host)
+  const [result, joined] = await Promise.all([snap(host), snap(join)])
   assert.ok(result[0].finish > 0 && result[1].finish > 0)
-  assert.deepEqual(result, await snap(join))
-  await join.mouse.up()
-  await host.keyboard.up('ArrowUp')
-  await go(host, 'return')
-  await go(join, 'return')
-  await go(host, 'start')
-  await wait(join, 'race')
-  await host.close()
-  await join.waitForFunction(() => game().world.players[0].bot)
+  assert.deepEqual(result, joined)
+  await Promise.all([join.mouse.up(), host.keyboard.up('ArrowUp')])
+  await Promise.all([go(host, 'return'), go(join, 'return')])
+  await Promise.all([wait(join, 'race'), go(host, 'start')])
+  await Promise.all([host.close(), join.waitForFunction(() => game().world.players[0].bot)])
   await join.close()
   console.log(
     'Two browser sessions completed one room race, identical results, rematch and bot takeover passed'
   )
 }
-async function graphics() {
+async function graphics(shard) {
+  const shardCircuits = [...circuits.keys()].filter(circuit =>
+    !shard || circuit % shard.total === shard.index - 1)
+  // Fixed non-circuit checks run once across the shard matrix. Order the
+  // groups so round-robin assignment balances the 3-way CI shards while any
+  // shard total still covers every check exactly once.
+  const fixedChecks = ['fallbackPage', 'replay', 'pickup', 'initial', 'canvas']
+  const checks = !shard || shard.total === 1
+    ? fixedChecks
+    : fixedChecks.filter((_, i) => i % shard.total === shard.index - 1)
+  const hasCheck = name => checks.includes(name)
   const p = await page()
-  await p.evaluate(pickupVisibility)
-  const results = await p.evaluate(async () => {
+  if (hasCheck('pickup')) await p.evaluate(pickupVisibility)
+  const results = await p.evaluate(async ({ shardCircuits, checks }) => {
     const { render, loadScene } = game().graphics
     await loadScene()
     const { createGame, step } = await import('/game.js')
     const overlay = document.querySelector('#race')
-    overlay.width = 760
-    overlay.height = 440
+    overlay.width = 480
+    overlay.height = 264
     overlay.hidden = false
     document.querySelector('#home').hidden = true
     const readings = []
@@ -632,8 +729,8 @@ async function graphics() {
         }
       return shades.size
     }
-    const { circuits } = await import('/track.js')
-    for (const circuit of circuits.keys()) {
+    const { circuits, items, itemVerbs, tournis } = await import('/track.js')
+    for (const circuit of shardCircuits) {
       const w = createGame(102 + circuit, { circuit, power: 2 }, [
         { skin: circuit, car: circuit },
         { skin: 6, car: 7 },
@@ -664,59 +761,87 @@ async function graphics() {
       for (let slot = 0; slot < 2; slot++)
         readings.push([gl.getError(), colors(pixels, canvas.width, slot * half, (slot + 1) * half)])
     }
-    const air = createGame(486, { circuit: 3, power: 2 }, [{ skin: 7, car: 7 }])
-    const launch = air.track.rings[0]
-    Object.assign(air.players[0], {
-      v: 74,
-      x: launch.x,
-      d: launch.d + 28,
-      jump: 226,
-      air: 274,
-      glide: 0,
-      rings: 1,
-      magnet: 26,
-    })
-    air.tick = 417
-    render(air, [0], {}, false)
-    if (!document.querySelector('#world')) throw Error('Gliding lost WebGL')
-    // Compare steering at a fixed tick, then advance the same driver
-    // through the pickup animation without changing the steering.
-    const { scatter } = await import('/challenges.js')
-    const race = createGame(812, { circuit: 0 }, [{}])
-    const driver = race.players[0]
-    race.tick = 546
-    Object.assign(driver, { v: 48, d: race.nextBall, x: 0 })
-    scatter(race)
-    Object.assign(race.ball, { d: driver.d + 17, x: 0.28, y: 0.85 })
     const gl = document.getElementById('world').getContext('webgl2')
-    const capture = (steer, tick) => {
-      race.tick = tick
-      Object.assign(driver, { steer, lateral: steer * 1.4 })
-      render(race, [0], {}, false)
-      const data = new Uint8Array(160 * 180 * 4)
-      gl.readPixels(
-        Math.floor(gl.canvas.width / 2) - 80,
-        Math.floor(gl.canvas.height * 0.12),
-        160,
-        180,
-        gl.RGBA,
-        gl.UNSIGNED_BYTE,
-        data
-      )
-      return data
-    }
     const different = (a, b) => a.reduce((n, x, i) => n + (Math.abs(x - b[i]) > 25), 0)
-    const yaw = different(capture(-1, 546), capture(1, 546))
-    Object.assign(driver, { pickup: 546, item: 5 })
-    const pickup = different(capture(0, 546), capture(0, 562))
-    if (gl.getError() || yaw < 1000 || pickup < 400)
-      throw new Error('Unavailable chassis or pickup animation: ' + yaw + ' ' + pickup)
+    const check = name => checks.includes(name)
     // Match pose and seed between comparisons. Read the scene without the HUD.
     const { sky, water, glacier, express, scenic, reformTick } = await import('/branches.js')
     const { rain, sandstorm, frost, blizzard, fire, fog } = await import('/weather.js')
-    const { cameraRoll, replayAt, showLength } = await import('/replay.js')
     const c = overlay.getContext('2d')
     const split = [0, 1]
+    let air, race, driver, first, photo
+    function makeAir() {
+      if (air) return
+      air = createGame(486, { circuit: 3, power: 2 }, [{ skin: 7, car: 7 }])
+      const launch = air.track.rings[0]
+      Object.assign(air.players[0], {
+        v: 74,
+        x: launch.x,
+        d: launch.d + 28,
+        jump: 226,
+        air: 274,
+        glide: 0,
+        rings: 1,
+        magnet: 26,
+      })
+      air.tick = 417
+    }
+    async function makeRace() {
+      if (race) return
+      const { scatter } = await import('/challenges.js')
+      race = createGame(812, { circuit: 0 }, [{}])
+      driver = race.players[0]
+      race.tick = 546
+      Object.assign(driver, { v: 48, d: race.nextBall, x: 0 })
+      scatter(race)
+      Object.assign(race.ball, { d: driver.d + 17, x: 0.28, y: 0.85 })
+    }
+    async function makeReplay() {
+      if (first) return
+      const { cameraRoll, replayAt, showLength } = await import('/replay.js')
+      // Start the replay on the upper branch and finish it on the common road.
+      const last = createGame(541, { circuit: 0, laps: 1 }, [{}])
+      const tape = cameraRoll(last, [0])
+      last.tick = 310
+      Object.assign(last.players[0], { d: last.end - 92, v: 51, route: express, tether: false })
+      while (!last.done && last.tick < 510) {
+        step(last, [{ gas: 1 }])
+        tape.capture()
+      }
+      const [clip] = tape.cut()
+      if (!clip) throw Error('Missing finish clip')
+      first = replayAt(last, clip, 0)
+      photo = replayAt(last, clip, showLength)
+    }
+    if (check('initial')) {
+      makeAir()
+      render(air, [0], {}, false)
+      if (!document.querySelector('#world')) throw Error('Gliding lost WebGL')
+      // Compare steering at a fixed tick, then advance the same driver
+      // through the pickup animation without changing the steering.
+      await makeRace()
+      const capture = (steer, tick) => {
+        race.tick = tick
+        Object.assign(driver, { steer, lateral: steer * 1.4 })
+        render(race, [0], {}, false)
+        const data = new Uint8Array(160 * 180 * 4)
+        gl.readPixels(
+          Math.floor(gl.canvas.width / 2) - 80,
+          Math.floor(gl.canvas.height * 0.12),
+          160,
+          180,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          data
+        )
+        return data
+      }
+      const yaw = different(capture(-1, 546), capture(1, 546))
+      Object.assign(driver, { pickup: 546, item: 5 })
+      const pickup = different(capture(0, 546), capture(0, 562))
+      if (gl.getError() || yaw < 1000 || pickup < 400)
+        throw new Error('Unavailable chassis or pickup animation: ' + yaw + ' ' + pickup)
+    }
     const draw = (w, { local = [0], reel, fallback = false } = {}) => {
       render(w, local, {}, false, false, reel)
       if (!c.getTransform().isIdentity) throw Error('Unbalanced drawing stack')
@@ -752,7 +877,6 @@ async function graphics() {
         throw Error(label + ' had insufficient visual change (' + delta + ')')
     }
     const brightness = (a) => a.reduce((n, v, i) => n + (i % 4 === 3 ? 0 : v), 0) / (a.length * 0.75)
-    const { items, itemVerbs, tournis } = await import('/track.js')
     const { tossTicks, dizzyTicks } = await import('/fizz.js')
     function bonuses(fallback) {
       const w = createGame(61, { circuit: 0 }, [{}, {}])
@@ -828,9 +952,9 @@ async function graphics() {
       }
     }
     // Small fixed targets stay below the renderer's adaptive resolution floor.
-    for (const circuit of circuits.keys()) {
-      overlay.width = circuit < 3 ? 480 : 264
-      overlay.height = circuit < 3 ? 264 : 480
+    for (const circuit of shardCircuits) {
+      overlay.width = circuit < 3 ? 320 : 176
+      overlay.height = circuit < 3 ? 176 : 320
       const w = createGame(13421 + circuit, { circuit, power: 2, laps: 3 }, [{}, {}])
       const { weather, tunnels } = w.track
       w.tick = 541
@@ -893,72 +1017,68 @@ async function graphics() {
           throw Error('Missing tunnel exit bloom')
       }
     }
-    // Start the replay on the upper branch and finish it on the common road.
-    const last = createGame(541, { circuit: 0, laps: 1 }, [{}])
-    const tape = cameraRoll(last, [0])
-    last.tick = 310
-    Object.assign(last.players[0], { d: last.end - 92, v: 51, route: express, tether: false })
-    while (!last.done && last.tick < 510) {
-      step(last, [{ gas: 1 }])
-      tape.capture()
-    }
-    const [clip] = tape.cut()
-    if (!clip) throw Error('Missing finish clip')
-    const first = replayAt(last, clip, 0)
-    const photo = replayAt(last, clip, showLength)
-    const opening = draw(first.world, { reel: first })[0]
-    changed('Replay camera', opening, draw(first.world)[0], 0.05)
-    changed('Photo finish', opening, draw(photo.world, { reel: photo })[0], 0.08)
-    // A WebGL showroom frame has no HUD. It must erase every previous
-    // driver marker, panel and separator, then leave the overlay alone.
-    const { previewKart } = await import('/exhibit.js')
-    const preview = previewKart(null, driver, race, 0, overlay.width / overlay.height)
-    let cleared = 0
-    const clear = c.clearRect
-    c.clearRect = function (x, y, width, height) {
-      cleared += width * height
-      clear.call(this, x, y, width, height)
-    }
-    function showroom() {
-      cleared = 0
-      render(preview, [0], {}, false)
-      if (c.getImageData(0, 0, overlay.width, overlay.height).data.some(Boolean))
-        throw Error('Stale HUD on the showroom preview')
-    }
-    try {
-      render(race, [0], {}, false)
-      showroom()
-      if (!cleared || cleared >= overlay.width * overlay.height) throw Error('Expected a bounded HUD clear')
-      showroom()
-      if (cleared) throw Error('Repeated clear of an empty HUD')
-      bonuses(false)
-      showroom()
-      render(race, split, { hudScale: 125, mapScale: 140 }, false)
-      showroom()
-    } finally {
-      delete c.clearRect
+    if (check('replay')) {
+      await makeReplay()
+      await makeRace()
+      const opening = draw(first.world, { reel: first })[0]
+      changed('Replay camera', opening, draw(first.world)[0], 0.05)
+      changed('Photo finish', opening, draw(photo.world, { reel: photo })[0], 0.08)
+      // A WebGL showroom frame has no HUD. It must erase every previous
+      // driver marker, panel and separator, then leave the overlay alone.
+      const { previewKart } = await import('/exhibit.js')
+      const preview = previewKart(null, driver, race, 0, overlay.width / overlay.height)
+      let cleared = 0
+      const clear = c.clearRect
+      c.clearRect = function (x, y, width, height) {
+        cleared += width * height
+        clear.call(this, x, y, width, height)
+      }
+      function showroom() {
+        cleared = 0
+        render(preview, [0], {}, false)
+        if (c.getImageData(0, 0, overlay.width, overlay.height).data.some(Boolean))
+          throw Error('Stale HUD on the showroom preview')
+      }
+      try {
+        render(race, [0], {}, false)
+        showroom()
+        if (!cleared || cleared >= overlay.width * overlay.height) throw Error('Expected a bounded HUD clear')
+        showroom()
+        if (cleared) throw Error('Repeated clear of an empty HUD')
+        bonuses(false)
+        showroom()
+        render(race, split, { hudScale: 125, mapScale: 140 }, false)
+        showroom()
+      } finally {
+        delete c.clearRect
+      }
     }
     // Simulate a driver rejecting a new target on resize. Both seats
     // must be repainted immediately and retain a balanced drawing stack.
     gl.checkFramebufferStatus = () => gl.FRAMEBUFFER_INCOMPLETE_ATTACHMENT
     overlay.width = 836
     overlay.height = 440
-    render(race, [0, 1], {}, false)
-    if (
-      document.querySelector('#world') ||
-      !c.getTransform().isIdentity ||
-      [42, 688].some((x) => c.getImageData(x, 4, 1, 1).data[3] !== 255)
-    )
-      throw Error('Lost split viewport after GPU failure')
-    const branches = createGame(14, { circuit: 0, laps: 1 }, [{}, {}])
-    branches.tick = 455
-    diverge(branches)
-    const [upper, lower] = draw(branches, { local: split, fallback: true })
-    changed('Canvas routes', upper, lower, 0.05)
-    bonuses(true)
-    draw(first.world, { reel: first, fallback: true })
-    render(air, [0], {}, false)
-    for (const circuit of circuits.keys()) {
+    if (check('canvas')) {
+      await makeRace()
+      makeAir()
+      await makeReplay()
+      render(race, [0, 1], {}, false)
+      if (
+        document.querySelector('#world') ||
+        !c.getTransform().isIdentity ||
+        [42, 688].some((x) => c.getImageData(x, 4, 1, 1).data[3] !== 255)
+      )
+        throw Error('Lost split viewport after GPU failure')
+      const branches = createGame(14, { circuit: 0, laps: 1 }, [{}, {}])
+      branches.tick = 455
+      diverge(branches)
+      const [upper, lower] = draw(branches, { local: split, fallback: true })
+      changed('Canvas routes', upper, lower, 0.05)
+      bonuses(true)
+      draw(first.world, { reel: first, fallback: true })
+      render(air, [0], {}, false)
+    }
+    for (const circuit of shardCircuits) {
       const w = createGame(281, { circuit, power: 2 }, [{ skin: 7, car: 7 }])
       for (const tick of [-331, 425]) {
         w.tick = tick
@@ -968,65 +1088,68 @@ async function graphics() {
       }
     }
     return readings
-  })
+  }, { shardCircuits, checks })
   assert.ok(
-    results.length === 2 * circuits.length && results.every(([err, shades]) => !err && shades > 300),
+    results.length === 2 * shardCircuits.length && results.every(([err, shades]) => !err && shades > 300),
     JSON.stringify(results)
   )
   await p.close()
-  const fallback = await page(false,true)
-  await setup(fallback)
-  await fallback.waitForFunction(() => game().world.tick > -158)
-  assert.equal(
-    await fallback.evaluate(
-      () =>
-        !document.querySelector('#world') &&
-        document.querySelector('#race').getContext('2d').getImageData(100, 100, 1, 1).data[3] === 255
-    ),
-    true
-  )
-  await fallback.close()
+  if (hasCheck('fallbackPage')) {
+    const fallback = await page(false,true)
+    await setup(fallback)
+    await fallback.keyboard.down('ArrowUp')
+    await fallback.waitForFunction(() => game().world.tick > -158)
+    await fallback.keyboard.up('ArrowUp')
+    assert.equal(
+      await fallback.evaluate(
+        () =>
+          !document.querySelector('#world') &&
+          document.querySelector('#race').getContext('2d').getImageData(100, 100, 1, 1).data[3] === 255
+      ),
+      true
+    )
+    await fallback.close()
+  }
   console.log('Weather, routes, recovery, tunnels, replay, split views and Canvas fallback passed')
 }
-async function setupChecks() {
-  await sessionBrowser({ page, go })
-  await loadingBrowser({page,go,wait})
-  await selectionBrowser({page,go,wait})
-  await briefingBrowser({page,go,wait})
-  await raceRulesBrowser({page,go,wait})
-  await expansionBrowser({ page: racePage, go, wait })
+const suiteRunners = {
+  graphics: () => graphics(cli.graphicsShard),
+  orbit: () => orbitCanvasBrowser({ page: orbitPage }),
+  pad: () => padBrowser({ page, go, wait }),
+  preferences: () => preferencesBrowser({ page, go, wait }),
+  reports: () => reportsBrowser({ page, go, wait }),
+  bindings: () => bindingBrowser({ page, go, wait }),
+  tilt: () => tiltBrowser({ page, go, wait }),
+  director: () => replayBrowser({ page, go, wait }, cli.webgl),
+  session: () => sessionBrowser({ page, go }),
+  loading: () => loadingBrowser({ page, go, wait }),
+  selection: () => selectionBrowser({ page, go, wait }),
+  briefing: () => briefingBrowser({ page, go, wait }),
+  rules: () => raceRulesBrowser({ page, go, wait }),
+  expansion: () => expansionBrowser({ page: racePage, go, wait }),
+  split: () => split(),
+  solo: () => solo(),
+  network: () => network(),
 }
-async function settingsChecks() {
-  const api = { page, go, wait }
-  await preferencesBrowser(api)
-  await reportsBrowser(api)
-  await bindingBrowser(api)
-}
-try {
-  if (uhd) await uhdBrowser({ page, go, wait, errors }, uhd)
-  else if (process.argv.includes('--reports')) await reportsBrowser({ page, go, wait })
-  else if (process.argv.includes('--director')) await replayBrowser({ page, go, wait }, process.argv.includes('--webgl'))
-  else if (process.argv.includes('--tilt')) await tiltBrowser({ page, go, wait })
-  else if (process.argv.includes('--setup')) await setupChecks()
-  else if (process.argv.includes('--pad')) await padBrowser({ page, go, wait })
-  else if (process.argv.includes('--preferences')) await settingsChecks()
-  else {
-    await graphics()
-    await orbitCanvasBrowser({ page })
-    if (!process.argv.includes('--graphics')) {
+async function runBrowserTests() {
+  const serverClock = cli?.suites.some(name => name === 'network' || name === 'expansion')
+    ? scaledClock(serverClockScale)
+    : undefined
+  ;({ browser, server, url, close } = await browserSession({ clock: serverClock }))
+  server.on('request', (req) => {
+    if (req.url.split('?')[0] === '/art/social.jpg') errors.push('Unexpected preview download')
+  })
+  try {
+    if (uhd) await uhdBrowser({ page, go, wait, errors }, uhd)
+    else {
       // Each scenario owns one software GPU. The multiplayer scenario runs both
       // browsers together and verifies that the server and both clients agree.
-      await padBrowser({ page, go, wait })
-      await settingsChecks()
-      await tiltBrowser({ page, go, wait })
-      await replayBrowser({ page, go, wait })
-      await setupChecks()
-      await split()
-      await solo()
-      await network()
+      for (const name of cli.suites) await suiteRunners[name]()
     }
+    assert.deepEqual(errors, [])
+  } finally {
+    await close()
   }
-  assert.deepEqual(errors, [])
-} finally {
-  await close()
 }
+if (cli?.list) console.log(suiteNames.join('\n'))
+else await runBrowserTests()

@@ -11,7 +11,16 @@ import { navigationBrowser } from './navigation-browser.js'
 
 const vaultTip = page => page.locator('#modal .reserve').filter({ hasText: tr(menuVaultTip, tr(driftAction)) })
 
-export async function padBrowser({ page, go, wait }) {
+export async function padBrowser(context) {
+  const { page, go, wait } = context
+  await padMain(context)
+  await Promise.all([cameraViews(page, go, wait), navigationBrowser({ page, wait })])
+  console.log(
+    'Controller navigation, mixed pads, haptics, reconnect and independent cameras passed'
+  )
+}
+
+async function padMain({ page, go, wait }) {
   const p = await page(false, true)
   const homeTest = p.locator('#home [data-go="test"]')
   assert.equal(await homeTest.isVisible(), false)
@@ -386,11 +395,6 @@ export async function padBrowser({ page, go, wait }) {
   assert.deepEqual(await cameras(), [1, 1])
   await bluetooth(p, go, wait)
   await p.close()
-  await cameraViews(page, go, wait)
-  await navigationBrowser({ page, wait })
-  console.log(
-    'Controller navigation, mixed pads, haptics, reconnect and independent cameras passed'
-  )
 }
 
 async function cameraViews(page, go, wait) {
@@ -428,6 +432,12 @@ async function cameraViews(page, go, wait) {
   await wait(p, 'race')
   await touch.tap()
   assert.deepEqual(await p.evaluate(() => game().settings.cameras), [1, 0])
+  // The tap leaves the pressed-state scale on the button for a frame. Measure
+  // the resting HUD layout once that transient transform has cleared.
+  await p.waitForFunction(() => {
+    const camera = document.querySelector('#tools [data-go=camera]')
+    return !camera.matches(':active') && getComputedStyle(camera).transform === 'none'
+  })
   const box = await touch.boundingBox()
   const pause = await p.locator('[data-go=pause]').boundingBox()
   assert.ok(box.width >= 44 && box.x + box.width < pause.x)

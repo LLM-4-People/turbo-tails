@@ -88,8 +88,8 @@ export async function launchBrowser(options) {
   }
 }
 
-export async function browserSession({ client, ...options } = {}) {
-  const { server, url } = await localServer({ client })
+export async function browserSession({ client, clock, ...options } = {}) {
+  const { server, url } = await localServer({ client, clock })
   try {
     const browser = await launchBrowser(options)
     async function close() {
