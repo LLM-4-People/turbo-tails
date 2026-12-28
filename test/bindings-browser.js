@@ -5,7 +5,16 @@ import { padTaps } from './pad-taps.js'
 // Exercise the real menu, capture listener and gamepad poller together.
 // No direct writes to the settings object can mask a broken save or shortcut.
 export async function bindingBrowser({ page, go, wait }) {
-  const p = await page(false, true)
+  const [p, mobile] = await Promise.all([page(false, true), page(true, true)])
+  try {
+    await Promise.all([desktopBindings(p, go, wait), touchBindings(mobile)])
+    console.log('Keyboard and pad remapping, split conflicts, live diagnostics and touch controls passed')
+  } finally {
+    await Promise.allSettled([p.close(), mobile.close()])
+  }
+}
+
+async function desktopBindings(p, go, wait) {
   const press = (code) => p.keyboard.press(code)
   const choose = (name) => go(p, 'bind-' + name)
   const profiles = () => p.evaluate(() => game().settings.bindings)
@@ -142,9 +151,9 @@ export async function bindingBrowser({ page, go, wait }) {
   const orbit = p.locator('.commands tr').filter({ hasText: 'Vue libre' })
   assert.match(await orbit.innerText(), /J1 · Stick droit.*J2 · Stick gauche/)
   assert.equal(await orbit.locator('td:last-child').innerText(), 'T R G Y')
-  await p.close()
+}
 
-  const mobile = await page(true, true)
+async function touchBindings(mobile) {
   const touch = (go) => mobile.locator('[data-go="' + go + '"]:visible').first().tap()
   await touch('settings')
   await touch('bindings')
@@ -182,6 +191,4 @@ export async function bindingBrowser({ page, go, wait }) {
   const value = Number(await zone.inputValue())
   await padTaps(mobile)(0, 'left')
   assert.ok(Number(await zone.inputValue()) < value)
-  await mobile.close()
-  console.log('Keyboard and pad remapping, split conflicts, live diagnostics and touch controls passed')
 }

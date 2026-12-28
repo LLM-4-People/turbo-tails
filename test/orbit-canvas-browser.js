@@ -3,8 +3,9 @@ import assert from 'node:assert/strict'
 // Compare the same simulation tick through actual drag, wheel and
 // double-click events. Use the centre of each view to exclude the HUD.
 export async function orbitCanvasBrowser({ page }) {
-  await checkOrbit(page, true)
-  await checkOrbit(page, false)
+  const results = await Promise.allSettled([checkOrbit(page, true), checkOrbit(page, false)])
+  const failed = results.find(result => result.status === 'rejected')
+  if (failed) throw failed.reason
 }
 
 async function checkOrbit(page, canvasOnly) {

@@ -33,7 +33,7 @@ function maskWebGL(page) {
 // the first session exists. Each page has a fresh browser profile.
 export async function languageBrowser(browser, url) {
   const page = await browser.newPage({
-    locale: 'es-MX', viewport: { width: 390, height: 844 }, deviceScaleFactor: 0.5, hasTouch: true,
+    locale: 'es-MX', viewport: { width: 390, height: 844 }, deviceScaleFactor: 0.25, hasTouch: true,
   })
   await maskWebGL(page)
   const errors = [], packs = []
@@ -106,7 +106,7 @@ export async function languageBrowser(browser, url) {
     await page.close()
   }
 
-  const offline = await browser.newPage({ locale: 'en-US', deviceScaleFactor: 0.5 })
+  const offline = await browser.newPage({ locale: 'en-US', deviceScaleFactor: 0.25 })
   await maskWebGL(offline)
   try {
     // Exercise both directions of a rolling update on an isolated socket.
