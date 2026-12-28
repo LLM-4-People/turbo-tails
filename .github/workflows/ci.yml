@@ -29,6 +29,7 @@ jobs:
             command: node --test --test-shard=2/2 --test-concurrency=4 test/*.test.js
           - name: audit-assets
             command: npm run verify:code && npm run docs:check && npm run assets:check -- all
+            container: true
           - name: compiled
             command: node test/compiled.test-browser.js
           - name: road-1
@@ -74,9 +75,29 @@ jobs:
             ${{ runner.temp }}/inputs/samples
           key: inputs-${{ hashFiles('package-lock.json', 'scripts/sources.json', 'scripts/engine.js') }}
 
+      # Checks only restore the extracted browser toolchain; the package job is
+      # the single cache writer so parallel jobs never race to upload it.
+      - name: Restore the extracted CI browser toolchain
+        id: browser
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-browser.tar
+          key: ci-browser-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Dockerfile', 'scripts/ci-toolchain.sh', 'package-lock.json') }}
+
+      # Warm browser and unit checks run on the runner without loading Docker.
+      # The container path remains for audit-assets (pinned ffmpeg/git) and
+      # for cold runs that missed the extracted browser cache.
+      - name: Set up Node.js
+        if: steps.browser.outputs.cache-hit == 'true' && matrix.container != true
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
       # Checks only restore the image; the package job is the single cache writer
       # so parallel jobs never race to upload the same toolchain tar.
       - name: Restore the CI toolchain image
+        if: steps.browser.outputs.cache-hit != 'true' || matrix.container == true
         id: toolchain
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -84,6 +105,7 @@ jobs:
           key: ci-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Dockerfile', 'scripts/ci-toolchain.sh', 'package-lock.json') }}
 
       - name: Load or build the CI toolchain image
+        if: steps.browser.outputs.cache-hit != 'true' || matrix.container == true
         env:
           CACHE_HIT: ${{ steps.toolchain.outputs.cache-hit }}
           IMAGE_TAR: ${{ runner.temp }}/ci-toolchain.tar
@@ -94,7 +116,25 @@ jobs:
             docker build --tag turbo-tails:ci --target ci-toolchain .
           fi
 
+      - name: Extract the CI browser toolchain
+        if: steps.browser.outputs.cache-hit == 'true' && matrix.container != true
+        env:
+          IMAGE_TAR: ${{ runner.temp }}/ci-browser.tar
+        run: |
+          mkdir -p "$RUNNER_TEMP/ci-browser"
+          tar -xf "$IMAGE_TAR" -C "$RUNNER_TEMP/ci-browser"
+
       - name: Run ${{ matrix.name }}
+        if: steps.browser.outputs.cache-hit == 'true' && matrix.container != true
+        env:
+          COMMAND: ${{ matrix.command }}
+          CHROME_BIN: ${{ runner.temp }}/ci-browser/chromium
+        run: |
+          mkdir -p "$RUNNER_TEMP/inputs" node_modules dist
+          CI_INPUTS="$RUNNER_TEMP/inputs" CI_WORKDIR="$GITHUB_WORKSPACE" bash scripts/ci-verify.sh bash -c "$COMMAND"
+
+      - name: Run ${{ matrix.name }} in the CI toolchain container
+        if: steps.browser.outputs.cache-hit != 'true' || matrix.container == true
         env:
           COMMAND: ${{ matrix.command }}
         run: |
@@ -146,6 +186,13 @@ jobs:
           path: ${{ runner.temp }}/ci-toolchain.tar
           key: ci-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Dockerfile', 'scripts/ci-toolchain.sh', 'package-lock.json') }}
 
+      - name: Restore the extracted CI browser toolchain
+        id: browser
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-browser.tar
+          key: ci-browser-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Dockerfile', 'scripts/ci-toolchain.sh', 'package-lock.json') }}
+
       - name: Load or build the CI toolchain image
         env:
           CACHE_HIT: ${{ steps.toolchain.outputs.cache-hit }}
@@ -157,6 +204,14 @@ jobs:
             docker build --tag turbo-tails:ci --target ci-toolchain .
             docker save --output "$IMAGE_TAR" turbo-tails:ci
           fi
+
+      - name: Export the extracted CI browser toolchain
+        if: steps.browser.outputs.cache-hit != 'true'
+        continue-on-error: true
+        env:
+          IMAGE_TAR: ${{ runner.temp }}/ci-browser.tar
+        run: |
+          docker run --rm --entrypoint tar turbo-tails:ci -C /opt/ci-toolchain -cf - . > "$IMAGE_TAR"
 
       - name: Build the verified release and demo export
         env:
@@ -206,6 +261,16 @@ jobs:
         with:
           path: ${{ runner.temp }}/ci-toolchain.tar
           key: ci-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Dockerfile', 'scripts/ci-toolchain.sh', 'package-lock.json') }}
+
+      - name: Save the extracted CI browser toolchain
+        if: >-
+          steps.browser.outputs.cache-hit != 'true' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-browser.tar
+          key: ci-browser-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Dockerfile', 'scripts/ci-toolchain.sh', 'package-lock.json') }}
 
   verify:
     needs: [checks, package]

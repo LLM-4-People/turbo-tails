@@ -24,9 +24,10 @@ apt-get install -y --no-install-recommends ffmpeg git >&2
 # Use full Chromium with software WebGL for both asset baking and gameplay.
 chromium=$(cd "$tools" && PLAYWRIGHT_BROWSERS_PATH="$browsers" node -p 'require("./package").chromium.executablePath()')
 chrome_bin="$target/chromium"
+relative_chromium=$(realpath --relative-to="$target" "$chromium")
 cat > "$chrome_bin" <<BROWSER
 #!/bin/sh
-exec "$chromium" --disable-gpu-compositing --use-angle=swiftshader --enable-unsafe-swiftshader "\$@"
+exec "\$(dirname "\$0")/$relative_chromium" --disable-gpu-compositing --use-angle=swiftshader --enable-unsafe-swiftshader "\$@"
 BROWSER
 chmod 755 "$chrome_bin"
 printf '%s\n' "$chrome_bin"
