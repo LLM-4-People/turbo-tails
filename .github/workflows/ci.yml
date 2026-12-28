@@ -38,16 +38,26 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: unit
-            command: node --test --test-concurrency=4 test/*.test.js
+          - name: unit-1
+            command: node --test --test-shard=1/2 --test-concurrency=4 test/*.test.js
+          - name: unit-2
+            command: node --test --test-shard=2/2 --test-concurrency=4 test/*.test.js
           - name: audit-assets
             command: npm run verify:code && npm run docs:check && npm run assets:check -- all
           - name: compiled
             command: node test/compiled.test-browser.js
-          - name: road-audio
-            command: node test/road.test-browser.js && node test/audio.test-browser.js
-          - name: browser-graphics
-            command: node test/browser.js --suite graphics,orbit
+          - name: road-1
+            command: node test/road.test-browser.js --shard 1/2
+          - name: road-2
+            command: node test/road.test-browser.js --shard 2/2
+          - name: audio
+            command: node test/audio.test-browser.js
+          - name: browser-graphics-1
+            command: node test/browser.js --suite graphics --graphics-shard 1/2
+          - name: browser-graphics-2
+            command: node test/browser.js --suite graphics --graphics-shard 2/2
+          - name: browser-orbit
+            command: node test/browser.js --suite orbit
           - name: browser-pad
             command: node test/browser.js --suite pad
           - name: browser-settings
@@ -75,21 +85,25 @@ jobs:
             ${{ runner.temp }}/inputs/samples
           key: inputs-${{ hashFiles('package-lock.json', 'scripts/sources.json', 'scripts/engine.js') }}
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Checks only restore the image; the package job is the single cache writer
+      # so parallel jobs never race to upload the same toolchain tar.
+      - name: Restore the CI toolchain image
+        id: toolchain
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          cache-binary: false
+          path: ${{ runner.temp }}/ci-toolchain.tar
+          key: ci-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Dockerfile', 'scripts/ci-toolchain.sh', 'package-lock.json') }}
 
-      - name: Build the cached CI toolchain image
+      - name: Load or build the CI toolchain image
         env:
-          CACHE_TO: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+          CACHE_HIT: ${{ steps.toolchain.outputs.cache-hit }}
+          IMAGE_TAR: ${{ runner.temp }}/ci-toolchain.tar
         run: |
-          args=(--load --tag turbo-tails:ci --target ci-toolchain)
-          args+=(--cache-from 'type=gha,scope=ci-toolchain')
-          if [[ $CACHE_TO == true ]]; then
-            args+=(--cache-to 'type=gha,mode=max,scope=ci-toolchain')
+          if [[ $CACHE_HIT == true ]]; then
+            docker load --input "$IMAGE_TAR"
+          else
+            docker build --tag turbo-tails:ci --target ci-toolchain .
           fi
-          docker buildx build "${args[@]}" .
 
       - name: Run ${{ matrix.name }}
         env:
@@ -129,21 +143,24 @@ jobs:
         id: site
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Restore the CI toolchain image
+        id: toolchain
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          cache-binary: false
+          path: ${{ runner.temp }}/ci-toolchain.tar
+          key: ci-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Dockerfile', 'scripts/ci-toolchain.sh', 'package-lock.json') }}
 
-      - name: Build the cached CI toolchain image
+      - name: Load or build the CI toolchain image
         env:
-          CACHE_TO: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+          CACHE_HIT: ${{ steps.toolchain.outputs.cache-hit }}
+          IMAGE_TAR: ${{ runner.temp }}/ci-toolchain.tar
         run: |
-          args=(--load --tag turbo-tails:ci --target ci-toolchain)
-          args+=(--cache-from 'type=gha,scope=ci-toolchain')
-          if [[ $CACHE_TO == true ]]; then
-            args+=(--cache-to 'type=gha,mode=max,scope=ci-toolchain')
+          if [[ $CACHE_HIT == true ]]; then
+            docker load --input "$IMAGE_TAR"
+          else
+            docker build --tag turbo-tails:ci --target ci-toolchain .
+            docker save --output "$IMAGE_TAR" turbo-tails:ci
           fi
-          docker buildx build "${args[@]}" .
 
       - name: Build the verified release and demo export
         env:
@@ -181,6 +198,18 @@ jobs:
         with:
           path: dist/site
           retention-days: 7
+
+      # Fork pull requests only restore the base branch cache; cache writes stay
+      # on trusted refs. A cache upload failure must not fail verification.
+      - name: Save the CI toolchain image
+        if: >-
+          steps.toolchain.outputs.cache-hit != 'true' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-toolchain.tar
+          key: ci-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Dockerfile', 'scripts/ci-toolchain.sh', 'package-lock.json') }}
 
   verify:
     needs: [lint, checks, package]
