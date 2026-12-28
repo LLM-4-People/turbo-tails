@@ -19,6 +19,7 @@ import { nativeDefinition } from '../public/visual-options.js'
 import { uhdBrowser, uhdOptions } from './uhd-browser.js'
 import { uhdView } from '../scripts/frame-meter.js'
 import { browserSession, prepareProfile } from '../scripts/browser-session.js'
+import { scaledClock } from '../scripts/local-server.js'
 import { cars, circuits, hz, pilots } from '../public/track.js'
 import { bankThreshold } from './bank-threshold.js'
 import { checkStyles } from './styles-browser.js'
@@ -84,6 +85,9 @@ let browser, server, url, close
 const baseScale = 0.5
 const menuScale = 0.25
 const raceScale = 0.125
+// Authoritative room races wait on the server clock; offline simulations
+// already accelerate their own frame clock.
+const serverClockScale = 3
 const page = (mobile, canvasOnly) => openPage({
   mobile,
   canvasOnly,
@@ -696,14 +700,17 @@ async function network() {
 async function graphics(shard) {
   const shardCircuits = [...circuits.keys()].filter(circuit =>
     !shard || circuit % shard.total === shard.index - 1)
-  // Fixed non-circuit checks run once across the shard matrix: shard 1 runs
-  // the in-page checks and shard 2 the separate pickup/Canvas pages (a single
-  // shard or no --graphics-shard runs both). Circuit checks stay on their shard.
-  const fixed = !shard || shard.total === 1 || shard.index === 1
-  const auxiliary = !shard || shard.total === 1 || shard.index === 2
+  // Fixed non-circuit checks run once across the shard matrix. Order the
+  // groups so round-robin assignment balances the 3-way CI shards while any
+  // shard total still covers every check exactly once.
+  const fixedChecks = ['fallbackPage', 'replay', 'pickup', 'initial', 'canvas']
+  const checks = !shard || shard.total === 1
+    ? fixedChecks
+    : fixedChecks.filter((_, i) => i % shard.total === shard.index - 1)
+  const hasCheck = name => checks.includes(name)
   const p = await page()
-  if (auxiliary) await p.evaluate(pickupVisibility)
-  const results = await p.evaluate(async ({ shardCircuits, fixed }) => {
+  if (hasCheck('pickup')) await p.evaluate(pickupVisibility)
+  const results = await p.evaluate(async ({ shardCircuits, checks }) => {
     const { render, loadScene } = game().graphics
     await loadScene()
     const { createGame, step } = await import('/game.js')
@@ -756,8 +763,15 @@ async function graphics(shard) {
     }
     const gl = document.getElementById('world').getContext('webgl2')
     const different = (a, b) => a.reduce((n, x, i) => n + (Math.abs(x - b[i]) > 25), 0)
-    let air, race, driver, first
-    if (fixed) {
+    const check = name => checks.includes(name)
+    // Match pose and seed between comparisons. Read the scene without the HUD.
+    const { sky, water, glacier, express, scenic, reformTick } = await import('/branches.js')
+    const { rain, sandstorm, frost, blizzard, fire, fog } = await import('/weather.js')
+    const c = overlay.getContext('2d')
+    const split = [0, 1]
+    let air, race, driver, first, photo
+    function makeAir() {
+      if (air) return
       air = createGame(486, { circuit: 3, power: 2 }, [{ skin: 7, car: 7 }])
       const launch = air.track.rings[0]
       Object.assign(air.players[0], {
@@ -771,10 +785,9 @@ async function graphics(shard) {
         magnet: 26,
       })
       air.tick = 417
-      render(air, [0], {}, false)
-      if (!document.querySelector('#world')) throw Error('Gliding lost WebGL')
-      // Compare steering at a fixed tick, then advance the same driver
-      // through the pickup animation without changing the steering.
+    }
+    async function makeRace() {
+      if (race) return
       const { scatter } = await import('/challenges.js')
       race = createGame(812, { circuit: 0 }, [{}])
       driver = race.players[0]
@@ -782,6 +795,31 @@ async function graphics(shard) {
       Object.assign(driver, { v: 48, d: race.nextBall, x: 0 })
       scatter(race)
       Object.assign(race.ball, { d: driver.d + 17, x: 0.28, y: 0.85 })
+    }
+    async function makeReplay() {
+      if (first) return
+      const { cameraRoll, replayAt, showLength } = await import('/replay.js')
+      // Start the replay on the upper branch and finish it on the common road.
+      const last = createGame(541, { circuit: 0, laps: 1 }, [{}])
+      const tape = cameraRoll(last, [0])
+      last.tick = 310
+      Object.assign(last.players[0], { d: last.end - 92, v: 51, route: express, tether: false })
+      while (!last.done && last.tick < 510) {
+        step(last, [{ gas: 1 }])
+        tape.capture()
+      }
+      const [clip] = tape.cut()
+      if (!clip) throw Error('Missing finish clip')
+      first = replayAt(last, clip, 0)
+      photo = replayAt(last, clip, showLength)
+    }
+    if (check('initial')) {
+      makeAir()
+      render(air, [0], {}, false)
+      if (!document.querySelector('#world')) throw Error('Gliding lost WebGL')
+      // Compare steering at a fixed tick, then advance the same driver
+      // through the pickup animation without changing the steering.
+      await makeRace()
       const capture = (steer, tick) => {
         race.tick = tick
         Object.assign(driver, { steer, lateral: steer * 1.4 })
@@ -804,11 +842,6 @@ async function graphics(shard) {
       if (gl.getError() || yaw < 1000 || pickup < 400)
         throw new Error('Unavailable chassis or pickup animation: ' + yaw + ' ' + pickup)
     }
-    // Match pose and seed between comparisons. Read the scene without the HUD.
-    const { sky, water, glacier, express, scenic, reformTick } = await import('/branches.js')
-    const { rain, sandstorm, frost, blizzard, fire, fog } = await import('/weather.js')
-    const c = overlay.getContext('2d')
-    const split = [0, 1]
     const draw = (w, { local = [0], reel, fallback = false } = {}) => {
       render(w, local, {}, false, false, reel)
       if (!c.getTransform().isIdentity) throw Error('Unbalanced drawing stack')
@@ -984,21 +1017,9 @@ async function graphics(shard) {
           throw Error('Missing tunnel exit bloom')
       }
     }
-    if (fixed) {
-      const { cameraRoll, replayAt, showLength } = await import('/replay.js')
-      // Start the replay on the upper branch and finish it on the common road.
-      const last = createGame(541, { circuit: 0, laps: 1 }, [{}])
-      const tape = cameraRoll(last, [0])
-      last.tick = 310
-      Object.assign(last.players[0], { d: last.end - 92, v: 51, route: express, tether: false })
-      while (!last.done && last.tick < 510) {
-        step(last, [{ gas: 1 }])
-        tape.capture()
-      }
-      const [clip] = tape.cut()
-      if (!clip) throw Error('Missing finish clip')
-      first = replayAt(last, clip, 0)
-      const photo = replayAt(last, clip, showLength)
+    if (check('replay')) {
+      await makeReplay()
+      await makeRace()
       const opening = draw(first.world, { reel: first })[0]
       changed('Replay camera', opening, draw(first.world)[0], 0.05)
       changed('Photo finish', opening, draw(photo.world, { reel: photo })[0], 0.08)
@@ -1037,7 +1058,10 @@ async function graphics(shard) {
     gl.checkFramebufferStatus = () => gl.FRAMEBUFFER_INCOMPLETE_ATTACHMENT
     overlay.width = 836
     overlay.height = 440
-    if (fixed) {
+    if (check('canvas')) {
+      await makeRace()
+      makeAir()
+      await makeReplay()
       render(race, [0, 1], {}, false)
       if (
         document.querySelector('#world') ||
@@ -1064,13 +1088,13 @@ async function graphics(shard) {
       }
     }
     return readings
-  }, { shardCircuits, fixed })
+  }, { shardCircuits, checks })
   assert.ok(
     results.length === 2 * shardCircuits.length && results.every(([err, shades]) => !err && shades > 300),
     JSON.stringify(results)
   )
   await p.close()
-  if (auxiliary) {
+  if (hasCheck('fallbackPage')) {
     const fallback = await page(false,true)
     await setup(fallback)
     await fallback.keyboard.down('ArrowUp')
@@ -1108,7 +1132,10 @@ const suiteRunners = {
   network: () => network(),
 }
 async function runBrowserTests() {
-  ;({ browser, server, url, close } = await browserSession())
+  const serverClock = cli?.suites.some(name => name === 'network' || name === 'expansion')
+    ? scaledClock(serverClockScale)
+    : undefined
+  ;({ browser, server, url, close } = await browserSession({ clock: serverClock }))
   server.on('request', (req) => {
     if (req.url.split('?')[0] === '/art/social.jpg') errors.push('Unexpected preview download')
   })
