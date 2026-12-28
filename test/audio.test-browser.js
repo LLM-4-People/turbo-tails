@@ -16,6 +16,7 @@ async function page(mode) {
     hasTouch: mobile,
     isMobile: mobile,
     viewport: mobile ? { width: 844, height: 390 } : { width: 1100, height: 720 },
+    deviceScaleFactor: 0.25,
   })
   p.setDefaultTimeout(10000)
   p.on('pageerror', (err) => errors.push(String(err)))
@@ -571,258 +572,270 @@ async function quiet(p) {
   assert.ok(await p.evaluate(() => peak < 0.001))
 }
 
+async function padScenario() {
+  const p = await page('pad')
+  // Playwright evaluation can unlock audio. Capture the pre-tap meter
+  // from the document itself, then query it only after the trusted tap.
+  await button(p, 'listen').tap()
+  assert.deepEqual(await p.evaluate(() => startup), [false, 'suspended', true, 0])
+  await audible(p)
+  await p.waitForFunction(() => !document.body.classList.contains('blocked'))
+  await p.waitForFunction(() => decodes === 2)
+  await p.evaluate(() => ctx.suspend())
+  await button(p, 'listen').waitFor()
+  await p.keyboard.press('ArrowUp')
+  await p.waitForFunction(() => ctx.state === 'running')
+  await p.evaluate(async () => {
+    await ctx.close()
+    peak = 0
+  })
+  await button(p, 'listen').tap()
+  await audible(p)
+  assert.equal(await p.evaluate(() => decodes), 2, 'replacement context reuses both decoded banks')
+  await p.close()
+  console.log(
+    'Controller-only setup and race blocked by Chrome, tap to enable, resume and rebuild passed'
+  )
+}
+
+async function speakerScenario() {
+  const p = await page()
+  const sound = button(p, 'sound')
+  assert.equal(await sound.getAttribute('aria-label'), 'Activer le son')
+  await sound.click()
+  await audible(p)
+  await p.waitForFunction(() => hits.includes(3) && hits.includes(9))
+  assert.equal(await sound.getAttribute('aria-label'), 'Couper le son')
+  await sound.click()
+  await quiet(p)
+  await p.reload()
+  await waitForLanguage(p)
+  await button(p, 'settings').click()
+  assert.equal(await button(p, 'set-sound').getAttribute('aria-pressed'), 'false')
+  await button(p, 'set-music').click()
+  await button(p, 'set-effects').click()
+  await button(p, 'preview').click()
+  await audible(p)
+  assert.equal(await button(p, 'set-sound').getAttribute('aria-pressed'), 'true')
+  await p.waitForTimeout(950)
+  await quiet(p)
+  await p.evaluate(() => (hits.length = 0))
+  await button(p, 'preview').click()
+  await audible(p)
+  assert.deepEqual(await p.evaluate(() => hits), [5, 5, 0, 6])
+  await p.evaluate(() => { window.firstContext = ctx })
+  await button(p, 'set-sound').click()
+  await quiet(p)
+  await p.waitForFunction(() => ctx.state === 'suspended')
+  await button(p, 'set-sound').click()
+  await audible(p)
+  assert.equal(await p.evaluate(() => firstContext === ctx), true)
+  await p.close()
+  console.log(
+    'Speaker first click, menu score, persistent master mute, unmute and sample test passed'
+  )
+}
+
+async function mixerScenario() {
+  const p = await page('mixer')
+  await button(p, 'settings').click()
+  await audible(p)
+  await p.waitForFunction(() => document.body.dataset.pads)
+  // Shoulder to Audio, then lower the soundtrack with the D-pad.
+  await padTaps(p)(0, 5, 13, 13, 13, 14)
+  const slider = (key) => button(p, 'set-' + key + 'Volume')
+  assert.equal(await slider('music').getAttribute('aria-valuetext'), '95 %')
+  await p.keyboard.press('ArrowRight')
+  assert.equal(await slider('music').inputValue(), '100')
+  const values = { music: 55, engine: 30, ambience: 70, effects: 80, item: 15, menu: 0, master: 0 }
+  for (const [key, value] of Object.entries(values)) await slider(key).fill(String(value))
+  await quiet(p)
+  assert.equal(await button(p, 'set-sound').getAttribute('aria-pressed'), 'false')
+  const recordings = []
+  p.on('response', (response) => {
+    if (response.url().endsWith('.mp3')) recordings.push(response.url().split('/').at(-1))
+  })
+  await p.reload()
+  await waitForLanguage(p)
+  await button(p, 'settings').click()
+  await button(p, 'tab-audio').click()
+  for (const [key, value] of Object.entries(values))
+    assert.equal(await slider(key).inputValue(), String(value))
+  assert.equal(await p.evaluate(() => !!window.ctx), false)
+  assert.deepEqual(recordings, [])
+  await button(p, 'preview').click()
+  await audible(p)
+  await p.waitForFunction(() => hits.length > 0)
+  assert.deepEqual(recordings.sort(), [basename(strikePath), basename(enginePath)].sort())
+  assert.equal(await slider('master').inputValue(), '100')
+  assert.equal(await slider('music').inputValue(), '55')
+  await p.waitForTimeout(950)
+  await slider('music').fill('0')
+  await quiet(p)
+  await slider('music').fill('55')
+  await audible(p)
+  // A drag through zero must cancel the pending suspension.
+  await slider('master').evaluate((el) => {
+    for (const value of [0, 65]) {
+      el.value = value
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+  })
+  await p.waitForTimeout(300)
+  assert.equal(await p.evaluate(() => ctx.state), 'running')
+  await p.close()
+  console.log('Controller and keyboard mixing, zero master, saved faders and live music passed')
+}
+
+async function touchScenario() {
+  const p = await page('touch')
+  await button(p, 'quick').tap()
+  await audible(p)
+  await p.waitForFunction(() => hits.includes(3))
+  const mixTest = await p.evaluate(async () => {
+    const { mix, mixReplay, silence, unlock } = game().audio
+    const { createGame } = await import('/game.js')
+    const { hz, flyoverTicks } = await import('/track.js')
+    const settings = { sound: true, effects: true, music: false }
+    unlock(settings, () => {})
+    silence()
+    const w = createGame(83857, { circuit: 3 }, [{}])
+    function listen(tick, fx) {
+      w.tick = tick
+      if (fx) Object.assign(w.players[0], { fx, stamp: tick })
+      hits.length = 0
+      mix(w, [0])
+      return hits.slice()
+    }
+    const grid = -3 * hz
+    const muted = listen(grid - flyoverTicks)
+    settings.music = true
+    const opening = listen(grid - flyoverTicks)
+    const repeated = listen(grid - flyoverTicks)
+    const tail = listen(grid - 1)
+    const count = listen(grid)
+    const go = listen(0)
+    settings.music = false
+    const effects = [
+      'magnet',
+      'storm',
+      'slow',
+      'feather',
+      'frost',
+      'spring',
+      'trail',
+      'launch',
+      'ring',
+      'sky',
+    ]
+    const cues = effects.map((fx, i) => listen(i + 1, fx))
+    const routes = [
+      'soar',
+      'float',
+      'glacier',
+      'snow',
+      'bank',
+      'stream',
+      'fall',
+      'reform',
+      'return',
+      'trick',
+      'perfect',
+      'stunt',
+    ].map((fx, i) => listen(20 + i, fx))
+    const snapshot = listen(39, 'pick')
+    const repaired = listen(43, 'pick')
+    Object.assign(w.players[1], { fx: 'pick', stamp: 43 })
+    mix(w, [0, 1])
+    const two = hits.slice()
+    const restarts = []
+    for (const seats of [[0], [0, 1]]) {
+      const race = createGame(83857, { circuit: 3 }, [{}, {}])
+      for (const [tick, event] of [[grid, -1], [0, -1], [hz * 5, 1]]) {
+        Object.assign(race, { tick, event })
+        silence()
+        hits.length = 0
+        mix(race, seats)
+        const first = hits.length
+        silence()
+        mix(race, seats)
+        restarts.push([first, hits.length - first])
+      }
+    }
+    function photo() {
+      hits.length = 0
+      mixReplay({ world: w, id: 0, progress: 1, hold: 0.16 })
+      return hits.slice()
+    }
+    return {
+      muted,
+      opening,
+      repeated,
+      tail,
+      count,
+      go,
+      cues,
+      routes,
+      snapshot,
+      repaired,
+      two,
+      restarts,
+      photo: photo(),
+      hold: photo(),
+    }
+  })
+  assert.deepEqual(mixTest.muted, [])
+  assert.ok(mixTest.opening.includes(6) && !mixTest.opening.includes(10))
+  assert.deepEqual(mixTest.repeated, [])
+  assert.deepEqual(mixTest.tail, [])
+  assert.deepEqual(mixTest.count, [10])
+  assert.deepEqual(mixTest.go, [1, 0])
+  assert.ok(mixTest.cues.every((hits) => hits.length))
+  assert.equal(new Set(mixTest.cues.map(String)).size, mixTest.cues.length)
+  assert.ok(mixTest.routes.every((hits) => hits.length))
+  assert.equal(new Set(mixTest.routes.map(String)).size, mixTest.routes.length)
+  assert.ok(mixTest.snapshot.length && mixTest.two.length)
+  assert.deepEqual(mixTest.repaired, [])
+  assert.ok(mixTest.restarts.every(([first, again]) => first > 0 && again === 0))
+  assert.deepEqual(mixTest.photo, [12, 11, 13])
+  assert.deepEqual(mixTest.hold, [])
+  const closed = await p.evaluate(async () => {
+    const session = game()
+    session.dispose()
+    const state = ctx.state
+    await session.audio.dispose()
+    return [state, ctx.onstatechange, session.audio.audioState()]
+  })
+  assert.deepEqual(closed, ['closed', null, 'unavailable'])
+  await p.close()
+  console.log('Touch activation, flyover, countdown and item cues passed')
+}
+
+async function fallbackScenario() {
+  const p = await page('missing')
+  await button(p, 'settings').click()
+  await button(p, 'preview').click()
+  await audible(p)
+  assert.equal(await p.evaluate(() => hits.length), 0)
+  assert.match(await p.locator('#audio-info').textContent(), /secours/)
+  await p.close()
+  const unsupported = await page('unavailable')
+  await button(unsupported, 'settings').click()
+  await button(unsupported, 'preview').click()
+  assert.match(await unsupported.locator('#audio-info').textContent(), /indisponible/)
+  await unsupported.close()
+  console.log('Unavailable samples and Web Audio fallback passed')
+}
+
 try {
-  {
-    const p = await page('pad')
-    // Playwright evaluation can unlock audio. Capture the pre-tap meter
-    // from the document itself, then query it only after the trusted tap.
-    await button(p, 'listen').tap()
-    assert.deepEqual(await p.evaluate(() => startup), [false, 'suspended', true, 0])
-    await audible(p)
-    await p.waitForFunction(() => !document.body.classList.contains('blocked'))
-    await p.waitForFunction(() => decodes === 2)
-    await p.evaluate(() => ctx.suspend())
-    await button(p, 'listen').waitFor()
-    await p.keyboard.press('ArrowUp')
-    await p.waitForFunction(() => ctx.state === 'running')
-    await p.evaluate(async () => {
-      await ctx.close()
-      peak = 0
-    })
-    await button(p, 'listen').tap()
-    await audible(p)
-    assert.equal(await p.evaluate(() => decodes), 2, 'replacement context reuses both decoded banks')
-    await p.close()
-    console.log(
-      'Controller-only setup and race blocked by Chrome, tap to enable, resume and rebuild passed'
-    )
-  }
-  {
-    const p = await page()
-    const sound = button(p, 'sound')
-    assert.equal(await sound.getAttribute('aria-label'), 'Activer le son')
-    await sound.click()
-    await audible(p)
-    await p.waitForFunction(() => hits.includes(3) && hits.includes(9))
-    assert.equal(await sound.getAttribute('aria-label'), 'Couper le son')
-    await sound.click()
-    await quiet(p)
-    await p.reload()
-    await waitForLanguage(p)
-    await button(p, 'settings').click()
-    assert.equal(await button(p, 'set-sound').getAttribute('aria-pressed'), 'false')
-    await button(p, 'set-music').click()
-    await button(p, 'set-effects').click()
-    await button(p, 'preview').click()
-    await audible(p)
-    assert.equal(await button(p, 'set-sound').getAttribute('aria-pressed'), 'true')
-    await p.waitForTimeout(950)
-    await quiet(p)
-    await p.evaluate(() => (hits.length = 0))
-    await button(p, 'preview').click()
-    await audible(p)
-    assert.deepEqual(await p.evaluate(() => hits), [5, 5, 0, 6])
-    await p.evaluate(() => { window.firstContext = ctx })
-    await button(p, 'set-sound').click()
-    await quiet(p)
-    await p.waitForFunction(() => ctx.state === 'suspended')
-    await button(p, 'set-sound').click()
-    await audible(p)
-    assert.equal(await p.evaluate(() => firstContext === ctx), true)
-    await p.close()
-    console.log(
-      'Speaker first click, menu score, persistent master mute, unmute and sample test passed'
-    )
-  }
-  {
-    const p = await page('mixer')
-    await button(p, 'settings').click()
-    await audible(p)
-    await p.waitForFunction(() => document.body.dataset.pads)
-    // Shoulder to Audio, then lower the soundtrack with the D-pad.
-    await padTaps(p)(0, 5, 13, 13, 13, 14)
-    const slider = (key) => button(p, 'set-' + key + 'Volume')
-    assert.equal(await slider('music').getAttribute('aria-valuetext'), '95 %')
-    await p.keyboard.press('ArrowRight')
-    assert.equal(await slider('music').inputValue(), '100')
-    const values = { music: 55, engine: 30, ambience: 70, effects: 80, item: 15, menu: 0, master: 0 }
-    for (const [key, value] of Object.entries(values)) await slider(key).fill(String(value))
-    await quiet(p)
-    assert.equal(await button(p, 'set-sound').getAttribute('aria-pressed'), 'false')
-    const recordings = []
-    p.on('response', (response) => {
-      if (response.url().endsWith('.mp3')) recordings.push(response.url().split('/').at(-1))
-    })
-    await p.reload()
-    await waitForLanguage(p)
-    await button(p, 'settings').click()
-    await button(p, 'tab-audio').click()
-    for (const [key, value] of Object.entries(values))
-      assert.equal(await slider(key).inputValue(), String(value))
-    assert.equal(await p.evaluate(() => !!window.ctx), false)
-    assert.deepEqual(recordings, [])
-    await button(p, 'preview').click()
-    await audible(p)
-    await p.waitForFunction(() => hits.length > 0)
-    assert.deepEqual(recordings.sort(), [basename(strikePath), basename(enginePath)].sort())
-    assert.equal(await slider('master').inputValue(), '100')
-    assert.equal(await slider('music').inputValue(), '55')
-    await p.waitForTimeout(950)
-    await slider('music').fill('0')
-    await quiet(p)
-    await slider('music').fill('55')
-    await audible(p)
-    // A drag through zero must cancel the pending suspension.
-    await slider('master').evaluate((el) => {
-      for (const value of [0, 65]) {
-        el.value = value
-        el.dispatchEvent(new Event('input', { bubbles: true }))
-      }
-    })
-    await p.waitForTimeout(300)
-    assert.equal(await p.evaluate(() => ctx.state), 'running')
-    await p.close()
-    console.log('Controller and keyboard mixing, zero master, saved faders and live music passed')
-  }
-  {
-    const p = await page('touch')
-    await button(p, 'quick').tap()
-    await audible(p)
-    await p.waitForFunction(() => hits.includes(3))
-    const mixTest = await p.evaluate(async () => {
-      const { mix, mixReplay, silence, unlock } = game().audio
-      const { createGame } = await import('/game.js')
-      const { hz, flyoverTicks } = await import('/track.js')
-      const settings = { sound: true, effects: true, music: false }
-      unlock(settings, () => {})
-      silence()
-      const w = createGame(83857, { circuit: 3 }, [{}])
-      function listen(tick, fx) {
-        w.tick = tick
-        if (fx) Object.assign(w.players[0], { fx, stamp: tick })
-        hits.length = 0
-        mix(w, [0])
-        return hits.slice()
-      }
-      const grid = -3 * hz
-      const muted = listen(grid - flyoverTicks)
-      settings.music = true
-      const opening = listen(grid - flyoverTicks)
-      const repeated = listen(grid - flyoverTicks)
-      const tail = listen(grid - 1)
-      const count = listen(grid)
-      const go = listen(0)
-      settings.music = false
-      const effects = [
-        'magnet',
-        'storm',
-        'slow',
-        'feather',
-        'frost',
-        'spring',
-        'trail',
-        'launch',
-        'ring',
-        'sky',
-      ]
-      const cues = effects.map((fx, i) => listen(i + 1, fx))
-      const routes = [
-        'soar',
-        'float',
-        'glacier',
-        'snow',
-        'bank',
-        'stream',
-        'fall',
-        'reform',
-        'return',
-        'trick',
-        'perfect',
-        'stunt',
-      ].map((fx, i) => listen(20 + i, fx))
-      const snapshot = listen(39, 'pick')
-      const repaired = listen(43, 'pick')
-      Object.assign(w.players[1], { fx: 'pick', stamp: 43 })
-      mix(w, [0, 1])
-      const two = hits.slice()
-      const restarts = []
-      for (const seats of [[0], [0, 1]]) {
-        const race = createGame(83857, { circuit: 3 }, [{}, {}])
-        for (const [tick, event] of [[grid, -1], [0, -1], [hz * 5, 1]]) {
-          Object.assign(race, { tick, event })
-          silence()
-          hits.length = 0
-          mix(race, seats)
-          const first = hits.length
-          silence()
-          mix(race, seats)
-          restarts.push([first, hits.length - first])
-        }
-      }
-      function photo() {
-        hits.length = 0
-        mixReplay({ world: w, id: 0, progress: 1, hold: 0.16 })
-        return hits.slice()
-      }
-      return {
-        muted,
-        opening,
-        repeated,
-        tail,
-        count,
-        go,
-        cues,
-        routes,
-        snapshot,
-        repaired,
-        two,
-        restarts,
-        photo: photo(),
-        hold: photo(),
-      }
-    })
-    assert.deepEqual(mixTest.muted, [])
-    assert.ok(mixTest.opening.includes(6) && !mixTest.opening.includes(10))
-    assert.deepEqual(mixTest.repeated, [])
-    assert.deepEqual(mixTest.tail, [])
-    assert.deepEqual(mixTest.count, [10])
-    assert.deepEqual(mixTest.go, [1, 0])
-    assert.ok(mixTest.cues.every((hits) => hits.length))
-    assert.equal(new Set(mixTest.cues.map(String)).size, mixTest.cues.length)
-    assert.ok(mixTest.routes.every((hits) => hits.length))
-    assert.equal(new Set(mixTest.routes.map(String)).size, mixTest.routes.length)
-    assert.ok(mixTest.snapshot.length && mixTest.two.length)
-    assert.deepEqual(mixTest.repaired, [])
-    assert.ok(mixTest.restarts.every(([first, again]) => first > 0 && again === 0))
-    assert.deepEqual(mixTest.photo, [12, 11, 13])
-    assert.deepEqual(mixTest.hold, [])
-    const closed = await p.evaluate(async () => {
-      const session = game()
-      session.dispose()
-      const state = ctx.state
-      await session.audio.dispose()
-      return [state, ctx.onstatechange, session.audio.audioState()]
-    })
-    assert.deepEqual(closed, ['closed', null, 'unavailable'])
-    await p.close()
-    console.log('Touch activation, flyover, countdown and item cues passed')
-  }
-  {
-    const p = await page('missing')
-    await button(p, 'settings').click()
-    await button(p, 'preview').click()
-    await audible(p)
-    assert.equal(await p.evaluate(() => hits.length), 0)
-    assert.match(await p.locator('#audio-info').textContent(), /secours/)
-    await p.close()
-    const unsupported = await page('unavailable')
-    await button(unsupported, 'settings').click()
-    await button(unsupported, 'preview').click()
-    assert.match(await unsupported.locator('#audio-info').textContent(), /indisponible/)
-    await unsupported.close()
-    console.log('Unavailable samples and Web Audio fallback passed')
-  }
-  await checkStereo()
+  await Promise.all([
+    padScenario(),
+    speakerScenario(),
+    mixerScenario(),
+    touchScenario(),
+    fallbackScenario(),
+    checkStereo(),
+  ])
   assert.deepEqual(errors, [])
 } finally {
   await close()

@@ -3,7 +3,13 @@ import { readFile } from 'node:fs/promises'
 import { padTaps } from './pad-taps.js'
 import { motionLength } from '../public/replay.js'
 
-export async function replayBrowser({ page, go, wait }, webgl = false) {
+export async function replayBrowser(context, webgl = false) {
+  const main = mainReplay(context, webgl)
+  const cup = webgl ? null : cupReplay(context.page, context.go, context.wait)
+  await Promise.all(cup ? [main, cup] : [main])
+}
+
+async function mainReplay({ page, go, wait }, webgl = false) {
   const p = await page(true, !webgl)
   const pad = padTaps(p)
   const timeline = p.locator('#director input')
@@ -146,7 +152,6 @@ export async function replayBrowser({ page, go, wait }, webgl = false) {
   } finally {
     await p.close()
   }
-  if (!webgl) await cupReplay(page, go, wait)
 }
 
 async function cupReplay(page, go, wait) {

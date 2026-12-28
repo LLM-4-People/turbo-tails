@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 
 // Delay a real atlas rather than timing a synthetic progress animation.
 // A cancelled request can still populate the cache, but never start a race.
-export async function loadingBrowser({ page, go, wait }) {
+async function cancelledLaunch({ page, go }) {
   const p = await page(false, true)
   const first = Promise.withResolvers()
   try {
@@ -44,7 +44,10 @@ export async function loadingBrowser({ page, go, wait }) {
     first.resolve()
     await p.close()
   }
+}
 
+// A failed shared atlas must offer a retry before opening the room.
+async function sharedAtlasRetry({ page, go, wait }) {
   const host = await page(false, true)
   const second = Promise.withResolvers()
   try {
@@ -70,6 +73,10 @@ export async function loadingBrowser({ page, go, wait }) {
     second.resolve()
     await host.close()
   }
+}
+
+// Online asset retries recover after two aborts without losing the selection.
+async function onlineAtlasRetry({ page, go, wait }) {
   const retry = await page(false, true)
   try {
     let attempts = 0
@@ -92,5 +99,13 @@ export async function loadingBrowser({ page, go, wait }) {
   } finally {
     await retry.close()
   }
+}
+
+export async function loadingBrowser(context) {
+  await Promise.all([
+    cancelledLaunch(context),
+    sharedAtlasRetry(context),
+    onlineAtlasRetry(context),
+  ])
   console.log('Cold setup, cancelled launch, instant cache hit, shared and online asset retries passed')
 }

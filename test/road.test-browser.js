@@ -18,6 +18,9 @@ function parseArgs(args) {
   return { shard }
 }
 const { shard } = parseArgs(process.argv.slice(2))
+// Fixed GPU checks run once across shards; unsharded runs cover all of them.
+const firstShard = !shard || shard.index === 1
+const lastShard = !shard || shard.index === shard.total
 
 // Replace just the ground program's reflected radiance. Changing the colour
 // must affect actual rain, ice and water, but leave the dry carriageway alone.
@@ -50,17 +53,18 @@ try {
   })
   await p.goto(url)
   await p.waitForFunction(() => !!window.game)
-  // Check every colour byte twice, with normal and falling coverages.
-  // The axis and UV carry the expected exact Float32 colour and opacity.
-  const mismatch = await p.evaluate(async () => {
-    const { bindSurface, ink, stride, surfaceStream, fallScale } = await import('/stream.js')
-    const { vertex } = await import('/shaders.js')
-    const { link } = await import('/programs.js')
-    const canvas = document.createElement('canvas')
-    canvas.width = 512
-    canvas.height = 1
-    const gl = canvas.getContext('webgl2', { antialias: false })
-    const [loc] = await link(gl, [[vertex, `#version 300 es
+  if (firstShard) {
+    // Check every colour byte twice, with normal and falling coverages.
+    // The axis and UV carry the expected exact Float32 colour and opacity.
+    const mismatch = await p.evaluate(async () => {
+      const { bindSurface, ink, stride, surfaceStream, fallScale } = await import('/stream.js')
+      const { vertex } = await import('/shaders.js')
+      const { link } = await import('/programs.js')
+      const canvas = document.createElement('canvas')
+      canvas.width = 512
+      canvas.height = 1
+      const gl = canvas.getContext('webgl2', { antialias: false })
+      const [loc] = await link(gl, [[vertex, `#version 300 es
 precision highp float;
 in vec2 uv;
 in vec4 paint;
@@ -71,30 +75,31 @@ void main(){
   bool ok=all(equal(paint.rgb,normal)) && float(material)==uv.x && paint.a==uv.y;
   pixel=vec4(float(ok),0.,0.,1.);
 }`]])
-    gl.uniform4fv(loc('lens'), [1, 1, 0, 0])
-    const { data, point } = surfaceStream(3 * canvas.width)
-    for (let i = 0; i < canvas.width; i++) {
-      const r = i & 255, g = 255 - r, b = (113 * i) & 255
-      const m = r - 128, alpha = m / 137
-      const stamp = ink(m, (r << 16) | (g << 8) | b)
-      const x = (2 * i + 1) / canvas.width - 1
-      for (let j = -1; j <= 1; j++)
-        point((3 * i + j + 1) * stride, [x + j / canvas.width, j ? -1 : 1, 1],
-          stamp, m, alpha, i < 256 ? alpha : alpha * fallScale, [r / 255, g / 255, b / 255])
-    }
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
-    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW)
-    bindSurface(gl)
-    gl.drawArrays(gl.TRIANGLES, 0, canvas.width * 3)
-    const pixels = new Uint8Array(canvas.width * 4)
-    gl.readPixels(0, 0, canvas.width, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
-    if (gl.getError()) throw Error('WebGL vertex readback failed')
-    return pixels.findIndex((channel, i) => i % 4 === 0 && channel !== 255)
-  })
-  assert.equal(mismatch, -1, 'Surface vertex mismatch at sample ' + mismatch / 4)
+      gl.uniform4fv(loc('lens'), [1, 1, 0, 0])
+      const { data, point } = surfaceStream(3 * canvas.width)
+      for (let i = 0; i < canvas.width; i++) {
+        const r = i & 255, g = 255 - r, b = (113 * i) & 255
+        const m = r - 128, alpha = m / 137
+        const stamp = ink(m, (r << 16) | (g << 8) | b)
+        const x = (2 * i + 1) / canvas.width - 1
+        for (let j = -1; j <= 1; j++)
+          point((3 * i + j + 1) * stride, [x + j / canvas.width, j ? -1 : 1, 1],
+            stamp, m, alpha, i < 256 ? alpha : alpha * fallScale, [r / 255, g / 255, b / 255])
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW)
+      bindSurface(gl)
+      gl.drawArrays(gl.TRIANGLES, 0, canvas.width * 3)
+      const pixels = new Uint8Array(canvas.width * 4)
+      gl.readPixels(0, 0, canvas.width, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+      if (gl.getError()) throw Error('WebGL vertex readback failed')
+      return pixels.findIndex((channel, i) => i % 4 === 0 && channel !== 255)
+    })
+    assert.equal(mismatch, -1, 'Surface vertex mismatch at sample ' + mismatch / 4)
 
-  await checkLighting(p)
-  await checkPavement(p)
+    await checkLighting(p)
+    await checkPavement(p)
+  }
   const samples = await p.evaluate(async (shard) => {
     const { render, loadScene } = game().graphics
     const { createGame } = await import('/game.js')
@@ -205,100 +210,104 @@ void main(){
     check(0, 'sheltered rain', false, true, rain, { tunnel: true })
     return samples
   }, shard ?? null)
-  // With the camera and race clock fixed, a fully submerged kart must
-  // leave exactly the same mirror as a kart that has faded out entirely.
-  const submerged = await p.evaluate(async () => {
-    const { render } = game().graphics
-    const { createGame } = await import('/game.js')
-    const { rescueTicks, reformTick } = await import('/branches.js')
-    const { rain } = await import('/weather.js')
-    const gl = document.querySelector('#world').getContext('webgl2')
-    const w = createGame(1234, { circuit: 2, laps: 5 }, [{ skin: 5, car: 2 }])
-    w.players.length = 1
-    w.tick = 442
-    w.track.weather = [{ type: rain, start: 0, end: 360, side: 1, phase: 0, power: 1 }]
-    Object.assign(w.players[0], { x: 0, d: 112, v: 0 })
-    probe.capture = true
-    function mirror(rescue) {
-      w.players[0].rescue = rescue
-      probe.buffer = null
-      render(w, [0], {}, false)
-      if (!probe.buffer) throw Error('Missing recovery mirror')
-      const [x, y, width, height] = probe.bounds
-      const pixels = new Uint8Array(width * height * 4)
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, probe.buffer)
-      gl.readPixels(x, y, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
-      if (gl.getError()) throw Error('Recovery mirror readback failed')
-      return pixels
-    }
-    const reference = mirror(reformTick)
-    const difference = rescue => mirror(rescue).reduce((sum, value, i) => sum + (value !== reference[i]), 0)
-    const result = [difference(rescueTicks), difference(reformTick + 13), difference(1)]
-    probe.capture = false
-    return result
-  })
-  console.log('Mirror differences in the fall, below ground and on return', submerged)
-  assert.ok(submerged[0] > 100 && submerged[2] > 100, 'visible karts must reflect')
-  assert.equal(submerged[1], 0, 'submerged kart must clear the mirror')
-  await p.evaluate(() => {
-    // Limit the studio after badges are ready. A close-up that the GPU
-    // cannot fit must still render in full on this same draw.
-    const { studio } = game()
-    const gl = probe.studio
-    const side = studio.headshot(0).width
-    if (!gl || gl.drawingBufferWidth !== side || gl.drawingBufferHeight !== side)
-      throw Error('Studio allocated a full close-up for badges')
-    Object.defineProperty(gl, 'drawingBufferWidth', { value: side })
-    const hero = document.createElement('canvas')
-    hero.dataset.driver = '0'
-    hero.style.width = side * 2 + 'px'
-    document.body.append(hero)
-    const ctx = hero.getContext('2d')
-    const put = ctx.putImageData
-    let repainted = false
-    ctx.putImageData = function (...args) {
-      repainted = true
-      return put.apply(this, args)
-    }
-    studio.stageActors(1000)
-    if (!repainted || hero.width <= side || hero.width !== hero.height)
-      throw Error('Clamped studio did not switch to raster')
-    hero.remove()
-  })
+  if (lastShard) {
+    // With the camera and race clock fixed, a fully submerged kart must
+    // leave exactly the same mirror as a kart that has faded out entirely.
+    const submerged = await p.evaluate(async () => {
+      const { render } = game().graphics
+      const { createGame } = await import('/game.js')
+      const { rescueTicks, reformTick } = await import('/branches.js')
+      const { rain } = await import('/weather.js')
+      const gl = document.querySelector('#world').getContext('webgl2')
+      const w = createGame(1234, { circuit: 2, laps: 5 }, [{ skin: 5, car: 2 }])
+      w.players.length = 1
+      w.tick = 442
+      w.track.weather = [{ type: rain, start: 0, end: 360, side: 1, phase: 0, power: 1 }]
+      Object.assign(w.players[0], { x: 0, d: 112, v: 0 })
+      probe.capture = true
+      function mirror(rescue) {
+        w.players[0].rescue = rescue
+        probe.buffer = null
+        render(w, [0], {}, false)
+        if (!probe.buffer) throw Error('Missing recovery mirror')
+        const [x, y, width, height] = probe.bounds
+        const pixels = new Uint8Array(width * height * 4)
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, probe.buffer)
+        gl.readPixels(x, y, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+        if (gl.getError()) throw Error('Recovery mirror readback failed')
+        return pixels
+      }
+      const reference = mirror(reformTick)
+      const difference = rescue => mirror(rescue).reduce((sum, value, i) => sum + (value !== reference[i]), 0)
+      const result = [difference(rescueTicks), difference(reformTick + 13), difference(1)]
+      probe.capture = false
+      return result
+    })
+    console.log('Mirror differences in the fall, below ground and on return', submerged)
+    assert.ok(submerged[0] > 100 && submerged[2] > 100, 'visible karts must reflect')
+    assert.equal(submerged[1], 0, 'submerged kart must clear the mirror')
+    await p.evaluate(() => {
+      // Limit the studio after badges are ready. A close-up that the GPU
+      // cannot fit must still render in full on this same draw.
+      const { studio } = game()
+      const gl = probe.studio
+      const side = studio.headshot(0).width
+      if (!gl || gl.drawingBufferWidth !== side || gl.drawingBufferHeight !== side)
+        throw Error('Studio allocated a full close-up for badges')
+      Object.defineProperty(gl, 'drawingBufferWidth', { value: side })
+      const hero = document.createElement('canvas')
+      hero.dataset.driver = '0'
+      hero.style.width = side * 2 + 'px'
+      document.body.append(hero)
+      const ctx = hero.getContext('2d')
+      const put = ctx.putImageData
+      let repainted = false
+      ctx.putImageData = function (...args) {
+        repainted = true
+        return put.apply(this, args)
+      }
+      studio.stageActors(1000)
+      if (!repainted || hero.width <= side || hero.width !== hero.height)
+        throw Error('Clamped studio did not switch to raster')
+      hero.remove()
+    })
+  }
   console.table(samples)
   for (const { circuit, name, wet, mirror, passes, changed } of samples) {
     assert.equal(passes, +mirror, circuit + ' ' + name + ' mirror pass')
     assert.ok(wet ? changed > 250 : changed < 10, circuit + ' ' + name + ' reflected pixels ' + changed)
   }
-  // Make both scene allocations fail so the older attachments still
-  // form a complete framebuffer. No seat may keep that stale image.
-  const fallback = await p.evaluate(async () => {
-    const { createGame } = await import('/game.js')
-    const { render, interruptScene } = game().graphics
-    const gl = document.querySelector('#world').getContext('webgl2')
-    const hud = document.querySelector('#race')
-    const ctx = hud.getContext('2d')
-    const allocate = gl.texImage2D
-    const maximum = gl.getParameter(gl.MAX_TEXTURE_SIZE)
-    let rejected = 0
-    hud.width = 624
-    hud.height = 224
-    gl.texImage2D = function (...args) {
-      if (args[3] === hud.width / 2 && args[4] === hud.height) {
-        args[3] = maximum + 1
-        rejected++
+  if (lastShard) {
+    // Make both scene allocations fail so the older attachments still
+    // form a complete framebuffer. No seat may keep that stale image.
+    const fallback = await p.evaluate(async () => {
+      const { createGame } = await import('/game.js')
+      const { render, interruptScene } = game().graphics
+      const gl = document.querySelector('#world').getContext('webgl2')
+      const hud = document.querySelector('#race')
+      const ctx = hud.getContext('2d')
+      const allocate = gl.texImage2D
+      const maximum = gl.getParameter(gl.MAX_TEXTURE_SIZE)
+      let rejected = 0
+      hud.width = 624
+      hud.height = 224
+      gl.texImage2D = function (...args) {
+        if (args[3] === hud.width / 2 && args[4] === hud.height) {
+          args[3] = maximum + 1
+          rejected++
+        }
+        return allocate.apply(this, args)
       }
-      return allocate.apply(this, args)
-    }
-    const world = createGame(147, { circuit: 0 }, [{}, {}])
-    world.tick = 125
-    interruptScene()
-    render(world, [0, 1], {}, false)
-    const alpha = [36, 475].map(x => ctx.getImageData(x, 4, 1, 1).data[3])
-    return { rejected, removed: !gl.canvas.isConnected, alpha }
-  })
-  assert.deepEqual(fallback, { rejected: 2, removed: true, alpha: [255, 255] })
+      const world = createGame(147, { circuit: 0 }, [{}, {}])
+      world.tick = 125
+      interruptScene()
+      render(world, [0, 1], {}, false)
+      const alpha = [36, 475].map(x => ctx.getImageData(x, 4, 1, 1).data[3])
+      return { rejected, removed: !gl.canvas.isConnected, alpha }
+    })
+    assert.deepEqual(fallback, { rejected: 2, removed: true, alpha: [255, 255] })
+  }
 } finally {
   await close()
 }

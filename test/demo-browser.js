@@ -13,7 +13,7 @@ import { checkPreviewText, checkSplitStep, waitForLanguage } from './page-sessio
 export async function demoBrowser(browser, url, client) {
   const site = url + '/turbo-tails/'
   const page = await browser.newPage({
-    locale: 'en-US', viewport: { width: 844, height: 390 }, deviceScaleFactor: 0.5,
+    locale: 'en-US', viewport: { width: 844, height: 390 }, deviceScaleFactor: 0.25,
   })
   const directory = mkdtempSync(join(tmpdir(), 'turbo-tails-demo-'))
   const errors = []
