@@ -78,6 +78,7 @@ jobs:
       # Checks only restore the extracted browser toolchain; the package job is
       # the single cache writer so parallel jobs never race to upload it.
       - name: Restore the extracted CI browser toolchain
+        if: matrix.container != true
         id: browser
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -207,11 +208,14 @@ jobs:
 
       - name: Export the extracted CI browser toolchain
         if: steps.browser.outputs.cache-hit != 'true'
+        id: browser_tar
         continue-on-error: true
         env:
-          IMAGE_TAR: ${{ runner.temp }}/ci-browser.tar
+          BROWSER_TAR: ${{ runner.temp }}/ci-browser.tar
         run: |
-          docker run --rm --entrypoint tar turbo-tails:ci -C /opt/ci-toolchain -cf - . > "$IMAGE_TAR"
+          docker run --rm --entrypoint tar turbo-tails:ci -C /opt/ci-toolchain -cf - . > "$BROWSER_TAR.tmp"
+          [[ -s "$BROWSER_TAR.tmp" ]]
+          mv "$BROWSER_TAR.tmp" "$BROWSER_TAR"
 
       - name: Build the verified release and demo export
         env:
@@ -265,6 +269,7 @@ jobs:
       - name: Save the extracted CI browser toolchain
         if: >-
           steps.browser.outputs.cache-hit != 'true' &&
+          steps.browser_tar.outcome == 'success' &&
           (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
